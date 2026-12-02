@@ -8,7 +8,7 @@ mod scrcpy;
 mod ui;
 
 use app::{ActiveTab, ScrcpyDeskApp};
-use config::ThemeMode;
+use config::{LaunchMode, ThemeMode};
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
@@ -30,11 +30,18 @@ fn main() -> eframe::Result<()> {
     } else {
         None
     };
+    let initial_mode = if args.iter().any(|a| a == "--vd") {
+        Some(LaunchMode::VirtualDisplay)
+    } else if args.iter().any(|a| a == "--phys") {
+        Some(LaunchMode::Physical)
+    } else {
+        None
+    };
 
     let viewport = egui::ViewportBuilder::default()
         .with_title("Scrcpy Desk")
-        .with_inner_size([1120.0, 740.0])
-        .with_min_inner_size([920.0, 620.0])
+        .with_inner_size([1220.0, 760.0])
+        .with_min_inner_size([1000.0, 660.0])
         .with_icon(build_window_icon());
 
     let native_options = eframe::NativeOptions {
@@ -51,13 +58,13 @@ fn main() -> eframe::Result<()> {
                 demo_mode,
                 initial_theme,
                 initial_tab,
+                initial_mode,
             )))
         }),
     )
 }
 
-/// Generates a crisp 64x64 RGBA window/taskbar icon matching the brand emblem directly in code
-/// (zero external image decoding crate required).
+/// Generates a crisp 64x64 RGBA window/taskbar icon matching the Swiss Cobalt brand emblem.
 fn build_window_icon() -> egui::IconData {
     let size = 64u32;
     let mut rgba = vec![0u8; (size * size * 4) as usize];
@@ -68,23 +75,20 @@ fn build_window_icon() -> egui::IconData {
             let fx = x as f32 + 0.5;
             let fy = y as f32 + 0.5;
 
-            // Squircle background (radius 15)
             let dx = (fx - 32.0).abs() - 17.0;
             let dy = (fy - 32.0).abs() - 17.0;
             let dist = (dx.max(0.0).hypot(dy.max(0.0))) + dx.max(dy).min(0.0) - 15.0;
 
             if dist <= 0.5 {
                 let alpha = ((0.5 - dist).clamp(0.0, 1.0) * 255.0) as u8;
-                // Forest Teal #0F766E
-                let (mut r, mut g, mut b) = (0x0Fu8, 0x76u8, 0x6Eu8);
+                // Swiss Deep Cobalt #1D4ED8
+                let (mut r, mut g, mut b) = (0x1Du8, 0x4Eu8, 0xD8u8);
 
-                // Subtle top-left highlight
-                let grad = ((64.0 - fy) / 64.0) * 14.0;
-                r = (r as f32 + grad * 0.4).min(255.0) as u8;
-                g = (g as f32 + grad).min(255.0) as u8;
-                b = (b as f32 + grad * 0.9).min(255.0) as u8;
+                let grad = ((64.0 - fy) / 64.0) * 18.0;
+                r = (r as f32 + grad * 0.6).min(255.0) as u8;
+                g = (g as f32 + grad * 0.9).min(255.0) as u8;
+                b = (b as f32 + grad).min(255.0) as u8;
 
-                // Left outlined phone/display frame
                 let in_outer = (12.0..=40.0).contains(&fx) && (14.0..=50.0).contains(&fy);
                 let in_inner = (16.5..=35.5).contains(&fx) && (18.5..=45.5).contains(&fy);
                 if in_outer && !in_inner {
@@ -93,17 +97,16 @@ fn build_window_icon() -> egui::IconData {
                     b = 255;
                 }
 
-                // Right floating mirrored card
                 let in_mirror = (30.0..=52.0).contains(&fx) && (20.0..=46.0).contains(&fy);
                 let in_mirror_border = (28.0..=54.0).contains(&fx) && (18.0..=48.0).contains(&fy);
                 if in_mirror {
-                    r = 225;
-                    g = 247;
-                    b = 244;
+                    r = 219;
+                    g = 234;
+                    b = 254;
                 } else if in_mirror_border {
-                    r = 0x0F;
-                    g = 0x76;
-                    b = 0x6E;
+                    r = 0x1D;
+                    g = 0x4E;
+                    b = 0xD8;
                 }
 
                 rgba[idx] = r;

@@ -25,6 +25,7 @@ impl DeviceState {
         }
     }
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Online => "已连接",
@@ -477,6 +478,18 @@ pub fn send_key_action(adb_path: &Path, serial: &str, action: KeyAction) -> Resu
 pub fn restart_server(adb_path: &Path) -> Result<String, String> {
     let _ = run_adb_text(adb_path, &["kill-server"]);
     run_adb_text(adb_path, &["start-server"])
+}
+
+pub fn list_installed_packages(adb_path: &Path, serial: &str) -> Result<Vec<String>, String> {
+    let out = run_adb_text(adb_path, &["-s", serial, "shell", "pm", "list", "packages", "-3"])?;
+    let mut pkgs: Vec<String> = out
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("package:").map(|s| s.trim().to_string()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    pkgs.sort();
+    pkgs.dedup();
+    Ok(pkgs)
 }
 
 pub fn sanitize_filename(name: &str) -> String {

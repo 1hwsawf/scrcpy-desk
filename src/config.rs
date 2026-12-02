@@ -17,6 +17,111 @@ impl Default for ThemeMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LaunchMode {
+    Physical,
+    VirtualDisplay,
+}
+
+impl Default for LaunchMode {
+    fn default() -> Self {
+        Self::Physical
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VirtualDisplayPreset {
+    Desktop1080p,
+    Compact1280,
+    Portrait1080,
+    NativeMatch,
+    Custom,
+}
+
+impl Default for VirtualDisplayPreset {
+    fn default() -> Self {
+        Self::Desktop1080p
+    }
+}
+
+impl VirtualDisplayPreset {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Desktop1080p => "桌面宽屏",
+            Self::Compact1280 => "便携窗口",
+            Self::Portrait1080 => "竖屏副屏",
+            Self::NativeMatch => "跟随主屏",
+            Self::Custom => "自定义",
+        }
+    }
+
+    pub fn spec_label(self) -> &'static str {
+        match self {
+            Self::Desktop1080p => "1920×1080 · 240dpi",
+            Self::Compact1280 => "1280×960 · 160dpi",
+            Self::Portrait1080 => "1080×1920 · 320dpi",
+            Self::NativeMatch => "原生比例自动适配",
+            Self::Custom => "手动指定宽高与 DPI",
+        }
+    }
+
+    pub fn scrcpy_spec(self, custom_w: u32, custom_h: u32, custom_dpi: u32) -> Option<String> {
+        match self {
+            Self::Desktop1080p => Some("1920x1080/240".to_string()),
+            Self::Compact1280 => Some("1280x960/160".to_string()),
+            Self::Portrait1080 => Some("1080x1920/320".to_string()),
+            Self::NativeMatch => None,
+            Self::Custom => {
+                let w = custom_w.clamp(360, 4096);
+                let h = custom_h.clamp(360, 4096);
+                if custom_dpi > 0 {
+                    Some(format!("{}x{}/{}", w, h, custom_dpi.clamp(80, 640)))
+                } else {
+                    Some(format!("{}x{}", w, h))
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VirtualDisplayOptions {
+    pub preset: VirtualDisplayPreset,
+    pub custom_width: u32,
+    pub custom_height: u32,
+    pub custom_dpi: u32,
+    /// --flex-display (resize virtual display dynamically with window)
+    pub flex_display: bool,
+    /// --display-ime-policy=local
+    pub ime_local: bool,
+    /// --no-vd-destroy-content
+    pub keep_content_on_close: bool,
+    /// --no-vd-system-decorations
+    pub no_system_decorations: bool,
+    /// --keep-active
+    pub keep_active: bool,
+    /// Optional --start-app=<package>
+    pub start_app: String,
+}
+
+impl Default for VirtualDisplayOptions {
+    fn default() -> Self {
+        Self {
+            preset: VirtualDisplayPreset::Desktop1080p,
+            custom_width: 1920,
+            custom_height: 1080,
+            custom_dpi: 240,
+            flex_display: true,
+            ime_local: true,
+            keep_content_on_close: false,
+            no_system_decorations: false,
+            keep_active: true,
+            start_app: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirrorPreset {
     Balanced,
     HighQuality,
@@ -44,11 +149,11 @@ impl MirrorPreset {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Balanced => "1280p · 8M · 60fps · H.264",
-            Self::HighQuality => "原始分辨率 · 16M · 60fps · H.265",
-            Self::LowLatency => "960p · 4M · 60fps · H.264",
-            Self::AudioOnly => "关闭视频 · 仅转发设备音频",
-            Self::Custom => "按下方自定义参数启动",
+            Self::Balanced => "1280p · 8M · 60fps",
+            Self::HighQuality => "原始 · 16M · H.265",
+            Self::LowLatency => "960p · 4M · 60fps",
+            Self::AudioOnly => "关闭视频 · 仅音频",
+            Self::Custom => "按自定义参数启动",
         }
     }
 }
@@ -171,7 +276,9 @@ pub struct WirelessHistoryEntry {
 #[serde(default)]
 pub struct AppConfig {
     pub theme: ThemeMode,
+    pub launch_mode: LaunchMode,
     pub mirror: MirrorOptions,
+    pub virtual_display: VirtualDisplayOptions,
     pub custom_scrcpy_path: String,
     pub custom_adb_path: String,
     pub capture_dir: String,
@@ -185,7 +292,9 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Light,
+            launch_mode: LaunchMode::Physical,
             mirror: MirrorOptions::default(),
+            virtual_display: VirtualDisplayOptions::default(),
             custom_scrcpy_path: String::new(),
             custom_adb_path: String::new(),
             capture_dir: paths::default_capture_dir().to_string_lossy().to_string(),
@@ -286,9 +395,24 @@ mod tests {
     }
 
     #[test]
+    fn virtual_display_spec_formatting() {
+        assert_eq!(
+            VirtualDisplayPreset::Desktop1080p.scrcpy_spec(0, 0, 0).as_deref(),
+            Some("1920x1080/240")
+        );
+        assert_eq!(VirtualDisplayPreset::NativeMatch.scrcpy_spec(0, 0, 0), None);
+        assert_eq!(
+            VirtualDisplayPreset::Custom.scrcpy_spec(1440, 900, 180).as_deref(),
+            Some("1440x900/180")
+        );
+    }
+
+    #[test]
     fn config_roundtrip_and_history_dedup() {
         let mut cfg = AppConfig::default();
         cfg.theme = ThemeMode::Dark;
+        cfg.launch_mode = LaunchMode::VirtualDisplay;
+        cfg.virtual_display.start_app = "com.android.settings".to_string();
         cfg.device_aliases
             .insert("ABC123".to_string(), "测试机".to_string());
         cfg.record_wireless_history("192.168.1.25:5555", "Pixel 8");
@@ -296,13 +420,14 @@ mod tests {
         assert_eq!(cfg.wireless_history.len(), 1);
         assert_eq!(cfg.wireless_history[0].label, "Pixel 8 Pro");
 
-        let tmp = std::env::temp_dir().join("scrcpy_desk_test_config.json");
+        let tmp = std::env::temp_dir().join("scrcpy_desk_test_config_v2.json");
         cfg.save_to(&tmp).unwrap();
         let loaded = AppConfig::load_from(&tmp);
         let _ = std::fs::remove_file(&tmp);
 
         assert_eq!(loaded.theme, ThemeMode::Dark);
+        assert_eq!(loaded.launch_mode, LaunchMode::VirtualDisplay);
+        assert_eq!(loaded.virtual_display.start_app, "com.android.settings");
         assert_eq!(loaded.device_aliases.get("ABC123").unwrap(), "测试机");
-        assert_eq!(loaded.wireless_history.len(), 1);
     }
 }

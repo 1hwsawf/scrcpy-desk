@@ -88,15 +88,16 @@ jobs:
           body: |
             ## Scrcpy Desk ${{ env.RELEASE_TAG }} — Windows 64-bit 便携版
 
-            纯 Rust 原生界面打造的极简 Android 投屏控制工具，无 WebView2 依赖、无 AI、无自动化脚本、无任何付费项。
+            纯 Rust 原生界面打造的极简 Android 投屏与**虚拟显示器**控制舱（瑞士极简明暗双主题，无 WebView2 依赖、无 AI、无自动化脚本、无任何付费项）。
 
-            ### 内置组件
-            - **Scrcpy Desk** (`x86_64-pc-windows-msvc` 原生编译)
-            - **scrcpy v5.0.1** + **ADB** 官方 Win64 组件（解压即用）
+            ### 本版核心更新
+            - **全新瑞士极简单焦控制舱 UI**：顶栏设备快速切换、左侧实体手机 ⇄ 虚拟宽屏平滑变形动画预览、全套逻辑交互动效，彻底解决长序列号与按钮重叠/截断问题。
+            - **完整虚拟显示器（Virtual Display）支持**：支持桌面宽屏/便携窗口/竖屏副屏/跟随主屏预设、`--flex-display` 窗口拉伸自适应、`--display-ime-policy=local`、关闭保留应用至主屏，以及一键读取手机应用指定 `--start-app`。
+            - **彻底修复按键无响应与 Windows 启动稳定性**：重构所有点击命中区域，启动 `scrcpy.exe` 时自动注入 `ADB`、`SCRCPY_SERVER_PATH` 与 `PATH`，异常退出时即时提示真实错误详情。
 
             ### 快速使用
             1. 下载下方 `ScrcpyDesk-${{ env.RELEASE_TAG }}-win64-portable.zip` 并解压到任意文件夹。
-            2. 双击 `ScrcpyDesk.exe` 启动即可。
+            2. 双击 `ScrcpyDesk.exe` 即可开箱即用（已内置官方 `scrcpy v5.0.1` + `adb`）。
           files: |
             ${{ env.ZIP_PATH }}
             dist/SHA256SUMS.txt

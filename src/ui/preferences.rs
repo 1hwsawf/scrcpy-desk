@@ -1,4 +1,4 @@
-use eframe::egui::{self, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{self, CornerRadius, RichText, Sense, Stroke, Ui, Vec2};
 
 use crate::app::{LogLevel, ScrcpyDeskApp};
 use crate::config::{MirrorOptions, MirrorPreset};
@@ -53,26 +53,44 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
                 ui.spacing_mut().item_spacing.x = gap;
                 for preset in presets {
                     let selected = app.config.mirror.preset == preset;
-                    let bg = if selected { p.accent_soft } else { p.surface };
-                    let border = if selected { p.accent } else { p.border };
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(card_w, 58.0), Sense::click());
+                    let bg = if selected {
+                        p.accent_soft
+                    } else if resp.hovered() {
+                        p.surface_hover
+                    } else {
+                        p.surface
+                    };
+                    let border = if selected {
+                        p.accent_border
+                    } else if resp.hovered() {
+                        p.border_strong
+                    } else {
+                        p.border
+                    };
                     let title_fg = if selected { p.accent_text } else { p.text_primary };
 
-                    let resp = Frame::new()
-                        .fill(bg)
-                        .stroke(Stroke::new(if selected { 1.5 } else { 1.0_f32 }, border))
-                        .corner_radius(CornerRadius::same(10))
-                        .inner_margin(Margin::symmetric(12, 10))
-                        .show(ui, |ui| {
-                            ui.set_width(card_w - 24.0);
-                            ui.set_min_height(48.0);
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 3.0;
-                                ui.label(RichText::new(preset.label()).size(13.0).strong().color(title_fg));
-                                ui.label(RichText::new(preset.description()).size(11.0).color(p.text_muted));
-                            });
-                        })
-                        .response
-                        .interact(Sense::click());
+                    ui.painter().rect(
+                        rect,
+                        CornerRadius::same(11),
+                        bg,
+                        Stroke::new(if selected { 1.5_f32 } else { 1.0_f32 }, border),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        egui::Pos2::new(rect.left() + 12.0, rect.top() + 20.0),
+                        egui::Align2::LEFT_CENTER,
+                        preset.label(),
+                        egui::FontId::proportional(13.0),
+                        title_fg,
+                    );
+                    ui.painter().text(
+                        egui::Pos2::new(rect.left() + 12.0, rect.top() + 40.0),
+                        egui::Align2::LEFT_CENTER,
+                        preset.description(),
+                        egui::FontId::proportional(11.0),
+                        p.text_muted,
+                    );
 
                     if resp.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -368,7 +386,11 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
             });
 
             // Live CLI Preview bar
-            let preview = scrcpy::format_command_preview(&app.config.mirror);
+            let preview = scrcpy::format_command_preview(
+                app.config.launch_mode,
+                &app.config.mirror,
+                &app.config.virtual_display,
+            );
             subtle_card_frame(p).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("参数预览").size(11.5).strong().color(p.text_muted));

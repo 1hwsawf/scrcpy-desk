@@ -7,7 +7,7 @@ pub struct Palette {
 
     // Surfaces
     pub canvas: Color32,
-    pub sidebar: Color32,
+    pub header: Color32,
     pub surface: Color32,
     pub surface_hover: Color32,
     pub surface_subtle: Color32,
@@ -22,10 +22,11 @@ pub struct Palette {
     pub text_secondary: Color32,
     pub text_muted: Color32,
 
-    // Primary Mineral Teal Accent
+    // Swiss Cobalt Primary Accent
     pub accent: Color32,
     pub accent_hover: Color32,
     pub accent_soft: Color32,
+    pub accent_border: Color32,
     pub accent_text: Color32,
 
     // Semantic colors
@@ -50,94 +51,96 @@ impl Palette {
         }
     }
 
-    /// Warm Porcelain Studio (Default Light Theme)
+    /// Swiss Cool White + Deep Cobalt (Proposal C Light)
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            canvas: Color32::from_rgb(0xF6, 0xF5, 0xF1),
-            sidebar: Color32::from_rgb(0xEE, 0xEC, 0xE6),
+            canvas: Color32::from_rgb(0xF3, 0xF5, 0xF9),
+            header: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            surface_hover: Color32::from_rgb(0xFA, 0xF9, 0xF6),
-            surface_subtle: Color32::from_rgb(0xF2, 0xF0, 0xEA),
-            input_bg: Color32::from_rgb(0xFC, 0xFC, 0xFA),
+            surface_hover: Color32::from_rgb(0xF8, 0xFA, 0xFC),
+            surface_subtle: Color32::from_rgb(0xF1, 0xF5, 0xF9),
+            input_bg: Color32::from_rgb(0xF8, 0xFA, 0xFC),
 
-            border: Color32::from_rgb(0xE5, 0xE1, 0xD8),
-            border_strong: Color32::from_rgb(0xD4, 0xCF, 0xC4),
+            border: Color32::from_rgb(0xE2, 0xE8, 0xF0),
+            border_strong: Color32::from_rgb(0xCB, 0xD5, 0xE1),
 
-            text_primary: Color32::from_rgb(0x1C, 0x1B, 0x19),
-            text_secondary: Color32::from_rgb(0x5A, 0x57, 0x51),
-            text_muted: Color32::from_rgb(0x8D, 0x89, 0x80),
+            text_primary: Color32::from_rgb(0x0F, 0x17, 0x2A),
+            text_secondary: Color32::from_rgb(0x47, 0x55, 0x69),
+            text_muted: Color32::from_rgb(0x64, 0x74, 0x8B),
 
-            accent: Color32::from_rgb(0x0F, 0x76, 0x6E),
-            accent_hover: Color32::from_rgb(0x0D, 0x62, 0x5B),
-            accent_soft: Color32::from_rgb(0xE4, 0xF3, 0xF1),
-            accent_text: Color32::from_rgb(0x0B, 0x5E, 0x57),
+            accent: Color32::from_rgb(0x1D, 0x4E, 0xD8),
+            accent_hover: Color32::from_rgb(0x1E, 0x40, 0xAF),
+            accent_soft: Color32::from_rgb(0xEF, 0xF6, 0xFF),
+            accent_border: Color32::from_rgb(0x25, 0x63, 0xEB),
+            accent_text: Color32::from_rgb(0x1D, 0x4E, 0xD8),
 
-            success: Color32::from_rgb(0x15, 0x80, 0x3D),
-            success_soft: Color32::from_rgb(0xE7, 0xF6, 0xEC),
+            success: Color32::from_rgb(0x16, 0xA3, 0x4A),
+            success_soft: Color32::from_rgb(0xDC, 0xFC, 0xE7),
             warning: Color32::from_rgb(0xB4, 0x53, 0x09),
             warning_soft: Color32::from_rgb(0xFE, 0xF3, 0xC7),
-            danger: Color32::from_rgb(0xC2, 0x32, 0x2B),
-            danger_hover: Color32::from_rgb(0xA6, 0x28, 0x22),
-            danger_soft: Color32::from_rgb(0xFC, 0xEB, 0xEA),
-
-            card_shadow: Shadow {
-                offset: [0, 2],
-                blur: 10,
-                spread: 0,
-                color: Color32::from_rgba_unmultiplied(28, 25, 23, 12),
-            },
-            toast_shadow: Shadow {
-                offset: [0, 6],
-                blur: 20,
-                spread: 0,
-                color: Color32::from_rgba_unmultiplied(28, 25, 23, 30),
-            },
-        }
-    }
-
-    /// Crisp Graphite Studio (Dark Theme)
-    pub fn dark() -> Self {
-        Self {
-            is_dark: true,
-            canvas: Color32::from_rgb(0x13, 0x15, 0x18),
-            sidebar: Color32::from_rgb(0x18, 0x1B, 0x1F),
-            surface: Color32::from_rgb(0x1E, 0x21, 0x27),
-            surface_hover: Color32::from_rgb(0x25, 0x29, 0x30),
-            surface_subtle: Color32::from_rgb(0x19, 0x1C, 0x21),
-            input_bg: Color32::from_rgb(0x15, 0x17, 0x1B),
-
-            border: Color32::from_rgb(0x2B, 0x2F, 0x38),
-            border_strong: Color32::from_rgb(0x3B, 0x41, 0x4D),
-
-            text_primary: Color32::from_rgb(0xF2, 0xF1, 0xED),
-            text_secondary: Color32::from_rgb(0xA2, 0xA7, 0xB2),
-            text_muted: Color32::from_rgb(0x6E, 0x74, 0x80),
-
-            accent: Color32::from_rgb(0x0F, 0x8F, 0x84),
-            accent_hover: Color32::from_rgb(0x13, 0xA4, 0x97),
-            accent_soft: Color32::from_rgb(0x15, 0x2F, 0x2E),
-            accent_text: Color32::from_rgb(0x5E, 0xEA, 0xD4),
-
-            success: Color32::from_rgb(0x34, 0xD3, 0x99),
-            success_soft: Color32::from_rgb(0x13, 0x2C, 0x23),
-            warning: Color32::from_rgb(0xFB, 0xBF, 0x24),
-            warning_soft: Color32::from_rgb(0x2D, 0x23, 0x11),
-            danger: Color32::from_rgb(0xDC, 0x4C, 0x46),
-            danger_hover: Color32::from_rgb(0xEF, 0x5B, 0x54),
-            danger_soft: Color32::from_rgb(0x32, 0x19, 0x1A),
+            danger: Color32::from_rgb(0xDC, 0x26, 0x26),
+            danger_hover: Color32::from_rgb(0xB9, 0x1C, 0x1C),
+            danger_soft: Color32::from_rgb(0xFE, 0xE2, 0xE2),
 
             card_shadow: Shadow {
                 offset: [0, 3],
                 blur: 14,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 55),
+                color: Color32::from_rgba_unmultiplied(15, 23, 42, 13),
             },
             toast_shadow: Shadow {
                 offset: [0, 8],
                 blur: 24,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+                color: Color32::from_rgba_unmultiplied(15, 23, 42, 28),
+            },
+        }
+    }
+
+    /// Midnight Slate + Electric Cobalt (Proposal C Dark)
+    pub fn dark() -> Self {
+        Self {
+            is_dark: true,
+            canvas: Color32::from_rgb(0x0D, 0x11, 0x17),
+            header: Color32::from_rgb(0x13, 0x18, 0x21),
+            surface: Color32::from_rgb(0x16, 0x1C, 0x26),
+            surface_hover: Color32::from_rgb(0x1D, 0x25, 0x32),
+            surface_subtle: Color32::from_rgb(0x1B, 0x22, 0x2E),
+            input_bg: Color32::from_rgb(0x11, 0x16, 0x1E),
+
+            border: Color32::from_rgb(0x26, 0x30, 0x40),
+            border_strong: Color32::from_rgb(0x36, 0x43, 0x57),
+
+            text_primary: Color32::from_rgb(0xF1, 0xF5, 0xF9),
+            text_secondary: Color32::from_rgb(0x94, 0xA3, 0xB8),
+            text_muted: Color32::from_rgb(0x64, 0x74, 0x8B),
+
+            accent: Color32::from_rgb(0x25, 0x63, 0xEB),
+            accent_hover: Color32::from_rgb(0x3B, 0x82, 0xF6),
+            accent_soft: Color32::from_rgb(0x17, 0x25, 0x54),
+            accent_border: Color32::from_rgb(0x3B, 0x82, 0xF6),
+            accent_text: Color32::from_rgb(0x93, 0xC5, 0xFD),
+
+            success: Color32::from_rgb(0x34, 0xD3, 0x99),
+            success_soft: Color32::from_rgb(0x10, 0x2B, 0x22),
+            warning: Color32::from_rgb(0xFB, 0xBF, 0x24),
+            warning_soft: Color32::from_rgb(0x2D, 0x22, 0x10),
+            danger: Color32::from_rgb(0xEF, 0x44, 0x44),
+            danger_hover: Color32::from_rgb(0xF8, 0x71, 0x71),
+            danger_soft: Color32::from_rgb(0x33, 0x16, 0x19),
+
+            card_shadow: Shadow {
+                offset: [0, 4],
+                blur: 18,
+                spread: 0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 65),
+            },
+            toast_shadow: Shadow {
+                offset: [0, 8],
+                blur: 24,
+                spread: 0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 120),
             },
         }
     }
@@ -158,43 +161,42 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
     visuals.faint_bg_color = p.surface_subtle;
     visuals.extreme_bg_color = p.input_bg;
     visuals.code_bg_color = p.surface_subtle;
-    visuals.window_corner_radius = CornerRadius::same(12);
+    visuals.window_corner_radius = CornerRadius::same(14);
     visuals.window_stroke = Stroke::new(1.0_f32, p.border);
     visuals.window_shadow = p.toast_shadow;
     visuals.popup_shadow = p.card_shadow;
     visuals.selection.bg_fill = p.accent_soft;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
 
-    // Subtle crisp widgets
     visuals.widgets.noninteractive.bg_fill = p.surface;
     visuals.widgets.noninteractive.weak_bg_fill = p.surface_subtle;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text_secondary);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(8);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(9);
 
     visuals.widgets.inactive.bg_fill = p.surface;
     visuals.widgets.inactive.weak_bg_fill = p.surface;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(9);
 
     visuals.widgets.hovered.bg_fill = p.surface_hover;
     visuals.widgets.hovered.weak_bg_fill = p.surface_hover;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(9);
     visuals.widgets.hovered.expansion = 0.0;
 
     visuals.widgets.active.bg_fill = p.accent_soft;
     visuals.widgets.active.weak_bg_fill = p.accent_soft;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.accent_text);
-    visuals.widgets.active.corner_radius = CornerRadius::same(8);
+    visuals.widgets.active.corner_radius = CornerRadius::same(9);
     visuals.widgets.active.expansion = 0.0;
 
     visuals.widgets.open.bg_fill = p.surface_hover;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.accent);
-    visuals.widgets.open.corner_radius = CornerRadius::same(8);
+    visuals.widgets.open.corner_radius = CornerRadius::same(9);
 
     ctx.set_visuals(visuals);
 
@@ -204,14 +206,12 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
     style.spacing.text_edit_width = 240.0;
     style.spacing.scroll.bar_width = 6.0;
     style.spacing.scroll.handle_min_length = 28.0;
-    style.interaction.tooltip_delay = 0.35;
+    style.interaction.tooltip_delay = 0.3;
     ctx.set_style(style);
 
     p
 }
 
-/// Loads crisp native OS fonts (Segoe UI + Microsoft YaHei on Windows, Noto Sans + Noto CJK on Linux)
-/// so both Latin and Chinese characters render sharply without bloating the binary.
 pub fn configure_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 

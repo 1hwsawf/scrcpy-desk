@@ -5,6 +5,7 @@ use std::f32::consts::PI;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Smartphone,
+    Monitor,
     Wifi,
     Usb,
     Sliders,
@@ -50,6 +51,11 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32
         Icon::Smartphone => {
             painter.rect_stroke(r(5.5, 2.5, 13.0, 19.0), CornerRadius::same((s * 0.12) as u8), stroke, StrokeKind::Middle);
             painter.line_segment([pt(10.0, 18.5), pt(14.0, 18.5)], stroke);
+        }
+        Icon::Monitor => {
+            painter.rect_stroke(r(2.5, 4.0, 19.0, 12.5), CornerRadius::same((s * 0.11) as u8), stroke, StrokeKind::Middle);
+            painter.line_segment([pt(12.0, 16.5), pt(12.0, 20.0)], stroke);
+            painter.line_segment([pt(8.0, 20.0), pt(16.0, 20.0)], stroke);
         }
         Icon::Wifi => {
             draw_arc(painter, pt(12.0, 19.0), s * 0.40, -PI * 0.77, -PI * 0.23, stroke);
