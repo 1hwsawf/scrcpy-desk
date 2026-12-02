@@ -268,6 +268,7 @@ pub fn parse_launch_uri(uri: &str) -> Option<(String, String)> {
     }
 }
 
+#[allow(dead_code)]
 pub fn url_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for b in input.bytes() {

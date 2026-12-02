@@ -64,8 +64,8 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
     let total_w = ui.available_width();
     let total_h = ui.available_height();
     let gap = 16.0;
-    let hero_w = 332.0_f32.min((total_w * 0.31).max(316.0));
-    let deck_w = (total_w - hero_w - gap).max(480.0);
+    let hero_w = (total_w * 0.30).clamp(288.0, 332.0);
+    let deck_w = (total_w - hero_w - gap).max(420.0);
 
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
@@ -887,21 +887,22 @@ fn render_vd_strip(
                 ui.spacing_mut().item_spacing.x = gap;
                 for (idx, preset) in presets.iter().enumerate() {
                     let selected = app.config.virtual_display.selected_preset == idx;
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(tile_w, 50.0), Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(tile_w, 52.0), Sense::hover());
 
-                    // Edit icon rect at top-right corner (allocated FIRST so it receives clicks cleanly!)
+                    // Register background card FIRST, then corner edit button SECOND so edit_resp
+                    // sits ON TOP in egui's hit-test stack and NEVER gets swallowed by card_resp!
+                    let card_resp = ui.interact(
+                        rect,
+                        ui.id().with(("vd_preset_card", idx)),
+                        Sense::click(),
+                    );
                     let edit_rect = Rect::from_min_size(
-                        Pos2::new(rect.right() - 26.0, rect.top() + 7.0),
-                        Vec2::splat(20.0),
+                        Pos2::new(rect.right() - 28.0, rect.top() + 6.0),
+                        Vec2::splat(22.0),
                     );
                     let edit_resp = ui.interact(
                         edit_rect,
                         ui.id().with(("vd_preset_edit", idx)),
-                        Sense::click(),
-                    );
-                    let card_resp = ui.interact(
-                        rect,
-                        ui.id().with(("vd_preset_card", idx)),
                         Sense::click(),
                     );
 
@@ -928,21 +929,21 @@ fn render_vd_strip(
                         StrokeKind::Inside,
                     );
                     ui.painter().text(
-                        Pos2::new(rect.left() + 11.0, rect.top() + 16.0),
+                        Pos2::new(rect.left() + 11.0, rect.top() + 17.0),
                         Align2::LEFT_CENTER,
                         &preset.name,
                         FontId::proportional(12.5),
                         if selected { p.accent_text } else { p.text_primary },
                     );
                     ui.painter().text(
-                        Pos2::new(rect.left() + 11.0, rect.top() + 35.0),
+                        Pos2::new(rect.left() + 11.0, rect.top() + 36.0),
                         Align2::LEFT_CENTER,
                         preset.spec_label(),
                         FontId::monospace(10.5),
                         p.text_muted,
                     );
 
-                    // Corner edit pencil button
+                    // Corner edit pencil button (drawn on top with clear hover highlight)
                     ui.painter().rect(
                         edit_rect,
                         CornerRadius::same(6),
@@ -952,7 +953,7 @@ fn render_vd_strip(
                     );
                     draw_icon(
                         ui.painter(),
-                        Rect::from_center_size(edit_rect.center(), Vec2::splat(11.0)),
+                        Rect::from_center_size(edit_rect.center(), Vec2::splat(11.5)),
                         Icon::Edit,
                         if selected || edit_resp.hovered() { p.accent_text } else { p.text_muted },
                     );
@@ -960,7 +961,9 @@ fn render_vd_strip(
                     if edit_resp.hovered() || card_resp.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
-                    if edit_resp.on_hover_text("修改并保存该预设分辨率/DPI").clicked() {
+                    if edit_resp.on_hover_text("修改并保存该预设分辨率/DPI").clicked()
+                        || card_resp.double_clicked()
+                    {
                         open_edit_idx = Some(idx);
                     } else if card_resp.clicked() {
                         app.config.virtual_display.selected_preset = idx;
@@ -1138,13 +1141,20 @@ fn render_desktop_app_launcher(
                     {
                         trigger_reload = true;
                     }
+                    if segmented_chip(ui, p, "常用 App", app.managing_favorites)
+                        .on_hover_text("管理 / 添加 / 替换小屏与托盘常用 App")
+                        .clicked()
+                    {
+                        app.managing_favorites = true;
+                        app.replacing_favorite_slot = None;
+                    }
                     if segmented_chip(ui, p, "全部", app.app_show_system).clicked() {
                         app.app_show_system = true;
                     }
                     if segmented_chip(ui, p, "用户", !app.app_show_system).clicked() {
                         app.app_show_system = false;
                     }
-                    studio_text_edit(ui, p, &mut app.app_search_filter, 152.0, "搜索中文名 / 包名…");
+                    studio_text_edit(ui, p, &mut app.app_search_filter, 146.0, "搜索中文名 / 包名…");
                 });
             });
 
@@ -1370,12 +1380,13 @@ fn render_app_fluent_context_menu(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
         Shortcut,
         EditParams,
         TogglePin,
+        ManageFavs,
         CopyPkg,
         Close,
     }
     let mut act: Option<MenuAct> = None;
 
-    let area_resp = egui::Area::new(egui::Id::new("app_fluent_ctx_menu_v4"))
+    let area_resp = egui::Area::new(egui::Id::new("app_fluent_ctx_menu_v5"))
         .order(Order::Foreground)
         .fixed_pos(clamped)
         .show(ctx, |ui| {
@@ -1431,9 +1442,16 @@ fn render_app_fluent_context_menu(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
                     if fluent_menu_item(ui, p, menu_w, Some(Icon::Sliders), "自定义画面参数…", param_hint, false, false).clicked() {
                         act = Some(MenuAct::EditParams);
                     }
-                    let pin_hint = if is_pinned { "已固定" } else { "" };
-                    if fluent_menu_item(ui, p, menu_w, Some(Icon::Bookmark), "固定到托盘菜单", pin_hint, false, false).clicked() {
+                    let (pin_lbl, pin_hint) = if is_pinned {
+                        ("从常用 App 移除", "已添加")
+                    } else {
+                        ("添加到常用 App", "小屏/托盘")
+                    };
+                    if fluent_menu_item(ui, p, menu_w, Some(Icon::Bookmark), pin_lbl, pin_hint, false, false).clicked() {
                         act = Some(MenuAct::TogglePin);
+                    }
+                    if fluent_menu_item(ui, p, menu_w, Some(Icon::Edit), "管理 / 替换常用 App…", "", false, false).clicked() {
+                        act = Some(MenuAct::ManageFavs);
                     }
 
                     fluent_menu_separator(ui, p, menu_w);
@@ -1483,11 +1501,15 @@ fn render_app_fluent_context_menu(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
                 let added = app.config.toggle_pinned_tray_app(&app_info.package, &app_info.name);
                 app.save_config();
                 let msg = if added {
-                    format!("已将「{}」固定到托盘快捷菜单", app_info.name)
+                    format!("已将「{}」添加到常用 App", app_info.name)
                 } else {
-                    format!("已从托盘快捷菜单移除「{}」", app_info.name)
+                    format!("已从常用 App 移除「{}」", app_info.name)
                 };
                 app.push_toast(LogLevel::Success, msg, None);
+            }
+            MenuAct::ManageFavs => {
+                app.managing_favorites = true;
+                app.replacing_favorite_slot = None;
             }
             MenuAct::CopyPkg => {
                 ctx.copy_text(app_info.package.clone());
@@ -1675,11 +1697,259 @@ fn render_per_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
     }
 }
 
+/// Modal to manage, add, remove, and replace Favorite Apps (`常用 App` shown in Mini Mode & System Tray).
+/// Defaults to ONLY 微信 & 红果免费短剧; every slot can be freely replaced or removed.
+pub fn render_manage_favorites_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
+    let mut open = app.managing_favorites;
+    let mut close_clicked = false;
+    let mut remove_idx: Option<usize> = None;
+    let mut pick_app: Option<(String, String)> = None;
+    let mut reset_default_favs = false;
+
+    let screen = ctx.screen_rect();
+    let win_w = 430.0_f32.min((screen.width() - 28.0).max(340.0));
+    let win_h = 440.0_f32.min((screen.height() - 28.0).max(185.0));
+
+    egui::Window::new("管理常用 App（小屏与托盘快捷入口）")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .fixed_size(Vec2::new(win_w, win_h))
+        .show(ctx, |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 9.0;
+
+                ui.horizontal(|ui| {
+                    let hint = if let Some(slot) = app.replacing_favorite_slot {
+                        format!("正在替换第 {} 个槽位：请在下方列表点击目标应用", slot + 1)
+                    } else {
+                        "默认仅包含微信与红果免费短剧，可自由添加、移除或替换任意槽位".to_string()
+                    };
+                    ui.label(
+                        RichText::new(hint)
+                            .size(11.5)
+                            .color(if app.replacing_favorite_slot.is_some() {
+                                p.accent_text
+                            } else {
+                                p.text_muted
+                            }),
+                    );
+                });
+
+                // Current Pinned Favorite Slots
+                let pinned = app.config.pinned_tray_apps.clone();
+                if pinned.is_empty() {
+                    ui.label(RichText::new("当前没有常用 App，可在下方列表点击添加").size(12.0).color(p.text_muted));
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("manage_favs_slots")
+                        .max_height(132.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 5.0;
+                            for (idx, pin) in pinned.iter().enumerate() {
+                                let is_replacing = app.replacing_favorite_slot == Some(idx);
+                                Frame::new()
+                                    .fill(if is_replacing { p.accent_soft } else { p.surface_subtle })
+                                    .stroke(Stroke::new(
+                                        1.0_f32,
+                                        if is_replacing { p.accent_border } else { p.border },
+                                    ))
+                                    .corner_radius(CornerRadius::same(9))
+                                    .inner_margin(Margin::symmetric(10, 6))
+                                    .show(ui, |ui| {
+                                        ui.set_width((win_w - 42.0).max(260.0));
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 8.0;
+                                            let (ir, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+                                            if let Some(tex) = app.app_icons.get(&pin.package) {
+                                                ui.painter().image(
+                                                    tex.id(),
+                                                    ir,
+                                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                                    Color32::WHITE,
+                                                );
+                                            } else {
+                                                let (bg, glyph) = app_brand_visual(&pin.name, &pin.package);
+                                                ui.painter().rect_filled(ir, CornerRadius::same(6), bg);
+                                                ui.painter().text(
+                                                    ir.center(),
+                                                    Align2::CENTER_CENTER,
+                                                    &glyph,
+                                                    FontId::proportional(11.0),
+                                                    Color32::WHITE,
+                                                );
+                                            }
+                                            ui.label(
+                                                RichText::new(&pin.name)
+                                                    .size(12.5)
+                                                    .strong()
+                                                    .color(p.text_primary),
+                                            );
+
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                                if icon_action_button(ui, p, Icon::Trash, "移除该常用 App", false, true, true)
+                                                    .clicked()
+                                                {
+                                                    remove_idx = Some(idx);
+                                                }
+                                                let rep_lbl = if is_replacing { "取消替换" } else { "替换" };
+                                                if segmented_chip(ui, p, rep_lbl, is_replacing).clicked() {
+                                                    app.replacing_favorite_slot = if is_replacing { None } else { Some(idx) };
+                                                }
+                                            });
+                                        });
+                                    });
+                            }
+                        });
+                }
+
+                horizontal_divider(ui, p);
+
+                // Searchable installed apps picker
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(if app.replacing_favorite_slot.is_some() {
+                            "选择替换的新应用"
+                        } else {
+                            "从手机已装应用添加"
+                        })
+                        .size(12.0)
+                        .strong()
+                        .color(p.text_secondary),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        studio_text_edit(ui, p, &mut app.fav_search_filter, 170.0, "搜索应用名 / 包名…");
+                    });
+                });
+
+                let serial = app.selected_serial.clone().unwrap_or_default();
+                let all_apps = app.device_apps.get(&serial).cloned().unwrap_or_default();
+                let filter = app.fav_search_filter.trim().to_ascii_lowercase();
+                let candidates: Vec<AndroidAppInfo> = all_apps
+                    .into_iter()
+                    .filter(|a| !a.is_system)
+                    .filter(|a| {
+                        filter.is_empty()
+                            || a.name.to_ascii_lowercase().contains(&filter)
+                            || a.package.to_ascii_lowercase().contains(&filter)
+                    })
+                    .collect();
+
+                egui::ScrollArea::vertical()
+                    .id_salt("manage_favs_picker")
+                    .max_height((win_h - 275.0).max(60.0))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        if candidates.is_empty() {
+                            ui.label(
+                                RichText::new("连接设备并加载应用列表后，即可在此自由挑选任意应用")
+                                    .size(12.0)
+                                    .color(p.text_muted),
+                            );
+                        } else {
+                            for candidate in &candidates {
+                                let already_pinned = app
+                                    .config
+                                    .pinned_tray_apps
+                                    .iter()
+                                    .any(|x| x.package == candidate.package);
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(&candidate.name)
+                                            .size(12.5)
+                                            .color(p.text_primary),
+                                    );
+                                    ui.label(
+                                        RichText::new(&candidate.package)
+                                            .monospace()
+                                            .size(10.0)
+                                            .color(p.text_muted),
+                                    );
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        let btn_lbl = if app.replacing_favorite_slot.is_some() {
+                                            "选此替换"
+                                        } else if already_pinned {
+                                            "已添加"
+                                        } else {
+                                            "添加"
+                                        };
+                                        let enabled = app.replacing_favorite_slot.is_some() || !already_pinned;
+                                        if studio_button_sized(
+                                            ui,
+                                            p,
+                                            btn_lbl,
+                                            None,
+                                            if enabled { ButtonVariant::Secondary } else { ButtonVariant::Subtle },
+                                            enabled,
+                                            Some(76.0),
+                                            26.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            pick_app = Some((candidate.package.clone(), candidate.name.clone()));
+                                        }
+                                    });
+                                });
+                            }
+                        }
+                    });
+
+                horizontal_divider(ui, p);
+                ui.horizontal(|ui| {
+                    if studio_button(ui, p, "恢复默认（微信 / 红果）", None, ButtonVariant::Subtle, true).clicked() {
+                        reset_default_favs = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if studio_button(ui, p, "完成", Some(Icon::Check), ButtonVariant::Primary, true).clicked() {
+                            close_clicked = true;
+                        }
+                    });
+                });
+            });
+        });
+
+    if reset_default_favs {
+        app.config.pinned_tray_apps = crate::config::AppConfig::default().pinned_tray_apps;
+        app.replacing_favorite_slot = None;
+        app.save_config();
+        app.push_toast(LogLevel::Info, "已恢复默认常用 App（微信、红果免费短剧）", None);
+    }
+    if let Some(idx) = remove_idx {
+        if idx < app.config.pinned_tray_apps.len() {
+            let removed = app.config.pinned_tray_apps.remove(idx);
+            app.replacing_favorite_slot = None;
+            app.save_config();
+            app.push_toast(LogLevel::Info, format!("已移除常用 App「{}」", removed.name), None);
+        }
+    }
+    if let Some((pkg, name)) = pick_app {
+        if let Some(slot_idx) = app.replacing_favorite_slot.take() {
+            app.config.replace_pinned_tray_app(slot_idx, &pkg, &name);
+            app.save_config();
+            app.push_toast(LogLevel::Success, format!("已将第 {} 位替换为「{}」", slot_idx + 1, name), None);
+        } else {
+            app.config.toggle_pinned_tray_app(&pkg, &name);
+            app.save_config();
+            app.push_toast(LogLevel::Success, format!("已添加常用 App「{}」", name), None);
+        }
+    }
+    if !open || close_clicked {
+        app.managing_favorites = false;
+        app.replacing_favorite_slot = None;
+    }
+}
+
 /// Curated vibrant brand colors + crisp 1-character glyph fallback when an app icon hasn't cached yet.
 pub fn app_brand_visual(name: &str, package: &str) -> (Color32, String) {
     let lower = package.to_ascii_lowercase();
     let color = if lower.contains("tencent.mm") {
         Color32::from_rgb(0x07, 0xC1, 0x60)
+    } else if lower.contains("phoenix.read") {
+        Color32::from_rgb(0xE0, 0x52, 0x5E)
     } else if lower.contains("bili") {
         Color32::from_rgb(0xFB, 0x72, 0x99)
     } else if lower.contains("aweme") || lower.contains("tiktok") {

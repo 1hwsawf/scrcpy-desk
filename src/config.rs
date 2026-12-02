@@ -444,6 +444,8 @@ pub struct AppConfig {
     pub virtual_display: VirtualDisplayOptions,
     pub camera: CameraOptions,
     pub fm_grid_view: bool,
+    /// When a USB Android device connects, automatically enable tcpip:5555 and connect wirelessly!
+    pub auto_wifi_on_usb: bool,
     pub custom_scrcpy_path: String,
     pub custom_adb_path: String,
     pub capture_dir: String,
@@ -467,6 +469,7 @@ impl Default for AppConfig {
             virtual_display: VirtualDisplayOptions::default(),
             camera: CameraOptions::default(),
             fm_grid_view: true,
+            auto_wifi_on_usb: true,
             custom_scrcpy_path: String::new(),
             custom_adb_path: String::new(),
             capture_dir: paths::default_capture_dir().to_string_lossy().to_string(),
@@ -476,18 +479,15 @@ impl Default for AppConfig {
             device_aliases: BTreeMap::new(),
             wireless_history: Vec::new(),
             app_overrides: BTreeMap::new(),
+            // Default ONLY WeChat & 红果免费短剧 — user can add, remove, or replace any slot!
             pinned_tray_apps: vec![
                 PinnedTrayApp {
                     package: "com.tencent.mm".to_string(),
                     name: "微信".to_string(),
                 },
                 PinnedTrayApp {
-                    package: "tv.danmaku.bili".to_string(),
-                    name: "哔哩哔哩".to_string(),
-                },
-                PinnedTrayApp {
-                    package: "com.android.settings".to_string(),
-                    name: "系统设置".to_string(),
+                    package: "com.phoenix.read".to_string(),
+                    name: "红果免费短剧".to_string(),
                 },
             ],
             file_bookmarks: vec![
@@ -589,6 +589,27 @@ impl AppConfig {
         }
     }
 
+    pub fn replace_pinned_tray_app(&mut self, slot_idx: usize, package: &str, name: &str) {
+        // Avoid duplicates if already pinned elsewhere
+        if let Some(existing) = self.pinned_tray_apps.iter().position(|a| a.package == package) {
+            if existing == slot_idx {
+                return;
+            }
+            let target = slot_idx.min(self.pinned_tray_apps.len() - 1);
+            self.pinned_tray_apps.swap(existing, target);
+            return;
+        }
+        let item = PinnedTrayApp {
+            package: package.to_string(),
+            name: name.to_string(),
+        };
+        if slot_idx < self.pinned_tray_apps.len() {
+            self.pinned_tray_apps[slot_idx] = item;
+        } else {
+            self.pinned_tray_apps.push(item);
+        }
+    }
+
     pub fn resolved_scrcpy_path(&self) -> PathBuf {
         paths::resolve_binary(&self.custom_scrcpy_path, paths::SCRCPY_BIN_NAME)
     }
@@ -648,5 +669,20 @@ mod tests {
         assert_eq!(loaded.close_action, CloseAction::MinimizeToTray);
         assert_eq!(loaded.camera.facing, "front");
         assert!(!loaded.camera.enable_mic);
+    }
+
+    #[test]
+    fn default_favorites_and_slot_replacement() {
+        let mut cfg = AppConfig::default();
+        assert!(cfg.auto_wifi_on_usb);
+        assert_eq!(cfg.pinned_tray_apps.len(), 2);
+        assert_eq!(cfg.pinned_tray_apps[0].package, "com.tencent.mm");
+        assert_eq!(cfg.pinned_tray_apps[1].package, "com.phoenix.read");
+        assert_eq!(cfg.pinned_tray_apps[1].name, "红果免费短剧");
+
+        cfg.replace_pinned_tray_app(1, "tv.danmaku.bili", "哔哩哔哩");
+        assert_eq!(cfg.pinned_tray_apps.len(), 2);
+        assert_eq!(cfg.pinned_tray_apps[1].package, "tv.danmaku.bili");
+        assert_eq!(cfg.pinned_tray_apps[1].name, "哔哩哔哩");
     }
 }

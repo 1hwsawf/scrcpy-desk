@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use eframe::egui::{self, ColorImage, Pos2, TextureHandle, TextureOptions, Vec2};
+use eframe::egui::{self, ColorImage, Pos2, TextureHandle, TextureOptions};
 
 use crate::adb::{
     self, ConnectionKind, DeviceInfo, DeviceState, KeyAction, PhoneNotification, PreviewCapture,
@@ -81,6 +83,19 @@ pub struct NotificationCard {
     pub received_at: Instant,
 }
 
+/// Active Android 11+ QR code wireless debugging pairing session (`WIFI:T:ADB;S:...;P:...;;`).
+#[derive(Debug, Clone)]
+pub struct QrPairingSession {
+    #[allow(dead_code)]
+    pub service_name: String,
+    #[allow(dead_code)]
+    pub password: String,
+    pub payload: String,
+    pub status: String,
+    pub is_paired: bool,
+    pub stop_flag: Arc<AtomicBool>,
+}
+
 #[derive(Debug, Clone)]
 pub enum BgMessage {
     EnvChecked {
@@ -114,6 +129,14 @@ pub enum BgMessage {
         serial: String,
         result: Result<Vec<PhoneNotification>, String>,
     },
+    QrPairProgress {
+        status: String,
+    },
+    QrPairFinished {
+        success: bool,
+        message: String,
+        address: Option<String>,
+    },
     ActionFinished {
         level: LogLevel,
         source: String,
@@ -133,8 +156,8 @@ pub struct ScrcpyDeskApp {
     pub device_switched_at: Instant,
     pub monitor_max_fps: u32,
 
-    // Compact Mini Mode (`缩小模式`) & Close Choice Dialog
-    pub compact_mode: bool,
+    // Native window-size driven Mini Mode status & Close Choice Dialog
+    pub is_mini_viewport: bool,
     pub show_close_dialog: bool,
     pub close_remember_choice: bool,
     pub force_quit: bool,
@@ -147,8 +170,9 @@ pub struct ScrcpyDeskApp {
     pub file_context_menu: Option<(Pos2, RemoteFileEntry)>,
     pub device_context_menu: Option<(Pos2, String)>,
     pub tray_popup: Option<Pos2>,
+    pub tray_popup_opened_at: Option<Instant>,
 
-    // Device state
+    // Device state + USB auto-Wi-Fi de-duplication
     pub devices: Vec<DeviceInfo>,
     pub selected_serial: Option<String>,
     pub editing_alias_serial: Option<String>,
@@ -156,6 +180,7 @@ pub struct ScrcpyDeskApp {
     pub is_refreshing: bool,
     pub busy_label: Option<String>,
     pub last_refresh: Instant,
+    auto_wifi_attempted: HashSet<String>,
 
     // Live 10s screen preview state (with silent black-screen guard)
     pub preview_textures: HashMap<String, TextureHandle>,
@@ -167,6 +192,11 @@ pub struct ScrcpyDeskApp {
 
     // Editable VD Preset modal: (index, name, width_str, height_str, dpi_str)
     pub editing_vd_preset: Option<(usize, String, String, String, String)>,
+
+    // Customizable & Replaceable Favorite Apps (`常用 App`) Manager Modal
+    pub managing_favorites: bool,
+    pub replacing_favorite_slot: Option<usize>,
+    pub fav_search_filter: String,
 
     // Chinese App List + Real Extracted & Disk-Cached App Icons
     pub device_apps: HashMap<String, Vec<AndroidAppInfo>>,
@@ -207,11 +237,12 @@ pub struct ScrcpyDeskApp {
     pub scrcpy_version: Option<String>,
     pub scrcpy_error: Option<String>,
 
-    // Wireless form inputs
+    // Wireless form inputs + Android 11+ QR pairing session
     pub wifi_ip_input: String,
     pub wifi_port_input: String,
     pub pair_addr_input: String,
     pub pair_code_input: String,
+    pub qr_pairing: Option<QrPairingSession>,
 
     // Processes, tray, anti-sleep, logs & toasts
     pub scrcpy: ScrcpyManager,
@@ -238,7 +269,6 @@ impl ScrcpyDeskApp {
         icon_rgba: Vec<u8>,
         icon_size: u32,
         demo_mode: bool,
-        start_mini: bool,
         initial_theme: Option<ThemeMode>,
         initial_tab: Option<ActiveTab>,
         initial_mode: Option<LaunchMode>,
@@ -262,14 +292,15 @@ impl ScrcpyDeskApp {
 
         let (tx, rx) = mpsc::channel();
         let now = Instant::now();
+        let active_tab = initial_tab.unwrap_or(ActiveTab::Deck);
 
         let mut app = Self {
             config,
-            active_tab: initial_tab.unwrap_or(ActiveTab::Deck),
+            active_tab,
             tab_switched_at: now - Duration::from_secs(2),
             device_switched_at: now - Duration::from_secs(2),
             monitor_max_fps,
-            compact_mode: start_mini,
+            is_mini_viewport: false,
             show_close_dialog: false,
             close_remember_choice: false,
             force_quit: false,
@@ -278,6 +309,7 @@ impl ScrcpyDeskApp {
             file_context_menu: None,
             device_context_menu: None,
             tray_popup: None,
+            tray_popup_opened_at: None,
             devices: Vec::new(),
             selected_serial: None,
             editing_alias_serial: None,
@@ -285,11 +317,15 @@ impl ScrcpyDeskApp {
             is_refreshing: false,
             busy_label: None,
             last_refresh: now - Duration::from_secs(600),
+            auto_wifi_attempted: HashSet::new(),
             preview_textures: HashMap::new(),
             last_preview_fetch: now - Duration::from_secs(60),
             is_fetching_preview: false,
             live_fps: HashMap::new(),
             editing_vd_preset: None,
+            managing_favorites: false,
+            replacing_favorite_slot: None,
+            fav_search_filter: String::new(),
             device_apps: HashMap::new(),
             loading_apps: false,
             app_search_filter: String::new(),
@@ -325,6 +361,7 @@ impl ScrcpyDeskApp {
             wifi_port_input: "5555".to_string(),
             pair_addr_input: String::new(),
             pair_code_input: String::new(),
+            qr_pairing: None,
             scrcpy: ScrcpyManager::new(),
             tray,
             sleep_prevented: false,
@@ -345,12 +382,16 @@ impl ScrcpyDeskApp {
                 LogLevel::Info,
                 "系统",
                 format!(
-                    "Scrcpy Desk v4.0 已启动（显示器最大刷新率 {}Hz · 防多窗重音 + 图标缓存就绪）",
+                    "Scrcpy Desk v0.0.5 已启动（显示器最大刷新率 {}Hz · 扫码无线 + 有线自动转无线 + 通用图标引擎就绪）",
                     monitor_max_fps
                 ),
             );
             app.check_environment();
             app.refresh_devices();
+        }
+
+        if app.active_tab == ActiveTab::Wireless {
+            app.start_qr_pairing();
         }
 
         app
@@ -391,6 +432,8 @@ impl ScrcpyDeskApp {
         self.config
             .device_aliases
             .insert(serial.clone(), "红米主力机".to_string());
+        self.config
+            .record_wireless_history("192.168.1.108:5555", "红米主力机");
         self.selected_serial = Some(serial.clone());
         self.live_fps.insert(serial.clone(), 143);
 
@@ -398,6 +441,7 @@ impl ScrcpyDeskApp {
             serial.clone(),
             vec![
                 AndroidAppInfo { name: "微信".into(), package: "com.tencent.mm".into(), is_system: false },
+                AndroidAppInfo { name: "红果免费短剧".into(), package: "com.phoenix.read".into(), is_system: false },
                 AndroidAppInfo { name: "哔哩哔哩".into(), package: "tv.danmaku.bili".into(), is_system: false },
                 AndroidAppInfo { name: "抖音".into(), package: "com.ss.android.ugc.aweme".into(), is_system: false },
                 AndroidAppInfo { name: "小红书".into(), package: "com.xingin.xhs".into(), is_system: false },
@@ -522,19 +566,6 @@ impl ScrcpyDeskApp {
             .send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
     }
 
-    pub fn set_compact_mode(&mut self, compact: bool, ctx: &egui::Context) {
-        if self.compact_mode == compact {
-            return;
-        }
-        self.compact_mode = compact;
-        self.close_all_context_menus();
-        if compact {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(396.0, 172.0)));
-        } else {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(1240.0, 770.0)));
-        }
-    }
-
     pub fn close_all_context_menus(&mut self) {
         self.app_context_menu = None;
         self.file_context_menu = None;
@@ -543,13 +574,156 @@ impl ScrcpyDeskApp {
 
     pub fn switch_tab(&mut self, tab: ActiveTab) {
         if self.active_tab != tab {
+            let prev = self.active_tab;
             self.active_tab = tab;
             self.tab_switched_at = Instant::now();
             self.close_all_context_menus();
             if tab == ActiveTab::Files {
                 self.load_remote_dir(&self.fm_current_dir.clone());
             }
+            if tab == ActiveTab::Wireless {
+                if self.qr_pairing.is_none() {
+                    self.start_qr_pairing();
+                }
+            } else if prev == ActiveTab::Wireless {
+                self.stop_qr_pairing();
+            }
         }
+    }
+
+    /// Starts an Android 11+ QR code wireless debugging pairing session (`WIFI:T:ADB;S:...;P:...;;`).
+    pub fn start_qr_pairing(&mut self) {
+        self.stop_qr_pairing();
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mix1 = (nanos ^ (nanos >> 27)).wrapping_mul(0x9e3779b97f4a7c15);
+        let mix2 = (mix1 ^ (mix1 >> 31)).wrapping_mul(0xbf58476d1ce4e5b9);
+
+        let svc_hex = format!("{:06X}", (mix1 & 0xFF_FFFF) as u32);
+        let service_name = format!("ADB_WIFI_{}", svc_hex);
+        let password = format!("{:08X}", (mix2 & 0xFFFF_FFFF) as u32);
+        let payload = format!("WIFI:T:ADB;S:{};P:{};;", service_name, password);
+        let stop_flag = Arc::new(AtomicBool::new(false));
+
+        self.qr_pairing = Some(QrPairingSession {
+            service_name: service_name.clone(),
+            password: password.clone(),
+            payload,
+            status: "等待手机扫码（开发者选项 → 无线调试 → 使用二维码配对）".to_string(),
+            is_paired: false,
+            stop_flag: stop_flag.clone(),
+        });
+
+        if self.demo_mode {
+            return;
+        }
+
+        let adb_path = self.config.resolved_adb_path();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        let started = Instant::now();
+
+        std::thread::spawn(move || {
+            let mut tried_addrs: HashSet<String> = HashSet::new();
+            while !stop_flag.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(180)
+            {
+                if let Ok(services) = adb::mdns_discover_services(&adb_path) {
+                    // Match our exact QR service name first, or any active pairing service broadcasting right now
+                    let pairing_svc = services
+                        .iter()
+                        .find(|s| {
+                            s.service_type.contains("_adb-tls-pairing")
+                                && s.instance.contains(&service_name)
+                        })
+                        .or_else(|| {
+                            services.iter().find(|s| {
+                                s.service_type.contains("_adb-tls-pairing")
+                                    && !tried_addrs.contains(&s.address)
+                            })
+                        });
+
+                    if let Some(svc) = pairing_svc {
+                        tried_addrs.insert(svc.address.clone());
+                        let _ = tx.send(BgMessage::QrPairProgress {
+                            status: format!("发现设备 {}，正在自动配对…", svc.address),
+                        });
+                        ctx.request_repaint();
+
+                        match adb::pair_wireless(&adb_path, &svc.address, &password) {
+                            Ok(_) => {
+                                let pair_ip = svc.address.split(':').next().unwrap_or("");
+                                let _ = tx.send(BgMessage::QrPairProgress {
+                                    status: "配对成功！正在自动建立无线调试连接…".to_string(),
+                                });
+                                ctx.request_repaint();
+
+                                // Poll up to 8s for the newly paired device's `_adb-tls-connect._tcp` port
+                                let mut connected_addr: Option<String> = None;
+                                for _ in 0..8 {
+                                    if stop_flag.load(Ordering::Relaxed) {
+                                        return;
+                                    }
+                                    std::thread::sleep(Duration::from_millis(1000));
+                                    if let Ok(svcs2) = adb::mdns_discover_services(&adb_path) {
+                                        if let Some(conn) = svcs2.iter().find(|s| {
+                                            s.service_type.contains("_adb-tls-connect")
+                                                && (pair_ip.is_empty()
+                                                    || s.address.starts_with(pair_ip))
+                                        }) {
+                                            if adb::connect_wireless(&adb_path, &conn.address)
+                                                .is_ok()
+                                            {
+                                                connected_addr = Some(conn.address.clone());
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                let msg = if let Some(ref addr) = connected_addr {
+                                    format!("扫码配对并自动连接成功：{}", addr)
+                                } else {
+                                    "扫码配对成功！已刷新设备列表".to_string()
+                                };
+                                let _ = tx.send(BgMessage::QrPairFinished {
+                                    success: true,
+                                    message: msg,
+                                    address: connected_addr,
+                                });
+                                ctx.request_repaint();
+                                return;
+                            }
+                            Err(_) => {
+                                // Continue polling in case another mDNS pairing entry appears
+                            }
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1200));
+            }
+        });
+    }
+
+    pub fn stop_qr_pairing(&mut self) {
+        if let Some(session) = self.qr_pairing.take() {
+            session.stop_flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn clear_local_caches(&mut self) {
+        let removed = adb::clear_cache_dirs(&paths::icon_cache_dir(), &paths::thumb_cache_dir());
+        self.app_icons.clear();
+        self.app_icon_requested.clear();
+        self.icon_queue.clear();
+        self.fm_thumbnails.clear();
+        self.fm_thumb_requested.clear();
+        self.thumb_queue.clear();
+        let msg = format!("已清理 {} 个本地图标与缩略图缓存文件（将自动重新提取）", removed);
+        self.push_log(LogLevel::Info, "缓存", &msg);
+        self.push_toast(LogLevel::Success, msg, None);
     }
 
     pub fn select_device(&mut self, serial: String) {
@@ -572,12 +746,6 @@ impl ScrcpyDeskApp {
 
     pub fn is_device_mirroring(&self, serial: &str) -> bool {
         self.scrcpy.is_any_running_for(serial) || self.demo_running.contains_key(serial)
-    }
-
-    pub fn device_running_mode(&self, serial: &str) -> Option<LaunchMode> {
-        self.scrcpy
-            .running_mode(serial)
-            .or_else(|| self.demo_running.get(serial).copied())
     }
 
     pub fn has_online_device(&self) -> bool {
@@ -1731,6 +1899,7 @@ impl ScrcpyDeskApp {
             match cmd {
                 TrayCommand::OpenPhysicalMirror => {
                     self.tray_popup = None;
+                    self.tray_popup_opened_at = None;
                     if let Some(dev) = self
                         .selected_device()
                         .filter(|d| d.state == DeviceState::Online)
@@ -1749,6 +1918,7 @@ impl ScrcpyDeskApp {
                     let lx = (x / ppp - 220.0).max(16.0);
                     let ly = (y / ppp - 320.0).max(16.0);
                     self.tray_popup = Some(Pos2::new(lx, ly));
+                    self.tray_popup_opened_at = Some(Instant::now());
                     ctx.request_repaint();
                 }
             }
@@ -1759,6 +1929,8 @@ impl ScrcpyDeskApp {
         self.force_quit = true;
         self.show_close_dialog = false;
         self.tray_popup = None;
+        self.tray_popup_opened_at = None;
+        self.stop_qr_pairing();
         self.scrcpy.stop_all();
         system::set_prevent_sleep(false);
         let _ = self.config.save();
@@ -1768,6 +1940,7 @@ impl ScrcpyDeskApp {
     pub fn minimize_to_tray_now(&mut self, ctx: &egui::Context) {
         self.show_close_dialog = false;
         self.tray_popup = None;
+        self.tray_popup_opened_at = None;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
     }
 
@@ -1808,6 +1981,16 @@ impl ScrcpyDeskApp {
                     match res {
                         Ok(list) => {
                             self.devices = list;
+                            // Clear unplugged USB devices from de-duplication set so re-plugging triggers again
+                            let current_usb_serials: HashSet<String> = self
+                                .devices
+                                .iter()
+                                .filter(|d| d.connection == ConnectionKind::Usb)
+                                .map(|d| d.serial.clone())
+                                .collect();
+                            self.auto_wifi_attempted
+                                .retain(|s| current_usb_serials.contains(s));
+
                             let still_exists = self
                                 .selected_serial
                                 .as_deref()
@@ -1832,6 +2015,46 @@ impl ScrcpyDeskApp {
                                     && !self.preview_textures.contains_key(&dev.serial)
                                 {
                                     self.capture_preview_now(&dev.serial);
+                                }
+                            }
+
+                            // Auto-enable wireless debugging & auto-connect when a wired USB phone connects!
+                            if self.config.auto_wifi_on_usb && !self.demo_mode {
+                                let online_wifi_ips: HashSet<String> = self
+                                    .devices
+                                    .iter()
+                                    .filter(|d| {
+                                        d.state == DeviceState::Online
+                                            && d.connection == ConnectionKind::Wifi
+                                    })
+                                    .filter_map(|d| d.wifi_ip.clone())
+                                    .collect();
+
+                                let auto_targets: Vec<(String, String)> = self
+                                    .devices
+                                    .iter()
+                                    .filter(|d| {
+                                        d.state == DeviceState::Online
+                                            && d.connection == ConnectionKind::Usb
+                                            && d.wifi_ip.as_ref().is_some_and(|ip| {
+                                                !online_wifi_ips.contains(ip)
+                                            })
+                                            && !self.auto_wifi_attempted.contains(&d.serial)
+                                    })
+                                    .map(|d| (d.serial.clone(), self.device_display_name(d)))
+                                    .collect();
+
+                                for (usb_serial, label) in auto_targets {
+                                    self.auto_wifi_attempted.insert(usb_serial.clone());
+                                    self.push_log(
+                                        LogLevel::Info,
+                                        "自动无线",
+                                        format!(
+                                            "检测到有线设备「{}」，自动开启无线调试并建立连接…",
+                                            label
+                                        ),
+                                    );
+                                    self.switch_usb_to_wifi(&usb_serial, &label);
                                 }
                             }
                         }
@@ -1953,6 +2176,35 @@ impl ScrcpyDeskApp {
                                 }
                             }
                         }
+                    }
+                }
+                BgMessage::QrPairProgress { status } => {
+                    if let Some(session) = &mut self.qr_pairing {
+                        session.status = status;
+                    }
+                }
+                BgMessage::QrPairFinished {
+                    success,
+                    message,
+                    address,
+                } => {
+                    if let Some(session) = &mut self.qr_pairing {
+                        session.status = message.clone();
+                        session.is_paired = success;
+                    }
+                    if let Some(addr) = address {
+                        self.config.record_wireless_history(&addr, "扫码配对设备");
+                        self.save_config();
+                    }
+                    let lvl = if success {
+                        LogLevel::Success
+                    } else {
+                        LogLevel::Error
+                    };
+                    self.push_log(lvl, "扫码配对", &message);
+                    self.push_toast(lvl, message, None);
+                    if success {
+                        self.refresh_devices();
                     }
                 }
                 BgMessage::ActionFinished {
@@ -2148,6 +2400,9 @@ impl ScrcpyDeskApp {
 
 impl eframe::App for ScrcpyDeskApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let screen = ctx.screen_rect();
+        self.is_mini_viewport = screen.width() < 780.0 || screen.height() < 520.0;
+
         self.handle_close_request(ctx);
         self.advance_theme_reveal(ctx);
         self.drain_background_events();
@@ -2185,7 +2440,7 @@ impl eframe::App for ScrcpyDeskApp {
 
             // Silent 10-second live screenshot preview (with black-screen guard)
             if self.config.live_preview_enabled
-                && !self.compact_mode
+                && !self.is_mini_viewport
                 && self.active_tab == ActiveTab::Deck
                 && self.config.launch_mode == LaunchMode::Physical
                 && !self.is_fetching_preview
@@ -2237,6 +2492,7 @@ impl eframe::App for ScrcpyDeskApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.stop_qr_pairing();
         self.scrcpy.stop_all();
         system::set_prevent_sleep(false);
         let _ = self.config.save();

@@ -693,6 +693,24 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
         );
     });
 
+    // Keyboard shortcuts (F2 rename, Delete remove) when no text input is focused
+    if !ui.ctx().wants_keyboard_input() && app.fm_renaming.is_none() {
+        if let Some(sel_path) = app.fm_selected_path.clone() {
+            if let Some(sel_entry) = app
+                .fm_entries
+                .iter()
+                .find(|e| e.full_path == sel_path)
+                .cloned()
+            {
+                if ui.ctx().input(|i| i.key_pressed(egui::Key::F2)) {
+                    trigger_rename_start = Some(sel_entry);
+                } else if ui.ctx().input(|i| i.key_pressed(egui::Key::Delete)) {
+                    trigger_delete = Some(sel_entry);
+                }
+            }
+        }
+    }
+
     // Theme-Adapted Fluent File Context Menu
     if app.file_context_menu.is_some() {
         render_file_fluent_context_menu(app, ui.ctx(), p);

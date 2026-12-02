@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adb;
+mod apk_icon;
 mod app;
 mod config;
 mod paths;
@@ -62,8 +63,10 @@ fn main() -> eframe::Result<()> {
         height: icon_size,
     };
 
+    // Native Windows window resizing triggers Mini Mode automatically (< 780x520).
+    // Minimum inner size [400, 210] guarantees all Mini Mode controls remain 100% readable.
     let init_size = if start_mini {
-        [396.0, 172.0]
+        [420.0, 224.0]
     } else {
         [1240.0, 770.0]
     };
@@ -71,7 +74,7 @@ fn main() -> eframe::Result<()> {
     let viewport = egui::ViewportBuilder::default()
         .with_title("Scrcpy Desk")
         .with_inner_size(init_size)
-        .with_min_inner_size([360.0, 168.0])
+        .with_min_inner_size([400.0, 210.0])
         .with_icon(window_icon);
 
     let native_options = eframe::NativeOptions {
@@ -88,7 +91,6 @@ fn main() -> eframe::Result<()> {
                 icon_rgba,
                 icon_size,
                 demo_mode,
-                start_mini,
                 initial_theme,
                 initial_tab,
                 initial_mode,

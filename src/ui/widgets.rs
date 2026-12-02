@@ -36,13 +36,13 @@ pub fn page_header(
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.label(
                 RichText::new(title)
-                    .size(20.0)
+                    .size(19.0)
                     .strong()
                     .color(p.text_primary),
             );
             ui.label(
                 RichText::new(subtitle)
-                    .size(12.5)
+                    .size(12.0)
                     .color(p.text_secondary),
             );
         });
@@ -79,7 +79,6 @@ pub enum ButtonVariant {
     Subtle,
 }
 
-/// Tactile button with smooth hover color interpolation and crisp press-down motion.
 pub fn studio_button(
     ui: &mut Ui,
     p: &Palette,
@@ -101,12 +100,12 @@ pub fn studio_button_sized(
     forced_width: Option<f32>,
     height: f32,
 ) -> Response {
-    let font = FontId::proportional(if height >= 42.0 { 14.5 } else { 13.0 });
+    let font = FontId::proportional(if height >= 40.0 { 14.0 } else { 12.5 });
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE);
+        .layout_no_wrap(label.to_string(), font.clone(), p.text_primary);
     let icon_w = if icon.is_some() { 15.0 + 7.0 } else { 0.0 };
-    let auto_w = (galley.size().x + icon_w + 28.0).max(76.0);
+    let auto_w = (galley.size().x + icon_w + 26.0).max(74.0);
     let desired = Vec2::new(forced_width.unwrap_or(auto_w), height);
 
     let sense = if enabled { Sense::click() } else { Sense::hover() };
@@ -133,20 +132,36 @@ pub fn studio_button_sized(
             } else {
                 lerp_c(p.accent, p.accent_hover, hover_t)
             };
-            let fg = if enabled { Color32::WHITE } else { p.text_muted };
+            let fg = if enabled {
+                p.accent_btn_ink
+            } else {
+                p.text_muted
+            };
             (bg, fg, Stroke::NONE)
         }
         ButtonVariant::Danger => {
-            let bg = if !enabled {
-                p.border
+            if p.is_dark {
+                // Soft coral outline/tinted danger button in Dark Mode (WCAG AA!)
+                let bg = if !enabled {
+                    p.surface_subtle
+                } else {
+                    lerp_c(p.danger_soft, Color32::from_rgb(0x3D, 0x24, 0x2A), hover_t)
+                };
+                let fg = if enabled { p.danger } else { p.text_muted };
+                let st = Stroke::new(1.0_f32, if enabled { p.danger } else { p.border });
+                (bg, fg, st)
             } else {
-                lerp_c(p.danger, p.danger_hover, hover_t)
-            };
-            let fg = if enabled { Color32::WHITE } else { p.text_muted };
-            (bg, fg, Stroke::NONE)
+                let bg = if !enabled {
+                    p.border
+                } else {
+                    lerp_c(p.danger, p.danger_hover, hover_t)
+                };
+                let fg = if enabled { Color32::WHITE } else { p.text_muted };
+                (bg, fg, Stroke::NONE)
+            }
         }
         ButtonVariant::Secondary => {
-            let bg = lerp_c(p.surface, p.surface_hover, hover_t);
+            let bg = lerp_c(p.surface_subtle, p.surface_elevated, hover_t);
             let fg = if enabled { p.text_primary } else { p.text_muted };
             let border = lerp_c(p.border, p.border_strong, hover_t);
             (bg, fg, Stroke::new(1.0_f32, border))
@@ -164,13 +179,13 @@ pub fn studio_button_sized(
 
     if ui.is_rect_visible(draw_rect) {
         let painter = ui.painter();
-        let radius = if height >= 42.0 { 11 } else { 9 };
+        let radius = if height >= 40.0 { 10 } else { 8 };
         painter.rect(draw_rect, CornerRadius::same(radius), bg, stroke, StrokeKind::Inside);
 
         let content_w = galley.size().x + icon_w;
         let mut x = draw_rect.center().x - content_w * 0.5;
         if let Some(ic) = icon {
-            let ic_size = if height >= 42.0 { 16.5 } else { 15.0 };
+            let ic_size = if height >= 40.0 { 16.0 } else { 14.5 };
             let ic_rect = Rect::from_center_size(
                 Pos2::new(x + ic_size * 0.5, draw_rect.center().y),
                 Vec2::splat(ic_size),
@@ -190,163 +205,6 @@ pub fn studio_button_sized(
     resp
 }
 
-/// Tactile vertical tile button (Icon stacked above crisp label) for Focus Deck tools.
-pub fn tool_tile_button(
-    ui: &mut Ui,
-    p: &Palette,
-    icon: Icon,
-    label: &str,
-    width: f32,
-    enabled: bool,
-) -> Response {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 64.0), sense);
-
-    let hover_t = ui
-        .ctx()
-        .animate_bool_responsive(resp.id.with("hov"), enabled && resp.hovered());
-    let press_y = if enabled && resp.is_pointer_button_down_on() {
-        1.5
-    } else {
-        -hover_t * 1.2
-    };
-    let draw_rect = rect.translate(Vec2::new(0.0, press_y));
-
-    let lerp_c = |a: Color32, b: Color32, t: f32| -> Color32 {
-        egui::lerp(egui::Rgba::from(a)..=egui::Rgba::from(b), t).into()
-    };
-
-    let bg = if !enabled {
-        p.surface_subtle
-    } else {
-        lerp_c(p.surface_subtle, p.accent_soft, hover_t * 0.75)
-    };
-    let border = if !enabled {
-        p.border
-    } else {
-        lerp_c(p.border, p.accent_border, hover_t)
-    };
-    let ic_fg = if !enabled {
-        p.text_muted
-    } else {
-        lerp_c(p.text_secondary, p.accent_text, hover_t)
-    };
-    let txt_fg = if !enabled {
-        p.text_muted
-    } else {
-        lerp_c(p.text_primary, p.accent_text, hover_t * 0.8)
-    };
-
-    if ui.is_rect_visible(draw_rect) {
-        let painter = ui.painter();
-        painter.rect(
-            draw_rect,
-            CornerRadius::same(11),
-            bg,
-            Stroke::new(1.0_f32, border),
-            StrokeKind::Inside,
-        );
-
-        let ic_rect = Rect::from_center_size(
-            Pos2::new(draw_rect.center().x, draw_rect.top() + 23.0),
-            Vec2::splat(18.0),
-        );
-        draw_icon(painter, ic_rect, icon, ic_fg);
-
-        let galley = painter.layout_no_wrap(label.to_string(), FontId::proportional(12.0), txt_fg);
-        painter.galley(
-            Pos2::new(
-                draw_rect.center().x - galley.size().x * 0.5,
-                draw_rect.bottom() - galley.size().y - 10.0,
-            ),
-            galley,
-            txt_fg,
-        );
-    }
-
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-
-    resp
-}
-
-/// Tactile hardware remote key (compact icon + short label) with instant press depression.
-pub fn remote_key_button(
-    ui: &mut Ui,
-    p: &Palette,
-    icon: Icon,
-    label: &str,
-    width: f32,
-    enabled: bool,
-) -> Response {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 48.0), sense);
-
-    let hover_t = ui
-        .ctx()
-        .animate_bool_responsive(resp.id.with("hov"), enabled && resp.hovered());
-    let press_y = if enabled && resp.is_pointer_button_down_on() {
-        1.6
-    } else {
-        -hover_t * 0.8
-    };
-    let draw_rect = rect.translate(Vec2::new(0.0, press_y));
-
-    let lerp_c = |a: Color32, b: Color32, t: f32| -> Color32 {
-        egui::lerp(egui::Rgba::from(a)..=egui::Rgba::from(b), t).into()
-    };
-
-    let bg = if !enabled {
-        p.surface_subtle
-    } else {
-        lerp_c(p.surface_subtle, p.surface_hover, hover_t)
-    };
-    let border = if !enabled {
-        p.border
-    } else {
-        lerp_c(p.border, p.accent_border, hover_t)
-    };
-    let fg = if !enabled {
-        p.text_muted
-    } else {
-        lerp_c(p.text_secondary, p.accent_text, hover_t)
-    };
-
-    if ui.is_rect_visible(draw_rect) {
-        let painter = ui.painter();
-        painter.rect(
-            draw_rect,
-            CornerRadius::same(10),
-            bg,
-            Stroke::new(1.0_f32, border),
-            StrokeKind::Inside,
-        );
-
-        let ic_rect = Rect::from_center_size(
-            Pos2::new(draw_rect.center().x, draw_rect.top() + 17.0),
-            Vec2::splat(14.5),
-        );
-        draw_icon(painter, ic_rect, icon, fg);
-
-        let galley = painter.layout_no_wrap(label.to_string(), FontId::proportional(11.0), fg);
-        painter.galley(
-            Pos2::new(
-                draw_rect.center().x - galley.size().x * 0.5,
-                draw_rect.bottom() - galley.size().y - 6.0,
-            ),
-            galley,
-            fg,
-        );
-    }
-
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-
-    resp
-}
-
 /// Smooth animated 3-way sliding segmented control for `实体主屏` | `虚拟屏` | `摄像头`.
 pub fn sliding_mode_switch(ui: &mut Ui, p: &Palette, mode: &mut LaunchMode, width: f32) -> bool {
     let mut changed = false;
@@ -356,7 +214,7 @@ pub fn sliding_mode_switch(ui: &mut Ui, p: &Palette, mode: &mut LaunchMode, widt
     ui.painter().rect(
         rect,
         CornerRadius::same(10),
-        p.surface_subtle,
+        if p.is_dark { p.canvas } else { p.surface_subtle },
         Stroke::new(1.0_f32, p.border),
         StrokeKind::Inside,
     );
@@ -402,8 +260,8 @@ pub fn sliding_mode_switch(ui: &mut Ui, p: &Palette, mode: &mut LaunchMode, widt
     ui.painter().rect(
         thumb_rect,
         CornerRadius::same(8),
-        p.surface,
-        Stroke::new(1.0_f32, p.border),
+        p.surface_elevated,
+        Stroke::new(1.0_f32, if p.is_dark { p.border_strong } else { p.border }),
         StrokeKind::Inside,
     );
 
@@ -427,7 +285,6 @@ pub fn sliding_mode_switch(ui: &mut Ui, p: &Palette, mode: &mut LaunchMode, widt
     changed
 }
 
-/// Top header device pill tab (Proposal C Focus Switcher).
 pub fn device_pill_tab(
     ui: &mut Ui,
     p: &Palette,
@@ -439,7 +296,7 @@ pub fn device_pill_tab(
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font.clone(), p.text_primary);
-    let desired = Vec2::new(galley.size().x + 38.0, 34.0);
+    let desired = Vec2::new(galley.size().x + 38.0, 32.0);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
 
     let hover_t = ui
@@ -465,81 +322,13 @@ pub fn device_pill_tab(
             rect,
             CornerRadius::same(100),
             bg,
-            Stroke::new(if selected { 1.4_f32 } else { 1.0_f32 }, border),
+            Stroke::new(if selected { 1.2_f32 } else { 1.0_f32 }, border),
             StrokeKind::Inside,
         );
         painter.circle_filled(Pos2::new(rect.left() + 14.0, rect.center().y), 3.6, dot_color);
         let text_galley = painter.layout_no_wrap(label.to_string(), font, fg);
         painter.galley(
             Pos2::new(rect.left() + 24.0, rect.center().y - text_galley.size().y * 0.5),
-            text_galley,
-            fg,
-        );
-    }
-
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp
-}
-
-/// Top header compact navigation pill button.
-pub fn header_nav_pill(
-    ui: &mut Ui,
-    p: &Palette,
-    icon: Icon,
-    label: &str,
-    selected: bool,
-    badge_count: usize,
-) -> Response {
-    let font = FontId::proportional(12.5);
-    let badge_str = if badge_count > 0 {
-        format!(" {}", badge_count)
-    } else {
-        String::new()
-    };
-    let full = format!("{}{}", label, badge_str);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(full.clone(), font.clone(), p.text_primary);
-    let desired = Vec2::new(galley.size().x + 40.0, 34.0);
-    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
-
-    let hover_t = ui
-        .ctx()
-        .animate_bool_responsive(resp.id.with("hov"), resp.hovered());
-    let lerp_c = |a: Color32, b: Color32, t: f32| -> Color32 {
-        egui::lerp(egui::Rgba::from(a)..=egui::Rgba::from(b), t).into()
-    };
-
-    let (bg, border, fg) = if selected {
-        (p.accent_soft, p.accent_border, p.accent_text)
-    } else {
-        (
-            lerp_c(p.surface, p.surface_hover, hover_t),
-            lerp_c(p.border, p.border_strong, hover_t),
-            lerp_c(p.text_secondary, p.text_primary, hover_t),
-        )
-    };
-
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        painter.rect(
-            rect,
-            CornerRadius::same(9),
-            bg,
-            Stroke::new(1.0_f32, border),
-            StrokeKind::Inside,
-        );
-        let ic_rect = Rect::from_center_size(
-            Pos2::new(rect.left() + 16.0, rect.center().y),
-            Vec2::splat(14.5),
-        );
-        draw_icon(painter, ic_rect, icon, fg);
-
-        let text_galley = painter.layout_no_wrap(full, font, fg);
-        painter.galley(
-            Pos2::new(rect.left() + 29.0, rect.center().y - text_galley.size().y * 0.5),
             text_galley,
             fg,
         );
@@ -569,14 +358,14 @@ pub fn icon_action_button(
         if resp.hovered() {
             (p.danger_soft, p.danger, p.danger)
         } else {
-            (p.surface, p.danger, p.border)
+            (p.surface_subtle, p.danger, p.border)
         }
     } else if active {
-        (p.accent_soft, p.accent_text, p.accent)
+        (p.accent_soft, p.accent_text, p.accent_border)
     } else if resp.hovered() {
-        (p.surface_hover, p.text_primary, p.border_strong)
+        (p.surface_elevated, p.text_primary, p.border_strong)
     } else {
-        (p.surface, p.text_secondary, p.border)
+        (p.surface_subtle, p.text_secondary, p.border)
     };
 
     if ui.is_rect_visible(rect) {
@@ -588,7 +377,7 @@ pub fn icon_action_button(
             Stroke::new(1.0_f32, border),
             StrokeKind::Inside,
         );
-        let ic_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.5));
+        let ic_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0));
         draw_icon(painter, ic_rect, icon, fg);
     }
 
@@ -600,7 +389,7 @@ pub fn icon_action_button(
 }
 
 pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
-    let desired = Vec2::new(40.0, 22.0);
+    let desired = Vec2::new(38.0, 21.0);
     let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -623,34 +412,43 @@ pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
 
         let knob_radius = radius - 3.0;
         let knob_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
+        let knob_col = if p.is_dark {
+            egui::lerp(
+                egui::Rgba::from(p.text_secondary)..=egui::Rgba::from(p.accent_btn_ink),
+                how_on,
+            )
+            .into()
+        } else {
+            Color32::WHITE
+        };
         ui.painter()
-            .circle_filled(Pos2::new(knob_x, rect.center().y), knob_radius, Color32::WHITE);
+            .circle_filled(Pos2::new(knob_x, rect.center().y), knob_radius, knob_col);
     }
 
     resp
 }
 
 pub fn segmented_chip(ui: &mut Ui, p: &Palette, label: &str, selected: bool) -> Response {
-    let font = FontId::proportional(12.5);
+    let font = FontId::proportional(12.0);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font.clone(), p.text_primary);
-    let desired = Vec2::new((galley.size().x + 22.0).max(48.0), 30.0);
+    let desired = Vec2::new((galley.size().x + 20.0).max(44.0), 28.0);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
 
     let (bg, fg, border) = if selected {
         (p.accent_soft, p.accent_text, p.accent_border)
     } else if resp.hovered() {
-        (p.surface_hover, p.text_primary, p.border_strong)
+        (p.surface_elevated, p.text_primary, p.border_strong)
     } else {
-        (p.surface, p.text_secondary, p.border)
+        (p.surface_subtle, p.text_secondary, p.border)
     };
 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.rect(
             rect,
-            CornerRadius::same(8),
+            CornerRadius::same(7),
             bg,
             Stroke::new(1.0_f32, border),
             StrokeKind::Inside,
@@ -677,7 +475,7 @@ pub fn setting_toggle_row(
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 1.5;
+            ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(RichText::new(title).size(13.0).strong().color(p.text_primary));
             ui.label(RichText::new(description).size(11.5).color(p.text_muted));
         });
@@ -716,10 +514,10 @@ pub fn studio_text_edit(
     )
 }
 
-/// Sleek, Light/Dark theme-adapted Fluent context menu container.
+/// Sleek, Light/Dark theme-adapted Fluent context menu container (Level 3 elevated surface).
 pub fn fluent_menu_frame(p: &Palette) -> Frame {
     Frame::new()
-        .fill(p.surface)
+        .fill(p.surface_elevated)
         .stroke(Stroke::new(1.0_f32, p.border_strong))
         .corner_radius(CornerRadius::same(13))
         .inner_margin(Margin::same(6))
@@ -748,7 +546,7 @@ pub fn fluent_menu_item(
         }
     } else if accent {
         if hovered {
-            (p.accent, Color32::WHITE, Color32::from_rgba_unmultiplied(255, 255, 255, 210))
+            (p.accent, p.accent_btn_ink, p.accent_btn_ink)
         } else {
             (p.accent_soft, p.accent_text, p.accent_text)
         }
@@ -800,6 +598,6 @@ pub fn fluent_menu_separator(ui: &mut Ui, p: &Palette, width: f32) {
             Pos2::new(rect.left() + 8.0, rect.center().y),
             Pos2::new(rect.right() - 8.0, rect.center().y),
         ],
-        Stroke::new(1.0_f32, p.border),
+        Stroke::new(1.0_f32, p.border_strong),
     );
 }

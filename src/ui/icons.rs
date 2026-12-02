@@ -361,6 +361,7 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32
     }
 }
 
+#[allow(dead_code)]
 /// Draws the minimalist Scrcpy Desk brand emblem inside `rect`.
 pub fn draw_brand_emblem(painter: &egui::Painter, rect: Rect, accent: Color32) {
     let r = (rect.width() * 0.24) as u8;

@@ -32,9 +32,12 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
         render_tray_popup_viewport(app, ctx, p);
     }
 
-    // Compact Mini Mode (`缩小模式`)
-    if app.compact_mode {
+    // Native Windows Window-Triggered Mini Mode (`width < 780 || height < 520`)
+    if app.is_mini_viewport {
         render_compact_mini_mode(app, ctx, p);
+        if app.managing_favorites {
+            deck::render_manage_favorites_modal(app, ctx, p);
+        }
         if app.show_close_dialog {
             render_close_choice_dialog(app, ctx, p);
         }
@@ -51,8 +54,8 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
 
     // Full Mode Top Navigation Bar:
     // - Left: Device Switcher Pills (no duplicate title) + "+ 添加设备"
-    // - Right: Fixed-position 7-icon toolbar: [Mini] [Refresh] [Files] [Params] [Logs] [GitHub] [Theme]
-    egui::TopBottomPanel::top("swiss_top_header_v4")
+    // - Right: Fixed-position 6-icon toolbar: [Refresh] [Files] [Params] [Logs] [GitHub] [Theme]
+    egui::TopBottomPanel::top("swiss_top_header_v5")
         .exact_height(56.0)
         .frame(
             Frame::new()
@@ -76,11 +79,10 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
             let mut trigger_theme_pos: Option<Pos2> = None;
             let mut trigger_refresh = false;
             let mut trigger_github = false;
-            let mut trigger_mini = false;
 
             let full_w = ui.available_width();
-            // Fixed right toolbar width: 7 icons * 34px + 6 gaps * 6px = 274px (100% locked!)
-            let right_bar_w = 7.0 * 34.0 + 6.0 * 6.0;
+            // Fixed right toolbar width: 6 icons * 34px + 5 gaps * 6px = 234px (100% locked!)
+            let right_bar_w = 6.0 * 34.0 + 5.0 * 6.0;
             let left_bar_w = (full_w - right_bar_w - 16.0).max(260.0);
 
             ui.horizontal_centered(|ui| {
@@ -165,34 +167,20 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
                         if aresp.hovered() {
                             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        if aresp.on_hover_text("连接局域网无线设备或配对新手机").clicked() {
+                        if aresp.on_hover_text("扫码连接、局域网直连或配对新手机").clicked() {
                             next_tab = Some(ActiveTab::Wireless);
                         }
                     },
                 );
 
-                // Right Fixed-Position ICON-ONLY Toolbar (7 locked 34×34 slots)
+                // Right Fixed-Position ICON-ONLY Toolbar (6 locked 34×34 slots)
                 ui.allocate_ui_with_layout(
                     Vec2::new(right_bar_w, 34.0),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
 
-                        // 1. Compact Mini Mode (`缩小模式`)
-                        if fixed_header_icon_btn(
-                            ui,
-                            p,
-                            Icon::MinimizeMode,
-                            true,
-                            false,
-                            "切换至缩小模式（迷你悬浮窗）",
-                        )
-                        .clicked()
-                        {
-                            trigger_mini = true;
-                        }
-
-                        // 2. Refresh icon
+                        // 1. Refresh icon
                         let refresh_tip = if app.has_online_device() {
                             "立即刷新设备（已连接设备时每 5 分钟自动刷新）"
                         } else {
@@ -202,7 +190,7 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
                             trigger_refresh = true;
                         }
 
-                        // 3. Full-Screen File Manager
+                        // 2. Full-Screen File Manager
                         if fixed_header_icon_btn(
                             ui,
                             p,
@@ -220,14 +208,14 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
                             });
                         }
 
-                        // 4. Detailed Video & Audio Parameters
+                        // 3. Settings & Video/Audio Parameters
                         if fixed_header_icon_btn(
                             ui,
                             p,
                             Icon::Sliders,
                             app.active_tab == ActiveTab::Preferences,
                             false,
-                            "高级画质、音频与窗口行为参数",
+                            "设置与高级画质参数",
                         )
                         .clicked()
                         {
@@ -238,7 +226,7 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
                             });
                         }
 
-                        // 5. Logs & Environment
+                        // 4. Logs & Environment
                         let has_err = app.logs.iter().any(|l| l.level == LogLevel::Error);
                         if fixed_header_icon_btn(
                             ui,
@@ -257,7 +245,7 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
                             });
                         }
 
-                        // 6. GitHub Repository (directly to the left of Theme toggle)
+                        // 5. GitHub Repository (directly to the left of Theme toggle)
                         if fixed_header_icon_btn(
                             ui,
                             p,
@@ -271,7 +259,7 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
                             trigger_github = true;
                         }
 
-                        // 7. Day/Night True Circular Clip-Path Reveal Toggle
+                        // 6. Day/Night True Circular Clip-Path Reveal Toggle
                         let (theme_ic, theme_tip) = match app.config.theme {
                             ThemeMode::Light => (Icon::Moon, "切换深色主题"),
                             ThemeMode::Dark => (Icon::Sun, "切换浅色主题"),
@@ -284,9 +272,6 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
                 );
             });
 
-            if trigger_mini {
-                app.set_compact_mode(true, ctx);
-            }
             if let Some(serial) = select_dev {
                 app.select_device(serial);
             }
@@ -342,6 +327,11 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
         render_device_context_menu(app, ctx, p);
     }
 
+    // Customizable & Replaceable Favorite Apps Manager Modal
+    if app.managing_favorites {
+        deck::render_manage_favorites_modal(app, ctx, p);
+    }
+
     // Window Close (`×`) Choice Dialog
     if app.show_close_dialog {
         render_close_choice_dialog(app, ctx, p);
@@ -369,189 +359,243 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     }
 }
 
-/// Compact Mini Mode (`缩小模式`): sleek floating control bar showing only essential controls
-/// with a 1-click button (`⤢ 展开完整界面`) to restore the full UI.
+/// Native Windows Window-Triggered Mini Mode (`width < 780 || height < 520`):
+/// Automatically appears when the user shrinks or snaps the Windows window smaller,
+/// and automatically expands back to Full Mode when resized wider or maximized!
 fn render_compact_mini_mode(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
-    let mut trigger_expand = false;
     let mut trigger_mode: Option<LaunchMode> = None;
     let mut trigger_app: Option<(String, String)> = None;
     let mut trigger_stop = false;
+    let mut trigger_manage_favs = false;
+    let mut trigger_theme_pos: Option<Pos2> = None;
 
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(p.surface).inner_margin(Margin::same(14)))
+        .frame(Frame::new().fill(p.canvas).inner_margin(Margin::same(14)))
         .show(ctx, |ui| {
             let dev = app.selected_device().cloned();
             let is_online = dev.as_ref().is_some_and(|d| d.state == DeviceState::Online);
             let is_running = dev.as_ref().is_some_and(|d| app.is_device_mirroring(&d.serial));
 
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 11.0;
+            Frame::new()
+                .fill(p.surface)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(Margin::same(14))
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 11.0;
 
-                // Row 1: Device Name + Battery + Expand Button
-                ui.horizontal(|ui| {
-                    let dot_col = if is_online { p.success } else { p.text_muted };
-                    let (dr, _) = ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
-                    ui.painter().circle_filled(dr.center(), 4.2, dot_col);
+                        // Row 1: Device Name + Battery + Subtle Hint + Theme Toggle
+                        ui.horizontal(|ui| {
+                            let dot_col = if is_online { p.success } else { p.text_muted };
+                            let (dr, _) = ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
+                            ui.painter().circle_filled(dr.center(), 4.2, dot_col);
 
-                    let name = dev
-                        .as_ref()
-                        .map(|d| app.device_display_name(d))
-                        .unwrap_or_else(|| "等待设备连接".to_string());
-                    let short: String = if name.chars().count() > 11 {
-                        format!("{}…", name.chars().take(10).collect::<String>())
-                    } else {
-                        name
-                    };
-                    ui.label(RichText::new(short).size(14.0).strong().color(p.text_primary));
+                            let name = dev
+                                .as_ref()
+                                .map(|d| app.device_display_name(d))
+                                .unwrap_or_else(|| "等待设备连接".to_string());
+                            let short: String = if name.chars().count() > 11 {
+                                format!("{}…", name.chars().take(10).collect::<String>())
+                            } else {
+                                name
+                            };
+                            ui.label(RichText::new(short).size(14.0).strong().color(p.text_primary));
 
-                    if let Some(lvl) = dev.as_ref().and_then(|d| d.battery_level) {
-                        ui.label(
-                            RichText::new(format!("{}%", lvl))
-                                .size(11.5)
-                                .strong()
-                                .color(if lvl <= 20 { p.danger } else { p.success }),
-                        );
-                    }
+                            if let Some(lvl) = dev.as_ref().and_then(|d| d.battery_level) {
+                                ui.label(
+                                    RichText::new(format!("{}%", lvl))
+                                        .size(11.5)
+                                        .strong()
+                                        .color(if lvl <= 20 { p.danger } else { p.success }),
+                                );
+                            }
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if studio_button_sized(
-                            ui,
-                            p,
-                            "展开完整界面",
-                            Some(Icon::ExpandMode),
-                            ButtonVariant::Subtle,
-                            true,
-                            None,
-                            28.0,
-                        )
-                        .clicked()
-                        {
-                            trigger_expand = true;
-                        }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let (theme_ic, theme_tip) = match app.config.theme {
+                                    ThemeMode::Light => (Icon::Moon, "切换深色主题"),
+                                    ThemeMode::Dark => (Icon::Sun, "切换浅色主题"),
+                                };
+                                let (tr, tresp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+                                ui.painter().rect(
+                                    tr,
+                                    CornerRadius::same(7),
+                                    if tresp.hovered() { p.surface_elevated } else { p.surface_subtle },
+                                    Stroke::new(1.0_f32, p.border),
+                                    StrokeKind::Inside,
+                                );
+                                draw_icon(
+                                    ui.painter(),
+                                    Rect::from_center_size(tr.center(), Vec2::splat(13.5)),
+                                    theme_ic,
+                                    p.text_secondary,
+                                );
+                                if tresp.hovered() {
+                                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                                if tresp.on_hover_text(theme_tip).clicked() {
+                                    trigger_theme_pos = Some(tr.center());
+                                }
+
+                                ui.label(
+                                    RichText::new("拉宽窗口恢复完整界面")
+                                        .size(10.5)
+                                        .color(p.text_muted),
+                                );
+                            });
+                        });
+
+                        // Row 2: 3 Quick Launch Buttons (实体主屏 | 虚拟屏 | 摄像头) or Stop
+                        let inner_w = ui.available_width();
+                        let btn_w = ((inner_w - 14.0) / 3.0).max(86.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            if is_running {
+                                if studio_button_sized(
+                                    ui,
+                                    p,
+                                    "停止投屏",
+                                    Some(Icon::Stop),
+                                    ButtonVariant::Danger,
+                                    true,
+                                    Some(btn_w),
+                                    34.0,
+                                )
+                                .clicked()
+                                {
+                                    trigger_stop = true;
+                                }
+                            } else if studio_button_sized(
+                                ui,
+                                p,
+                                "实体主屏",
+                                Some(Icon::Play),
+                                ButtonVariant::Primary,
+                                is_online,
+                                Some(btn_w),
+                                34.0,
+                            )
+                            .clicked()
+                            {
+                                trigger_mode = Some(LaunchMode::Physical);
+                            }
+
+                            if studio_button_sized(
+                                ui,
+                                p,
+                                "虚拟屏",
+                                None,
+                                ButtonVariant::Secondary,
+                                is_online,
+                                Some(btn_w),
+                                34.0,
+                            )
+                            .clicked()
+                            {
+                                trigger_mode = Some(LaunchMode::VirtualDisplay);
+                            }
+
+                            if studio_button_sized(
+                                ui,
+                                p,
+                                "摄像头",
+                                None,
+                                ButtonVariant::Secondary,
+                                is_online,
+                                Some(btn_w),
+                                34.0,
+                            )
+                            .clicked()
+                            {
+                                trigger_mode = Some(LaunchMode::Camera);
+                            }
+                        });
+
+                        // Divider + Customizable Pinned App Quick Icons
+                        widgets::horizontal_divider(ui, p);
+
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.label(RichText::new("常用 App").size(11.5).strong().color(p.text_muted));
+
+                            let pinned = app.config.pinned_tray_apps.clone();
+                            for pin in pinned.iter().take(6) {
+                                if let Some(d) = &dev {
+                                    app.request_app_icon(&d.serial, &pin.package);
+                                }
+                                let (r, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+                                let draw_r = if resp.is_pointer_button_down_on() {
+                                    r.translate(Vec2::new(0.0, 1.2))
+                                } else {
+                                    r
+                                };
+                                if let Some(tex) = app.app_icons.get(&pin.package) {
+                                    ui.painter().image(
+                                        tex.id(),
+                                        draw_r,
+                                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                        Color32::WHITE,
+                                    );
+                                } else {
+                                    let (bg, glyph) = deck::app_brand_visual(&pin.name, &pin.package);
+                                    ui.painter().rect_filled(draw_r, CornerRadius::same(9), bg);
+                                    ui.painter().text(
+                                        draw_r.center(),
+                                        Align2::CENTER_CENTER,
+                                        &glyph,
+                                        FontId::proportional(13.5),
+                                        Color32::WHITE,
+                                    );
+                                }
+                                if resp.hovered() {
+                                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    ui.painter().rect_stroke(
+                                        draw_r,
+                                        CornerRadius::same(9),
+                                        Stroke::new(1.5_f32, p.accent),
+                                        StrokeKind::Outside,
+                                    );
+                                }
+                                if resp.on_hover_text(format!("虚拟屏启动：{}", pin.name)).clicked() && is_online {
+                                    trigger_app = Some((pin.package.clone(), pin.name.clone()));
+                                }
+                            }
+
+                            // "+" button to customize / add / replace favorite apps!
+                            let (pr, presp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+                            ui.painter().rect(
+                                pr,
+                                CornerRadius::same(9),
+                                if presp.hovered() { p.accent_soft } else { p.surface_subtle },
+                                Stroke::new(
+                                    1.0_f32,
+                                    if presp.hovered() { p.accent_border } else { p.border_strong },
+                                ),
+                                StrokeKind::Inside,
+                            );
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(pr.center(), Vec2::splat(14.0)),
+                                Icon::Plus,
+                                if presp.hovered() { p.accent_text } else { p.text_secondary },
+                            );
+                            if presp.hovered() {
+                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if presp.on_hover_text("自定义 / 添加 / 替换常用 App").clicked() {
+                                trigger_manage_favs = true;
+                            }
+                        });
                     });
                 });
-
-                // Row 2: 3 Quick Launch Buttons (实体主屏 | 虚拟屏 | 摄像头) or Stop
-                let inner_w = ui.available_width();
-                let btn_w = (inner_w - 14.0) / 3.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 7.0;
-                    if is_running {
-                        if studio_button_sized(
-                            ui,
-                            p,
-                            "停止投屏",
-                            Some(Icon::Stop),
-                            ButtonVariant::Danger,
-                            true,
-                            Some(btn_w),
-                            34.0,
-                        )
-                        .clicked()
-                        {
-                            trigger_stop = true;
-                        }
-                    } else if studio_button_sized(
-                        ui,
-                        p,
-                        "实体主屏",
-                        Some(Icon::Play),
-                        ButtonVariant::Primary,
-                        is_online,
-                        Some(btn_w),
-                        34.0,
-                    )
-                    .clicked()
-                    {
-                        trigger_mode = Some(LaunchMode::Physical);
-                    }
-
-                    if studio_button_sized(
-                        ui,
-                        p,
-                        "虚拟屏",
-                        None,
-                        ButtonVariant::Secondary,
-                        is_online,
-                        Some(btn_w),
-                        34.0,
-                    )
-                    .clicked()
-                    {
-                        trigger_mode = Some(LaunchMode::VirtualDisplay);
-                    }
-
-                    if studio_button_sized(
-                        ui,
-                        p,
-                        "摄像头",
-                        None,
-                        ButtonVariant::Secondary,
-                        is_online,
-                        Some(btn_w),
-                        34.0,
-                    )
-                    .clicked()
-                    {
-                        trigger_mode = Some(LaunchMode::Camera);
-                    }
-                });
-
-                // Divider + Pinned App Quick Icons
-                widgets::horizontal_divider(ui, p);
-
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.label(RichText::new("常用 App").size(11.5).strong().color(p.text_muted));
-
-                    let pinned = app.config.pinned_tray_apps.clone();
-                    for pin in pinned.iter().take(6) {
-                        if let Some(d) = &dev {
-                            app.request_app_icon(&d.serial, &pin.package);
-                        }
-                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                        let draw_r = if resp.is_pointer_button_down_on() {
-                            r.translate(Vec2::new(0.0, 1.2))
-                        } else {
-                            r
-                        };
-                        if let Some(tex) = app.app_icons.get(&pin.package) {
-                            ui.painter().image(
-                                tex.id(),
-                                draw_r,
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
-                        } else {
-                            let (bg, glyph) = deck::app_brand_visual(&pin.name, &pin.package);
-                            ui.painter().rect_filled(draw_r, CornerRadius::same(9), bg);
-                            ui.painter().text(
-                                draw_r.center(),
-                                Align2::CENTER_CENTER,
-                                &glyph,
-                                FontId::proportional(13.5),
-                                Color32::WHITE,
-                            );
-                        }
-                        if resp.hovered() {
-                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                            ui.painter().rect_stroke(
-                                draw_r,
-                                CornerRadius::same(9),
-                                Stroke::new(1.5_f32, p.accent),
-                                StrokeKind::Outside,
-                            );
-                        }
-                        if resp.on_hover_text(format!("虚拟屏启动：{}", pin.name)).clicked() && is_online {
-                            trigger_app = Some((pin.package.clone(), pin.name.clone()));
-                        }
-                    }
-                });
-            });
         });
 
-    if trigger_expand {
-        app.set_compact_mode(false, ctx);
+    if let Some(pos) = trigger_theme_pos {
+        app.trigger_theme_toggle(pos);
+    }
+    if trigger_manage_favs {
+        app.managing_favorites = true;
+        app.replacing_favorite_slot = None;
     }
     if let Some(dev) = app.selected_device().cloned() {
         if trigger_stop {
@@ -799,13 +843,20 @@ fn render_tray_popup_viewport(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
                 });
             });
 
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.viewport().close_requested()) {
+        let focus_lost = app
+            .tray_popup_opened_at
+            .is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(350))
+            && ctx.input(|i| i.viewport().focused == Some(false));
+        if focus_lost
+            || ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.viewport().close_requested())
+        {
             act = Some(TrayAct::ClosePopup);
         }
     });
 
     if let Some(a) = act {
         app.tray_popup = None;
+        app.tray_popup_opened_at = None;
         match a {
             TrayAct::Phys => {
                 if let Some(d) = dev {

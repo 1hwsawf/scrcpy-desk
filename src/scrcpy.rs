@@ -68,6 +68,7 @@ impl ScrcpyManager {
         }
     }
 
+    #[allow(dead_code)]
     pub fn running_mode(&self, serial: &str) -> Option<LaunchMode> {
         self.sessions
             .values()

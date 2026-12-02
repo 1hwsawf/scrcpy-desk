@@ -406,6 +406,45 @@ pub fn normalize_address(raw: &str) -> Result<String, String> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MdnsService {
+    pub instance: String,
+    pub service_type: String,
+    pub address: String,
+}
+
+/// Discovers active Android 11+ wireless debugging mDNS services (`_adb-tls-pairing._tcp` and `_adb-tls-connect._tcp`).
+pub fn mdns_discover_services(adb_path: &Path) -> Result<Vec<MdnsService>, String> {
+    let raw = run_adb_text(adb_path, &["mdns", "services"])?;
+    Ok(parse_mdns_services(&raw))
+}
+
+pub fn parse_mdns_services(output: &str) -> Vec<MdnsService> {
+    let mut services = Vec::new();
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with("List of discovered") {
+            continue;
+        }
+        // Standard `adb mdns services` line:
+        // `<instance>\t<service_type>\t<ip:port>`
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 3 {
+            let instance = parts[0].to_string();
+            let service_type = parts[1].to_string();
+            let address = parts[2].to_string();
+            if address.contains(':') {
+                services.push(MdnsService {
+                    instance,
+                    service_type,
+                    address,
+                });
+            }
+        }
+    }
+    services
+}
+
 #[derive(Debug, Clone)]
 pub enum PreviewCapture {
     Frame {
@@ -527,7 +566,7 @@ pub fn pull_file(
     run_adb_text(adb_path, &["-s", serial, "pull", remote_path, &dest_str])
 }
 
-fn shell_quote(s: &str) -> String {
+pub(crate) fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
@@ -558,6 +597,10 @@ pub fn rename_remote_path(
     old_path: &str,
     new_path: &str,
 ) -> Result<String, String> {
+    let new_leaf = new_path.rsplit('/').next().unwrap_or("").trim();
+    if new_leaf.is_empty() || new_leaf == "." || new_leaf == ".." || new_leaf.contains('\\') {
+        return Err("无效的新文件名".to_string());
+    }
     let cmd = format!("mv {} {}", shell_quote(old_path), shell_quote(new_path));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
 }
@@ -633,185 +676,30 @@ pub fn icon_cache_file(cache_dir: &Path, package: &str) -> PathBuf {
     cache_dir.join(format!("{}.png", safe_pkg))
 }
 
-/// Scores an APK ZIP entry path to find the best raster app launcher icon (PNG/WebP/JPG).
-pub fn score_apk_icon_entry(path: &str) -> Option<i32> {
-    let lower = path.to_ascii_lowercase();
-    if !(lower.ends_with(".png") || lower.ends_with(".webp") || lower.ends_with(".jpg")) {
-        return None;
-    }
-    if lower.ends_with(".9.png")
-        || lower.contains("background")
-        || lower.contains("monochrome")
-        || lower.contains("notification")
-        || lower.contains("splash")
-        || lower.contains("banner")
-        || lower.contains("ic_stat")
-    {
-        return None;
-    }
-    let filename = lower.rsplit('/').next().unwrap_or(&lower);
-    let mut score = 0i32;
-
-    if filename.starts_with("ic_launcher_round.") {
-        score += 120;
-    } else if filename.starts_with("ic_launcher.") {
-        score += 115;
-    } else if filename.contains("ic_launcher") && !filename.contains("foreground") {
-        score += 95;
-    } else if filename.starts_with("app_icon.") || filename.starts_with("icon.") {
-        score += 85;
-    } else if filename.contains("launcher") && !filename.contains("foreground") {
-        score += 75;
-    } else if filename.contains("ic_launcher_foreground") {
-        score += 45;
-    } else {
-        return None;
-    }
-
-    if lower.contains("mipmap") {
-        score += 30;
-    } else if lower.contains("drawable") {
-        score += 15;
-    }
-
-    if lower.contains("xxxhdpi") {
-        score += 50;
-    } else if lower.contains("xxhdpi") {
-        score += 40;
-    } else if lower.contains("xhdpi") {
-        score += 30;
-    } else if lower.contains("hdpi") {
-        score += 20;
-    } else if lower.contains("mdpi") {
-        score += 10;
-    }
-
-    Some(score)
-}
-
-/// Extracts an app's real icon from its installed APK on the phone and caches it on PC disk.
-/// Fast path uses device-side `unzip -l` / `unzip -p` (~15KB over Wi-Fi); falls back to pulling
-/// small APKs (<36MB) into temp and reading with Rust's `zip` crate.
+/// Delegates to the universal remote byte-range ZIP + binary AXML + resources.arsc extractor
+/// in `crate::apk_icon` (handles Split APKs, >200MB APKs, obfuscated resource names, and Adaptive Icons).
 pub fn extract_and_cache_app_icon(
     adb_path: &Path,
     serial: &str,
     package: &str,
     cache_dir: &Path,
 ) -> Result<(usize, usize, Vec<u8>), String> {
-    let _ = std::fs::create_dir_all(cache_dir);
-    let cache_path = icon_cache_file(cache_dir, package);
-    if let Some(hit) = load_cached_icon_rgba(cache_dir, package) {
-        return Ok(hit);
-    }
+    crate::apk_icon::extract_and_cache_app_icon(adb_path, serial, package, cache_dir)
+}
 
-    // 1. Resolve APK paths on Android device
-    let pm_out = run_adb_text(adb_path, &["-s", serial, "shell", "pm", "path", package])?;
-    let apk_paths: Vec<String> = pm_out
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("package:").map(|s| s.trim().to_string()))
-        .filter(|s| !s.is_empty())
-        .collect();
-    if apk_paths.is_empty() {
-        return Err("未找到安装包路径".to_string());
-    }
-    // Prefer base.apk first
-    let apk_path = apk_paths
-        .iter()
-        .find(|p| p.ends_with("base.apk"))
-        .unwrap_or(&apk_paths[0]);
-
-    // 2. Fast path: inspect APK entries on device via `unzip -l` and stream only the best icon entry!
-    let list_cmd = format!("unzip -l {} 2>/dev/null", shell_quote(apk_path));
-    if let Ok(list_out) = run_adb_text(adb_path, &["-s", serial, "shell", &list_cmd]) {
-        let best_entry = list_out
-            .lines()
-            .filter_map(|line| {
-                let entry = line.split_whitespace().last()?;
-                let sc = score_apk_icon_entry(entry)?;
-                Some((sc, entry.to_string()))
-            })
-            .max_by_key(|(sc, _)| *sc)
-            .map(|(_, e)| e);
-
-        if let Some(entry_name) = best_entry {
-            let extract_cmd = format!(
-                "unzip -p {} {}",
-                shell_quote(apk_path),
-                shell_quote(&entry_name)
-            );
-            if let Ok(raw) = run_adb_raw(adb_path, &["-s", serial, "exec-out", &extract_cmd]) {
-                if raw.status.success() && raw.stdout.len() > 32 {
-                    if let Ok(img) = image::load_from_memory(&raw.stdout) {
-                        return save_resized_icon(&img, &cache_path);
-                    }
+/// Removes cached local icon and thumbnail PNG files and returns total removed count.
+pub fn clear_cache_dirs(icon_dir: &Path, thumb_dir: &Path) -> usize {
+    let mut removed = 0usize;
+    for dir in [icon_dir, thumb_dir] {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for ent in entries.flatten() {
+                if ent.path().is_file() && std::fs::remove_file(ent.path()).is_ok() {
+                    removed += 1;
                 }
             }
         }
     }
-
-    // 3. Fallback when Android lacks `unzip`: check APK size (< 36 MB), pull to temp, inspect via Rust `zip`
-    let size_cmd = format!("stat -c %s {} 2>/dev/null", shell_quote(apk_path));
-    let apk_bytes = run_adb_text(adb_path, &["-s", serial, "shell", &size_cmd])
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(0);
-    if apk_bytes == 0 || apk_bytes > 36 * 1024 * 1024 {
-        return Err("跳过超大 APK 的整包拉取".to_string());
-    }
-
-    let tmp_apk = std::env::temp_dir().join(format!(
-        "scrcpydesk_icon_{:016x}.apk",
-        stable_hash(&format!("{}|{}", serial, package))
-    ));
-    let pull_res = pull_file(adb_path, serial, apk_path, &tmp_apk);
-    if pull_res.is_err() {
-        let _ = std::fs::remove_file(&tmp_apk);
-        return Err("拉取 APK 失败".to_string());
-    }
-
-    let extracted = extract_icon_from_local_apk(&tmp_apk, &cache_path);
-    let _ = std::fs::remove_file(&tmp_apk);
-    extracted
-}
-
-fn extract_icon_from_local_apk(
-    apk_file: &Path,
-    cache_path: &Path,
-) -> Result<(usize, usize, Vec<u8>), String> {
-    let file = std::fs::File::open(apk_file).map_err(|e| format!("打开 APK 失败: {}", e))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("解析 APK 失败: {}", e))?;
-
-    let mut best: Option<(i32, usize)> = None;
-    for i in 0..archive.len() {
-        if let Ok(entry) = archive.by_index(i) {
-            if let Some(sc) = score_apk_icon_entry(entry.name()) {
-                if best.map(|(bsc, _)| sc > bsc).unwrap_or(true) {
-                    best = Some((sc, i));
-                }
-            }
-        }
-    }
-
-    let (_, best_idx) = best.ok_or_else(|| "APK 中未找到位图启动图标".to_string())?;
-    let mut entry = archive
-        .by_index(best_idx)
-        .map_err(|e| format!("读取图标条目失败: {}", e))?;
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut entry, &mut bytes)
-        .map_err(|e| format!("读取图标字节失败: {}", e))?;
-
-    let img = image::load_from_memory(&bytes).map_err(|e| format!("解码应用图标失败: {}", e))?;
-    save_resized_icon(&img, cache_path)
-}
-
-fn save_resized_icon(
-    img: &image::DynamicImage,
-    cache_path: &Path,
-) -> Result<(usize, usize, Vec<u8>), String> {
-    let resized = img.resize_exact(88, 88, image::imageops::FilterType::Lanczos3);
-    let _ = resized.save(cache_path);
-    let rgba = resized.to_rgba8();
-    Ok((rgba.width() as usize, rgba.height() as usize, rgba.into_raw()))
+    removed
 }
 
 fn stable_hash(input: &str) -> u64 {
@@ -878,12 +766,21 @@ pub fn parse_ls_output(output: &str, base_dir: &str) -> Vec<RemoteFileEntry> {
             continue;
         };
 
-        // Locate name after time_part while preserving spaces in filenames
+        // Locate name after date+time pair while preserving spaces in filenames
         let modified = format!("{} {}", date_part, time_part);
-        let Some(time_idx) = line.find(time_part) else {
+        let after_ts = if let Some(dt_idx) = line.find(&modified) {
+            &line[dt_idx + modified.len()..]
+        } else if let Some(d_idx) = line.find(date_part) {
+            let rest = &line[d_idx + date_part.len()..];
+            if let Some(t_idx) = rest.find(time_part) {
+                &rest[t_idx + time_part.len()..]
+            } else {
+                continue;
+            }
+        } else {
             continue;
         };
-        let raw_name = line[time_idx + time_part.len()..].trim();
+        let raw_name = after_ts.trim();
         let name = if first == 'l' {
             raw_name.split(" -> ").next().unwrap_or(raw_name).trim()
         } else {
@@ -1185,12 +1082,18 @@ FA81B0309999           unauthorized transport_id:3
     }
 
     #[test]
-    fn scores_highest_res_apk_launcher_icon() {
-        let low = score_apk_icon_entry("res/mipmap-mdpi-v4/ic_launcher.png").unwrap();
-        let high = score_apk_icon_entry("res/mipmap-xxxhdpi-v4/ic_launcher_round.webp").unwrap();
-        assert!(high > low);
-        assert!(score_apk_icon_entry("res/drawable-xxhdpi/ic_launcher_background.png").is_none());
-        assert!(score_apk_icon_entry("res/drawable/bg.9.png").is_none());
+    fn parses_mdns_wireless_services() {
+        let sample = "\
+List of discovered mdns services
+ADB_WIFI_9A3F12\t_adb-tls-pairing._tcp\t192.168.1.108:37421
+adb-a237edab-XekPXb\t_adb-tls-connect._tcp\t192.168.1.108:41283
+";
+        let list = parse_mdns_services(sample);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].instance, "ADB_WIFI_9A3F12");
+        assert_eq!(list[0].service_type, "_adb-tls-pairing._tcp");
+        assert_eq!(list[0].address, "192.168.1.108:37421");
+        assert_eq!(list[1].service_type, "_adb-tls-connect._tcp");
     }
 
     #[test]
