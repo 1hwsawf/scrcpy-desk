@@ -26,6 +26,7 @@ fn main() -> eframe::Result<()> {
     }
 
     let demo_mode = args.iter().any(|a| a == "--demo");
+    let start_mini = args.iter().any(|a| a == "--mini");
     let initial_theme = if args.iter().any(|a| a == "--dark") {
         Some(ThemeMode::Dark)
     } else if args.iter().any(|a| a == "--light") {
@@ -44,7 +45,9 @@ fn main() -> eframe::Result<()> {
     } else {
         None
     };
-    let initial_mode = if args.iter().any(|a| a == "--vd") {
+    let initial_mode = if args.iter().any(|a| a == "--cam") {
+        Some(LaunchMode::Camera)
+    } else if args.iter().any(|a| a == "--vd") {
         Some(LaunchMode::VirtualDisplay)
     } else if args.iter().any(|a| a == "--phys") {
         Some(LaunchMode::Physical)
@@ -59,10 +62,16 @@ fn main() -> eframe::Result<()> {
         height: icon_size,
     };
 
+    let init_size = if start_mini {
+        [396.0, 172.0]
+    } else {
+        [1240.0, 770.0]
+    };
+
     let viewport = egui::ViewportBuilder::default()
         .with_title("Scrcpy Desk")
-        .with_inner_size([1240.0, 770.0])
-        .with_min_inner_size([1020.0, 660.0])
+        .with_inner_size(init_size)
+        .with_min_inner_size([360.0, 168.0])
         .with_icon(window_icon);
 
     let native_options = eframe::NativeOptions {
@@ -79,6 +88,7 @@ fn main() -> eframe::Result<()> {
                 icon_rgba,
                 icon_size,
                 demo_mode,
+                start_mini,
                 initial_theme,
                 initial_tab,
                 initial_mode,
@@ -88,7 +98,6 @@ fn main() -> eframe::Result<()> {
 }
 
 /// Invoked when the user clicks a native Windows phone notification toast.
-/// Directly spawns `scrcpy.exe --serial <serial> --new-display ... --start-app=<pkg>` cleanly.
 fn handle_launch_uri_and_exit(uri: &str) {
     let Some((serial, pkg)) = system::parse_launch_uri(uri) else {
         return;
@@ -115,9 +124,11 @@ fn handle_launch_uri_and_exit(uri: &str) {
         LaunchMode::VirtualDisplay,
         &cfg.mirror,
         &cfg.virtual_display,
+        &cfg.camera,
         app_ov,
         Some((&pkg, &app_name)),
         None,
+        false,
     );
 
     let mut cmd = adb::make_silent_command(&scrcpy_path);

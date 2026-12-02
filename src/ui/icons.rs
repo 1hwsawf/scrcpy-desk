@@ -40,6 +40,11 @@ pub enum Icon {
     Download,
     File,
     Close,
+    MinimizeMode,
+    ExpandMode,
+    GridView,
+    ListView,
+    Mic,
 }
 
 /// Draws a crisp Lucide-style anti-aliased vector icon scaled cleanly into `rect`.
@@ -319,6 +324,39 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32
         Icon::Close => {
             painter.line_segment([pt(6.5, 6.5), pt(17.5, 17.5)], stroke);
             painter.line_segment([pt(17.5, 6.5), pt(6.5, 17.5)], stroke);
+        }
+        Icon::MinimizeMode => {
+            // Inward diagonal arrows (collapse to Mini Mode)
+            painter.line_segment([pt(4.0, 20.0), pt(10.0, 14.0)], stroke);
+            painter.add(Shape::line(vec![pt(5.0, 14.0), pt(10.0, 14.0), pt(10.0, 19.0)], stroke));
+            painter.line_segment([pt(20.0, 4.0), pt(14.0, 10.0)], stroke);
+            painter.add(Shape::line(vec![pt(19.0, 10.0), pt(14.0, 10.0), pt(14.0, 5.0)], stroke));
+        }
+        Icon::ExpandMode => {
+            // Outward diagonal arrows (expand to Full Mode)
+            painter.line_segment([pt(14.5, 9.5), pt(20.0, 4.0)], stroke);
+            painter.add(Shape::line(vec![pt(15.0, 4.0), pt(20.0, 4.0), pt(20.0, 9.0)], stroke));
+            painter.line_segment([pt(9.5, 14.5), pt(4.0, 20.0)], stroke);
+            painter.add(Shape::line(vec![pt(9.0, 20.0), pt(4.0, 20.0), pt(4.0, 15.0)], stroke));
+        }
+        Icon::GridView => {
+            let rad = CornerRadius::same((s * 0.08) as u8);
+            painter.rect_stroke(r(3.5, 3.5, 7.0, 7.0), rad, stroke, StrokeKind::Middle);
+            painter.rect_stroke(r(13.5, 3.5, 7.0, 7.0), rad, stroke, StrokeKind::Middle);
+            painter.rect_stroke(r(3.5, 13.5, 7.0, 7.0), rad, stroke, StrokeKind::Middle);
+            painter.rect_stroke(r(13.5, 13.5, 7.0, 7.0), rad, stroke, StrokeKind::Middle);
+        }
+        Icon::ListView => {
+            for &y in &[6.5, 12.0, 17.5] {
+                painter.circle_filled(pt(4.8, y), sw * 0.75, color);
+                painter.line_segment([pt(8.5, y), pt(20.0, y)], stroke);
+            }
+        }
+        Icon::Mic => {
+            painter.rect_stroke(r(9.0, 3.0, 6.0, 10.0), CornerRadius::same((s * 0.14) as u8), stroke, StrokeKind::Middle);
+            draw_arc(painter, pt(12.0, 11.5), s * 0.27, 0.0, PI, stroke);
+            painter.line_segment([pt(12.0, 18.0), pt(12.0, 21.0)], stroke);
+            painter.line_segment([pt(8.5, 21.0), pt(15.5, 21.0)], stroke);
         }
     }
 }

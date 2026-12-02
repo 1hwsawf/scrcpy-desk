@@ -347,58 +347,58 @@ pub fn remote_key_button(
     resp
 }
 
-/// Smooth animated 2-way sliding segmented control for `实体主屏` <-> `虚拟显示器`.
+/// Smooth animated 3-way sliding segmented control for `实体主屏` | `虚拟屏` | `摄像头`.
 pub fn sliding_mode_switch(ui: &mut Ui, p: &Palette, mode: &mut LaunchMode, width: f32) -> bool {
     let mut changed = false;
-    let height = 40.0;
+    let height = 38.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
 
-    // Background track
     ui.painter().rect(
         rect,
-        CornerRadius::same(11),
+        CornerRadius::same(10),
         p.surface_subtle,
         Stroke::new(1.0_f32, p.border),
         StrokeKind::Inside,
     );
 
-    let pad = 4.0;
-    let half_w = (rect.width() - pad * 2.0) * 0.5;
-    let left_rect = Rect::from_min_size(
-        Pos2::new(rect.left() + pad, rect.top() + pad),
-        Vec2::new(half_w, height - pad * 2.0),
-    );
-    let right_rect = Rect::from_min_size(
-        Pos2::new(rect.left() + pad + half_w, rect.top() + pad),
-        Vec2::new(half_w, height - pad * 2.0),
-    );
+    let pad = 3.0;
+    let seg_w = (rect.width() - pad * 2.0) / 3.0;
+    let seg_h = height - pad * 2.0;
 
-    let left_resp = ui.interact(left_rect, ui.id().with("mode_phys"), Sense::click());
-    let right_resp = ui.interact(right_rect, ui.id().with("mode_vd"), Sense::click());
+    let modes = [
+        (LaunchMode::Physical, "实体主屏", "mode_phys"),
+        (LaunchMode::VirtualDisplay, "虚拟屏", "mode_vd"),
+        (LaunchMode::Camera, "摄像头", "mode_cam"),
+    ];
 
-    if left_resp.clicked() && *mode != LaunchMode::Physical {
-        *mode = LaunchMode::Physical;
-        changed = true;
-    }
-    if right_resp.clicked() && *mode != LaunchMode::VirtualDisplay {
-        *mode = LaunchMode::VirtualDisplay;
-        changed = true;
-    }
-    if left_resp.hovered() || right_resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    let mut seg_rects = [Rect::NOTHING; 3];
+    for (i, (m, _, id_salt)) in modes.iter().enumerate() {
+        let r = Rect::from_min_size(
+            Pos2::new(rect.left() + pad + seg_w * i as f32, rect.top() + pad),
+            Vec2::new(seg_w, seg_h),
+        );
+        seg_rects[i] = r;
+        let resp = ui.interact(r, ui.id().with(*id_salt), Sense::click());
+        if resp.clicked() && *mode != *m {
+            *mode = *m;
+            changed = true;
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
     }
 
-    // Smooth sliding thumb animation
-    let target = if *mode == LaunchMode::VirtualDisplay { 1.0 } else { 0.0 };
+    let target = match *mode {
+        LaunchMode::Physical => 0.0_f32,
+        LaunchMode::VirtualDisplay => 1.0_f32,
+        LaunchMode::Camera => 2.0_f32,
+    };
     let slide_t = ui
         .ctx()
-        .animate_value_with_time(ui.id().with("mode_slide_t"), target, 0.22);
+        .animate_value_with_time(ui.id().with("mode_slide_3way"), target, 0.22);
 
-    let thumb_x = egui::lerp(left_rect.left()..=right_rect.left(), slide_t);
-    let thumb_rect = Rect::from_min_size(
-        Pos2::new(thumb_x, left_rect.top()),
-        Vec2::new(half_w, left_rect.height()),
-    );
+    let thumb_x = rect.left() + pad + seg_w * slide_t;
+    let thumb_rect = Rect::from_min_size(Pos2::new(thumb_x, rect.top() + pad), Vec2::new(seg_w, seg_h));
     ui.painter().rect(
         thumb_rect,
         CornerRadius::same(8),
@@ -407,37 +407,24 @@ pub fn sliding_mode_switch(ui: &mut Ui, p: &Palette, mode: &mut LaunchMode, widt
         StrokeKind::Inside,
     );
 
-    // Draw labels & icons on both halves
     let lerp_c = |a: Color32, b: Color32, t: f32| -> Color32 {
         egui::lerp(egui::Rgba::from(a)..=egui::Rgba::from(b), t).into()
     };
-    let left_fg = lerp_c(p.accent_text, p.text_secondary, slide_t);
-    let right_fg = lerp_c(p.text_secondary, p.accent_text, slide_t);
 
-    draw_centered_icon_label(ui.painter(), left_rect, Icon::Smartphone, "实体主屏", left_fg);
-    draw_centered_icon_label(ui.painter(), right_rect, Icon::Monitor, "虚拟显示器", right_fg);
+    for (i, (_, label, _)) in modes.iter().enumerate() {
+        let closeness = (1.0 - (slide_t - i as f32).abs()).clamp(0.0, 1.0);
+        let fg = lerp_c(p.text_secondary, p.accent_text, closeness);
+        let galley = ui
+            .painter()
+            .layout_no_wrap((*label).to_string(), FontId::proportional(12.5), fg);
+        ui.painter().galley(
+            seg_rects[i].center() - galley.size() * 0.5,
+            galley,
+            fg,
+        );
+    }
 
     changed
-}
-
-fn draw_centered_icon_label(
-    painter: &egui::Painter,
-    rect: Rect,
-    icon: Icon,
-    label: &str,
-    color: Color32,
-) {
-    let font = FontId::proportional(13.0);
-    let galley = painter.layout_no_wrap(label.to_string(), font, color);
-    let total_w = 15.0 + 6.0 + galley.size().x;
-    let start_x = rect.center().x - total_w * 0.5;
-    let ic_rect = Rect::from_center_size(Pos2::new(start_x + 7.5, rect.center().y), Vec2::splat(15.0));
-    draw_icon(painter, ic_rect, icon, color);
-    painter.galley(
-        Pos2::new(start_x + 21.0, rect.center().y - galley.size().y * 0.5),
-        galley,
-        color,
-    );
 }
 
 /// Top header device pill tab (Proposal C Focus Switcher).
@@ -727,4 +714,92 @@ pub fn studio_text_edit(
             .margin(Margin::symmetric(10, 7))
             .hint_text(RichText::new(hint).color(p.text_muted)),
     )
+}
+
+/// Sleek, Light/Dark theme-adapted Fluent context menu container.
+pub fn fluent_menu_frame(p: &Palette) -> Frame {
+    Frame::new()
+        .fill(p.surface)
+        .stroke(Stroke::new(1.0_f32, p.border_strong))
+        .corner_radius(CornerRadius::same(13))
+        .inner_margin(Margin::same(6))
+        .shadow(p.toast_shadow)
+}
+
+/// Crisp hoverable row inside a Fluent context menu with optional icon and right-aligned shortcut hint.
+pub fn fluent_menu_item(
+    ui: &mut Ui,
+    p: &Palette,
+    width: f32,
+    icon: Option<Icon>,
+    label: &str,
+    hint: &str,
+    accent: bool,
+    danger: bool,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 31.0), Sense::click());
+    let hovered = resp.hovered();
+
+    let (bg, fg, hint_fg) = if danger {
+        if hovered {
+            (p.danger_soft, p.danger, p.danger)
+        } else {
+            (Color32::TRANSPARENT, p.danger, p.danger)
+        }
+    } else if accent {
+        if hovered {
+            (p.accent, Color32::WHITE, Color32::from_rgba_unmultiplied(255, 255, 255, 210))
+        } else {
+            (p.accent_soft, p.accent_text, p.accent_text)
+        }
+    } else if hovered {
+        (p.accent_soft, p.accent_text, p.accent_text)
+    } else {
+        (Color32::TRANSPARENT, p.text_primary, p.text_muted)
+    };
+
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        if bg != Color32::TRANSPARENT {
+            painter.rect_filled(rect, CornerRadius::same(8), bg);
+        }
+        let mut x = rect.left() + 10.0;
+        if let Some(ic) = icon {
+            let ic_rect = Rect::from_center_size(Pos2::new(x + 7.0, rect.center().y), Vec2::splat(14.0));
+            draw_icon(painter, ic_rect, ic, fg);
+            x += 22.0;
+        }
+        let font = FontId::proportional(12.5);
+        let galley = painter.layout_no_wrap(label.to_string(), font, fg);
+        painter.galley(Pos2::new(x, rect.center().y - galley.size().y * 0.5), galley, fg);
+
+        if !hint.is_empty() {
+            let hfont = FontId::proportional(10.5);
+            let hgalley = painter.layout_no_wrap(hint.to_string(), hfont, hint_fg);
+            painter.galley(
+                Pos2::new(
+                    rect.right() - 10.0 - hgalley.size().x,
+                    rect.center().y - hgalley.size().y * 0.5,
+                ),
+                hgalley,
+                hint_fg,
+            );
+        }
+    }
+
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+pub fn fluent_menu_separator(ui: &mut Ui, p: &Palette, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 9.0), Sense::hover());
+    ui.painter().line_segment(
+        [
+            Pos2::new(rect.left() + 8.0, rect.center().y),
+            Pos2::new(rect.right() - 8.0, rect.center().y),
+        ],
+        Stroke::new(1.0_f32, p.border),
+    );
 }

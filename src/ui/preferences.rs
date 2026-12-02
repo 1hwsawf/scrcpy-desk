@@ -1,7 +1,7 @@
-use eframe::egui::{self, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{self, CornerRadius, Margin, RichText, Sense, Stroke, Ui, Vec2};
 
 use crate::app::{LogLevel, ScrcpyDeskApp};
-use crate::config::{FrameGenMode, MirrorOptions, MirrorPreset};
+use crate::config::{CloseAction, MirrorOptions, MirrorPreset};
 use crate::scrcpy;
 use crate::ui::icons::Icon;
 use crate::ui::theme::Palette;
@@ -16,7 +16,7 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
         "当前显示器最高刷新率：{} Hz · 默认不限制投屏帧率 · 所有修改自动保存",
         app.monitor_max_fps
     );
-    page_header(ui, p, "高级画质与帧生成参数", &subtitle, |ui| {
+    page_header(ui, p, "高级画质与系统参数", &subtitle, |ui| {
         if studio_button(ui, p, "恢复默认", Some(Icon::Refresh), ButtonVariant::Secondary, true).clicked() {
             reset_defaults = true;
         }
@@ -24,14 +24,15 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
 
     if reset_defaults {
         app.config.mirror = MirrorOptions::default();
+        app.config.close_action = CloseAction::Ask;
         app.save_config();
-        app.push_toast(LogLevel::Info, "已恢复默认画质参数（不限帧率 + 安全防锁屏配置）", None);
+        app.push_toast(LogLevel::Info, "已恢复默认画质与系统参数", None);
     }
 
     let mut dirty = false;
 
     egui::ScrollArea::vertical()
-        .id_salt("preferences_scroll_v3")
+        .id_salt("preferences_scroll_v4")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 14.0;
@@ -97,89 +98,14 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
                 }
             });
 
-            // Highlighted Frame Rate & Frame Generation Card
-            Frame::new()
-                .fill(p.surface)
-                .stroke(Stroke::new(1.4_f32, p.accent_border))
-                .corner_radius(CornerRadius::same(15))
-                .inner_margin(Margin::same(16))
-                .shadow(p.card_shadow)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 10.0;
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("刷新率与帧生成（Frame Generation）")
-                                    .size(15.0)
-                                    .strong()
-                                    .color(p.text_primary),
-                            );
-                            status_pill(
-                                ui,
-                                &format!("显示器最大 {}Hz", app.monitor_max_fps),
-                                p.success,
-                                p.success_soft,
-                                true,
-                            );
-                            status_pill(ui, "默认不限制帧率", p.accent_text, p.accent_soft, false);
-                        });
-
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::splat(6.0);
-                            ui.label(RichText::new("帧率上限").size(12.5).color(p.text_secondary));
-                            let max_lbl = format!("不限制（显示器最大 {}Hz）", app.monitor_max_fps);
-                            if segmented_chip(ui, p, &max_lbl, app.config.mirror.max_fps == 0).clicked() {
-                                app.config.mirror.max_fps = 0;
-                                dirty = true;
-                            }
-                            for &(fps, lbl) in &[
-                                (60, "60 FPS"),
-                                (90, "90 FPS"),
-                                (120, "120 FPS"),
-                                (144, "144 FPS"),
-                                (240, "240 FPS"),
-                            ] {
-                                if segmented_chip(ui, p, lbl, app.config.mirror.max_fps == fps).clicked() {
-                                    app.config.mirror.max_fps = fps;
-                                    app.config.mirror.preset = MirrorPreset::Custom;
-                                    dirty = true;
-                                }
-                            }
-                        });
-
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::splat(6.0);
-                            ui.label(RichText::new("帧生成 / 平滑补帧模式").size(12.5).color(p.text_secondary));
-                            for mode in [
-                                FrameGenMode::Off,
-                                FrameGenMode::Double2x,
-                                FrameGenMode::MatchDisplay,
-                                FrameGenMode::ZeroLatency,
-                            ] {
-                                if segmented_chip(ui, p, mode.label(), app.config.mirror.frame_gen_mode == mode).clicked() {
-                                    app.config.mirror.frame_gen_mode = mode;
-                                    dirty = true;
-                                }
-                            }
-                        });
-
-                        ui.label(
-                            RichText::new("开启后自动使用 D3D12 低延迟硬件管线与 0ms 零缓冲，适配显卡驱动倍帧（AFMF / Smooth Motion）及高刷显示器原生满帧输出。")
-                                .size(11.5)
-                                .color(p.text_muted),
-                        );
-                    });
-                });
-
-            // 2-Column Detailed Video/Render & System/Window Cards
+            // 2-Column Detailed Video/Audio & System/Window Cards
             let col_gap = 16.0;
             let col_w = ((ui.available_width() - col_gap) * 0.5).max(300.0);
 
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = col_gap;
 
-                // Left Column: Detailed Video Encoding, Rendering & Audio
+                // Left Column: Video Encoding, Refresh Rate, Rendering & Audio
                 ui.allocate_ui_with_layout(
                     Vec2::new(col_w, 0.0),
                     egui::Layout::top_down(egui::Align::LEFT),
@@ -187,11 +113,20 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
                         ui.set_width(col_w);
                         ui.spacing_mut().item_spacing.y = 14.0;
 
-                        card_frame(p).show(ui, |ui| {
-                            ui.set_width(col_w - 38.0);
+                        card_frame(p).inner_margin(Margin::same(16)).show(ui, |ui| {
+                            ui.set_width(col_w - 34.0);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 10.0;
-                                ui.label(RichText::new("视频编解码与渲染管线").size(15.0).strong().color(p.text_primary));
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("视频编解码与刷新率").size(15.0).strong().color(p.text_primary));
+                                    status_pill(
+                                        ui,
+                                        &format!("显示器 {}Hz", app.monitor_max_fps),
+                                        p.success,
+                                        p.success_soft,
+                                        true,
+                                    );
+                                });
 
                                 if setting_toggle_row(
                                     ui,
@@ -207,7 +142,24 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
                                 ui.add_enabled_ui(!app.config.mirror.no_video, |ui| {
                                     ui.spacing_mut().item_spacing.y = 9.0;
 
-                                    ui.label(RichText::new("分辨率限制").size(12.0).color(p.text_secondary));
+                                    ui.label(RichText::new("帧率上限（默认不限制）").size(12.0).color(p.text_secondary));
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+                                        let max_lbl = format!("不限制 ({}Hz)", app.monitor_max_fps);
+                                        if segmented_chip(ui, p, &max_lbl, app.config.mirror.max_fps == 0).clicked() {
+                                            app.config.mirror.max_fps = 0;
+                                            dirty = true;
+                                        }
+                                        for &(fps, lbl) in &[(60, "60"), (90, "90"), (120, "120"), (144, "144"), (240, "240")] {
+                                            if segmented_chip(ui, p, lbl, app.config.mirror.max_fps == fps).clicked() {
+                                                app.config.mirror.max_fps = fps;
+                                                app.config.mirror.preset = MirrorPreset::Custom;
+                                                dirty = true;
+                                            }
+                                        }
+                                    });
+
+                                    ui.label(RichText::new("分辨率限制（实体主屏）").size(12.0).color(p.text_secondary));
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing = Vec2::splat(6.0);
                                         for &(val, lbl) in &[(0, "原始"), (2160, "2160"), (1920, "1920"), (1600, "1600"), (1280, "1280"), (960, "960")] {
@@ -282,16 +234,16 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
                         });
 
                         // Audio Card
-                        card_frame(p).show(ui, |ui| {
-                            ui.set_width(col_w - 38.0);
+                        card_frame(p).inner_margin(Margin::same(16)).show(ui, |ui| {
+                            ui.set_width(col_w - 34.0);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 10.0;
-                                ui.label(RichText::new("音频源与编码").size(15.0).strong().color(p.text_primary));
+                                ui.label(RichText::new("音频源与编码（多窗口自动防重音）").size(15.0).strong().color(p.text_primary));
                                 if setting_toggle_row(
                                     ui,
                                     p,
                                     "启用音频转发",
-                                    "Android 11 及以上设备支持低延迟系统音频转发",
+                                    "同一台手机多开虚拟显示器时，副窗口自动静音避免重复声音",
                                     &mut app.config.mirror.enable_audio,
                                 ) {
                                     dirty = true;
@@ -325,17 +277,33 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
                     },
                 );
 
-                // Right Column: Power/Anti-Sleep, Notifications, Preview & Window Behavior
+                // Right Column: Power/Anti-Sleep, Close Action, Notifications & Window Behavior
                 ui.allocate_ui_with_layout(
                     Vec2::new(col_w, 0.0),
                     egui::Layout::top_down(egui::Align::LEFT),
                     |ui| {
                         ui.set_width(col_w);
-                        card_frame(p).show(ui, |ui| {
-                            ui.set_width(col_w - 38.0);
+                        card_frame(p).inner_margin(Margin::same(16)).show(ui, |ui| {
+                            ui.set_width(col_w - 34.0);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 9.0;
-                                ui.label(RichText::new("防休眠、通知与窗口行为").size(15.0).strong().color(p.text_primary));
+                                ui.label(RichText::new("防休眠、关闭行为与通知").size(15.0).strong().color(p.text_primary));
+
+                                ui.label(RichText::new("点击窗口关闭按钮（×）时的操作").size(12.0).color(p.text_secondary));
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+                                    for &(act, lbl) in &[
+                                        (CloseAction::Ask, "每次询问"),
+                                        (CloseAction::MinimizeToTray, "最小化到托盘"),
+                                        (CloseAction::Quit, "直接退出"),
+                                    ] {
+                                        if segmented_chip(ui, p, lbl, app.config.close_action == act).clicked() {
+                                            app.config.close_action = act;
+                                            dirty = true;
+                                        }
+                                    }
+                                });
+                                horizontal_divider(ui, p);
 
                                 if setting_toggle_row(
                                     ui,
@@ -362,8 +330,8 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
                                 if setting_toggle_row(
                                     ui,
                                     p,
-                                    "实体主屏 10 秒实时截屏预览",
-                                    "主界面每 10 秒后台刷新一次当前手机画面（投屏运行时自动暂停）",
+                                    "实体主屏 10 秒实时截屏预览（黑屏自动保留）",
+                                    "后台每 10 秒更新手机预览，检测到手机黑屏息屏时保留上一帧清晰画面",
                                     &mut app.config.live_preview_enabled,
                                 ) {
                                     dirty = true;
@@ -384,7 +352,7 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
                                 if setting_toggle_row(
                                     ui,
                                     p,
-                                    "无边框纯净窗口 / 全屏模式",
+                                    "无边框纯净窗口",
                                     "隐藏系统标题栏获得沉浸视野",
                                     &mut app.config.mirror.window_borderless,
                                 ) {
@@ -458,6 +426,7 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
                 app.config.launch_mode,
                 &app.config.mirror,
                 &app.config.virtual_display,
+                &app.config.camera,
             );
             subtle_card_frame(p).show(ui, |ui| {
                 ui.horizontal(|ui| {

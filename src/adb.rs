@@ -406,8 +406,40 @@ pub fn normalize_address(raw: &str) -> Result<String, String> {
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum PreviewCapture {
+    Frame {
+        width: usize,
+        height: usize,
+        rgba: Vec<u8>,
+    },
+    ScreenOff,
+}
+
+/// Detects whether a captured RGBA frame is effectively pitch-black (phone screen off/asleep).
+pub fn is_black_screen_rgba(rgba: &[u8]) -> bool {
+    if rgba.len() < 4 {
+        return true;
+    }
+    let pixel_count = rgba.len() / 4;
+    let mut sum_luma = 0.0_f64;
+    let mut dark_pixels = 0usize;
+    // Sample every pixel (thumbnail is already small ~260x480)
+    for px in rgba.chunks_exact(4) {
+        let luma = 0.299 * (px[0] as f64) + 0.587 * (px[1] as f64) + 0.114 * (px[2] as f64);
+        sum_luma += luma;
+        if luma < 14.0 {
+            dark_pixels += 1;
+        }
+    }
+    let avg_luma = sum_luma / (pixel_count as f64);
+    let dark_ratio = (dark_pixels as f64) / (pixel_count as f64);
+    avg_luma < 6.5 && dark_ratio > 0.96
+}
+
 /// Captures a lightweight downscaled RGBA thumbnail of the phone screen for the 10-second live preview.
-pub fn capture_preview_rgba(adb_path: &Path, serial: &str) -> Result<(usize, usize, Vec<u8>), String> {
+/// Returns `PreviewCapture::ScreenOff` when the screen is pitch black so the previous bright frame is kept.
+pub fn capture_preview_rgba(adb_path: &Path, serial: &str) -> Result<PreviewCapture, String> {
     let output = run_adb_raw(adb_path, &["-s", serial, "exec-out", "screencap", "-p"])?;
     if !output.status.success() || output.stdout.len() < 16 {
         return Err("截屏预览失败".to_string());
@@ -416,7 +448,17 @@ pub fn capture_preview_rgba(adb_path: &Path, serial: &str) -> Result<(usize, usi
         .map_err(|e| format!("解析截屏失败: {}", e))?;
     let thumb = img.resize(260, 480, image::imageops::FilterType::Triangle);
     let rgba = thumb.to_rgba8();
-    Ok((rgba.width() as usize, rgba.height() as usize, rgba.into_raw()))
+    let w = rgba.width() as usize;
+    let h = rgba.height() as usize;
+    let raw = rgba.into_raw();
+    if is_black_screen_rgba(&raw) {
+        return Ok(PreviewCapture::ScreenOff);
+    }
+    Ok(PreviewCapture::Frame {
+        width: w,
+        height: h,
+        rgba: raw,
+    })
 }
 
 pub fn take_screenshot(
@@ -508,6 +550,277 @@ pub fn make_remote_dir(adb_path: &Path, serial: &str, remote_dir: &str) -> Resul
 pub fn delete_remote_path(adb_path: &Path, serial: &str, remote_path: &str) -> Result<String, String> {
     let cmd = format!("rm -rf {}", shell_quote(remote_path));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
+}
+
+pub fn rename_remote_path(
+    adb_path: &Path,
+    serial: &str,
+    old_path: &str,
+    new_path: &str,
+) -> Result<String, String> {
+    let cmd = format!("mv {} {}", shell_quote(old_path), shell_quote(new_path));
+    run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
+}
+
+pub fn is_image_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".png")
+        || lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".webp")
+}
+
+/// Fetches and caches a compact Windows-Explorer-style thumbnail (max 148x108) for a remote image file.
+pub fn fetch_remote_thumbnail(
+    adb_path: &Path,
+    serial: &str,
+    remote_path: &str,
+    size_bytes: u64,
+    cache_dir: &Path,
+) -> Result<(usize, usize, Vec<u8>), String> {
+    // Skip giant raw images > 24MB to keep Wi-Fi snappy
+    if size_bytes > 24 * 1024 * 1024 {
+        return Err("图片过大，跳过缩略图".to_string());
+    }
+    let _ = std::fs::create_dir_all(cache_dir);
+    let key_hash = stable_hash(&format!("{}|{}|{}", serial, remote_path, size_bytes));
+    let cache_path = cache_dir.join(format!("{:016x}.png", key_hash));
+
+    if cache_path.is_file() {
+        if let Ok(img) = image::open(&cache_path) {
+            let rgba = img.to_rgba8();
+            return Ok((rgba.width() as usize, rgba.height() as usize, rgba.into_raw()));
+        }
+    }
+
+    // Stream file bytes directly via `adb exec-out cat`
+    let cat_cmd = format!("cat {}", shell_quote(remote_path));
+    let out = run_adb_raw(adb_path, &["-s", serial, "exec-out", &cat_cmd])?;
+    if !out.status.success() || out.stdout.len() < 16 {
+        return Err("读取远程图片失败".to_string());
+    }
+
+    let img = image::load_from_memory(&out.stdout)
+        .map_err(|e| format!("解码缩略图失败: {}", e))?;
+    let thumb = img.thumbnail(148, 108);
+    let _ = thumb.save(&cache_path);
+    let rgba = thumb.to_rgba8();
+    Ok((rgba.width() as usize, rgba.height() as usize, rgba.into_raw()))
+}
+
+/// Loads a previously extracted app icon PNG from disk cache if available.
+pub fn load_cached_icon_rgba(cache_dir: &Path, package: &str) -> Option<(usize, usize, Vec<u8>)> {
+    let path = icon_cache_file(cache_dir, package);
+    if !path.is_file() {
+        return None;
+    }
+    let img = image::open(&path).ok()?;
+    let rgba = img.to_rgba8();
+    Some((rgba.width() as usize, rgba.height() as usize, rgba.into_raw()))
+}
+
+pub fn icon_cache_file(cache_dir: &Path, package: &str) -> PathBuf {
+    let safe_pkg: String = package
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    cache_dir.join(format!("{}.png", safe_pkg))
+}
+
+/// Scores an APK ZIP entry path to find the best raster app launcher icon (PNG/WebP/JPG).
+pub fn score_apk_icon_entry(path: &str) -> Option<i32> {
+    let lower = path.to_ascii_lowercase();
+    if !(lower.ends_with(".png") || lower.ends_with(".webp") || lower.ends_with(".jpg")) {
+        return None;
+    }
+    if lower.ends_with(".9.png")
+        || lower.contains("background")
+        || lower.contains("monochrome")
+        || lower.contains("notification")
+        || lower.contains("splash")
+        || lower.contains("banner")
+        || lower.contains("ic_stat")
+    {
+        return None;
+    }
+    let filename = lower.rsplit('/').next().unwrap_or(&lower);
+    let mut score = 0i32;
+
+    if filename.starts_with("ic_launcher_round.") {
+        score += 120;
+    } else if filename.starts_with("ic_launcher.") {
+        score += 115;
+    } else if filename.contains("ic_launcher") && !filename.contains("foreground") {
+        score += 95;
+    } else if filename.starts_with("app_icon.") || filename.starts_with("icon.") {
+        score += 85;
+    } else if filename.contains("launcher") && !filename.contains("foreground") {
+        score += 75;
+    } else if filename.contains("ic_launcher_foreground") {
+        score += 45;
+    } else {
+        return None;
+    }
+
+    if lower.contains("mipmap") {
+        score += 30;
+    } else if lower.contains("drawable") {
+        score += 15;
+    }
+
+    if lower.contains("xxxhdpi") {
+        score += 50;
+    } else if lower.contains("xxhdpi") {
+        score += 40;
+    } else if lower.contains("xhdpi") {
+        score += 30;
+    } else if lower.contains("hdpi") {
+        score += 20;
+    } else if lower.contains("mdpi") {
+        score += 10;
+    }
+
+    Some(score)
+}
+
+/// Extracts an app's real icon from its installed APK on the phone and caches it on PC disk.
+/// Fast path uses device-side `unzip -l` / `unzip -p` (~15KB over Wi-Fi); falls back to pulling
+/// small APKs (<36MB) into temp and reading with Rust's `zip` crate.
+pub fn extract_and_cache_app_icon(
+    adb_path: &Path,
+    serial: &str,
+    package: &str,
+    cache_dir: &Path,
+) -> Result<(usize, usize, Vec<u8>), String> {
+    let _ = std::fs::create_dir_all(cache_dir);
+    let cache_path = icon_cache_file(cache_dir, package);
+    if let Some(hit) = load_cached_icon_rgba(cache_dir, package) {
+        return Ok(hit);
+    }
+
+    // 1. Resolve APK paths on Android device
+    let pm_out = run_adb_text(adb_path, &["-s", serial, "shell", "pm", "path", package])?;
+    let apk_paths: Vec<String> = pm_out
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("package:").map(|s| s.trim().to_string()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if apk_paths.is_empty() {
+        return Err("未找到安装包路径".to_string());
+    }
+    // Prefer base.apk first
+    let apk_path = apk_paths
+        .iter()
+        .find(|p| p.ends_with("base.apk"))
+        .unwrap_or(&apk_paths[0]);
+
+    // 2. Fast path: inspect APK entries on device via `unzip -l` and stream only the best icon entry!
+    let list_cmd = format!("unzip -l {} 2>/dev/null", shell_quote(apk_path));
+    if let Ok(list_out) = run_adb_text(adb_path, &["-s", serial, "shell", &list_cmd]) {
+        let best_entry = list_out
+            .lines()
+            .filter_map(|line| {
+                let entry = line.split_whitespace().last()?;
+                let sc = score_apk_icon_entry(entry)?;
+                Some((sc, entry.to_string()))
+            })
+            .max_by_key(|(sc, _)| *sc)
+            .map(|(_, e)| e);
+
+        if let Some(entry_name) = best_entry {
+            let extract_cmd = format!(
+                "unzip -p {} {}",
+                shell_quote(apk_path),
+                shell_quote(&entry_name)
+            );
+            if let Ok(raw) = run_adb_raw(adb_path, &["-s", serial, "exec-out", &extract_cmd]) {
+                if raw.status.success() && raw.stdout.len() > 32 {
+                    if let Ok(img) = image::load_from_memory(&raw.stdout) {
+                        return save_resized_icon(&img, &cache_path);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Fallback when Android lacks `unzip`: check APK size (< 36 MB), pull to temp, inspect via Rust `zip`
+    let size_cmd = format!("stat -c %s {} 2>/dev/null", shell_quote(apk_path));
+    let apk_bytes = run_adb_text(adb_path, &["-s", serial, "shell", &size_cmd])
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    if apk_bytes == 0 || apk_bytes > 36 * 1024 * 1024 {
+        return Err("跳过超大 APK 的整包拉取".to_string());
+    }
+
+    let tmp_apk = std::env::temp_dir().join(format!(
+        "scrcpydesk_icon_{:016x}.apk",
+        stable_hash(&format!("{}|{}", serial, package))
+    ));
+    let pull_res = pull_file(adb_path, serial, apk_path, &tmp_apk);
+    if pull_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_apk);
+        return Err("拉取 APK 失败".to_string());
+    }
+
+    let extracted = extract_icon_from_local_apk(&tmp_apk, &cache_path);
+    let _ = std::fs::remove_file(&tmp_apk);
+    extracted
+}
+
+fn extract_icon_from_local_apk(
+    apk_file: &Path,
+    cache_path: &Path,
+) -> Result<(usize, usize, Vec<u8>), String> {
+    let file = std::fs::File::open(apk_file).map_err(|e| format!("打开 APK 失败: {}", e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("解析 APK 失败: {}", e))?;
+
+    let mut best: Option<(i32, usize)> = None;
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            if let Some(sc) = score_apk_icon_entry(entry.name()) {
+                if best.map(|(bsc, _)| sc > bsc).unwrap_or(true) {
+                    best = Some((sc, i));
+                }
+            }
+        }
+    }
+
+    let (_, best_idx) = best.ok_or_else(|| "APK 中未找到位图启动图标".to_string())?;
+    let mut entry = archive
+        .by_index(best_idx)
+        .map_err(|e| format!("读取图标条目失败: {}", e))?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut entry, &mut bytes)
+        .map_err(|e| format!("读取图标字节失败: {}", e))?;
+
+    let img = image::load_from_memory(&bytes).map_err(|e| format!("解码应用图标失败: {}", e))?;
+    save_resized_icon(&img, cache_path)
+}
+
+fn save_resized_icon(
+    img: &image::DynamicImage,
+    cache_path: &Path,
+) -> Result<(usize, usize, Vec<u8>), String> {
+    let resized = img.resize_exact(88, 88, image::imageops::FilterType::Lanczos3);
+    let _ = resized.save(cache_path);
+    let rgba = resized.to_rgba8();
+    Ok((rgba.width() as usize, rgba.height() as usize, rgba.into_raw()))
+}
+
+fn stable_hash(input: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in input.bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 pub fn normalize_remote_path(path: &str) -> String {
@@ -860,5 +1173,31 @@ FA81B0309999           unauthorized transport_id:3
         assert_eq!(list[1].connection, ConnectionKind::Wifi);
         assert_eq!(list[1].wifi_ip.as_deref(), Some("192.168.1.42"));
         assert_eq!(list[2].state, DeviceState::Unauthorized);
+    }
+
+    #[test]
+    fn detects_black_screen_vs_bright_preview() {
+        let pitch_black = vec![0u8, 0, 0, 255].repeat(200);
+        assert!(is_black_screen_rgba(&pitch_black));
+
+        let bright = vec![45u8, 120, 240, 255].repeat(200);
+        assert!(!is_black_screen_rgba(&bright));
+    }
+
+    #[test]
+    fn scores_highest_res_apk_launcher_icon() {
+        let low = score_apk_icon_entry("res/mipmap-mdpi-v4/ic_launcher.png").unwrap();
+        let high = score_apk_icon_entry("res/mipmap-xxxhdpi-v4/ic_launcher_round.webp").unwrap();
+        assert!(high > low);
+        assert!(score_apk_icon_entry("res/drawable-xxhdpi/ic_launcher_background.png").is_none());
+        assert!(score_apk_icon_entry("res/drawable/bg.9.png").is_none());
+    }
+
+    #[test]
+    fn matches_supported_image_extensions() {
+        assert!(is_image_filename("Screenshot_1452.PNG"));
+        assert!(is_image_filename("photo.jpg"));
+        assert!(is_image_filename("wallpaper.webp"));
+        assert!(!is_image_filename("app.apk"));
     }
 }

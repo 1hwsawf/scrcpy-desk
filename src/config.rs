@@ -20,6 +20,7 @@ impl Default for ThemeMode {
 pub enum LaunchMode {
     Physical,
     VirtualDisplay,
+    Camera,
 }
 
 impl Default for LaunchMode {
@@ -29,96 +30,96 @@ impl Default for LaunchMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum FrameGenMode {
-    Off,
-    Double2x,
-    MatchDisplay,
-    ZeroLatency,
+pub enum CloseAction {
+    Ask,
+    MinimizeToTray,
+    Quit,
 }
 
-impl Default for FrameGenMode {
+impl Default for CloseAction {
     fn default() -> Self {
-        Self::MatchDisplay
+        Self::Ask
     }
 }
 
-impl FrameGenMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "关闭",
-            Self::Double2x => "×2 倍帧平滑",
-            Self::MatchDisplay => "匹配显示器最高刷新率",
-            Self::ZeroLatency => "极速零延迟 (0ms)",
+/// User-editable & persistent Virtual Display resolution/DPI preset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditableVdPreset {
+    pub name: String,
+    /// 0 means native / auto-match
+    pub width: u32,
+    /// 0 means native / auto-match
+    pub height: u32,
+    /// 0 means default DPI
+    pub dpi: u32,
+}
+
+impl EditableVdPreset {
+    pub fn spec_label(&self) -> String {
+        if self.width == 0 || self.height == 0 {
+            "原生比例自适应".to_string()
+        } else if self.dpi > 0 {
+            format!("{}×{} · {}dpi", self.width, self.height, self.dpi)
+        } else {
+            format!("{}×{}", self.width, self.height)
+        }
+    }
+
+    pub fn scrcpy_spec(&self) -> Option<String> {
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let w = self.width.clamp(360, 4096);
+        let h = self.height.clamp(360, 4096);
+        if self.dpi > 0 {
+            Some(format!("{}x{}/{}", w, h, self.dpi.clamp(80, 640)))
+        } else {
+            Some(format!("{}x{}", w, h))
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum VirtualDisplayPreset {
-    Desktop1080p,
-    Compact1280,
-    Portrait1080,
-    NativeMatch,
-    Custom,
-}
-
-impl Default for VirtualDisplayPreset {
-    fn default() -> Self {
-        Self::Desktop1080p
-    }
-}
-
-impl VirtualDisplayPreset {
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Desktop1080p => "桌面宽屏",
-            Self::Compact1280 => "便携窗口",
-            Self::Portrait1080 => "竖屏副屏",
-            Self::NativeMatch => "跟随主屏",
-            Self::Custom => "自定义",
-        }
-    }
-
-    pub fn spec_label(self) -> &'static str {
-        match self {
-            Self::Desktop1080p => "1920×1080 · 240dpi",
-            Self::Compact1280 => "1280×960 · 160dpi",
-            Self::Portrait1080 => "1080×1920 · 320dpi",
-            Self::NativeMatch => "原生比例自动适配",
-            Self::Custom => "自定义分辨率",
-        }
-    }
-
-    pub fn scrcpy_spec(self, custom_w: u32, custom_h: u32, custom_dpi: u32) -> Option<String> {
-        match self {
-            Self::Desktop1080p => Some("1920x1080/240".to_string()),
-            Self::Compact1280 => Some("1280x960/160".to_string()),
-            Self::Portrait1080 => Some("1080x1920/320".to_string()),
-            Self::NativeMatch => None,
-            Self::Custom => {
-                let w = custom_w.clamp(360, 4096);
-                let h = custom_h.clamp(360, 4096);
-                if custom_dpi > 0 {
-                    Some(format!("{}x{}/{}", w, h, custom_dpi.clamp(80, 640)))
-                } else {
-                    Some(format!("{}x{}", w, h))
-                }
-            }
-        }
-    }
+pub fn default_vd_presets() -> Vec<EditableVdPreset> {
+    vec![
+        EditableVdPreset {
+            name: "桌面宽屏".to_string(),
+            width: 1920,
+            height: 1080,
+            dpi: 240,
+        },
+        EditableVdPreset {
+            name: "便携窗口".to_string(),
+            width: 1280,
+            height: 960,
+            dpi: 160,
+        },
+        EditableVdPreset {
+            name: "竖屏副屏".to_string(),
+            width: 1080,
+            height: 1920,
+            dpi: 320,
+        },
+        EditableVdPreset {
+            name: "自定义副屏".to_string(),
+            width: 2560,
+            height: 1440,
+            dpi: 280,
+        },
+    ]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VirtualDisplayOptions {
-    pub preset: VirtualDisplayPreset,
-    pub custom_width: u32,
-    pub custom_height: u32,
-    pub custom_dpi: u32,
+    pub presets: Vec<EditableVdPreset>,
+    pub selected_preset: usize,
     pub flex_display: bool,
     pub ime_local: bool,
     pub keep_content_on_close: bool,
+    /// Default TRUE in v4.0: hide virtual display system decorations (`--no-vd-system-decorations`).
     pub no_system_decorations: bool,
+    /// Default TRUE in v4.0: print & display real-time FPS (`--print-fps`).
+    pub show_live_fps: bool,
     pub keep_active: bool,
     pub start_app: String,
 }
@@ -126,16 +127,80 @@ pub struct VirtualDisplayOptions {
 impl Default for VirtualDisplayOptions {
     fn default() -> Self {
         Self {
-            preset: VirtualDisplayPreset::Desktop1080p,
-            custom_width: 1920,
-            custom_height: 1080,
-            custom_dpi: 240,
+            presets: default_vd_presets(),
+            selected_preset: 0,
             flex_display: true,
             ime_local: true,
             keep_content_on_close: false,
-            no_system_decorations: false,
+            no_system_decorations: true,
+            show_live_fps: true,
             keep_active: true,
             start_app: String::new(),
+        }
+    }
+}
+
+impl VirtualDisplayOptions {
+    pub fn active_preset(&self) -> EditableVdPreset {
+        if self.presets.is_empty() {
+            return default_vd_presets()[0].clone();
+        }
+        let idx = self.selected_preset.min(self.presets.len() - 1);
+        self.presets[idx].clone()
+    }
+
+    pub fn ensure_presets(&mut self) {
+        if self.presets.is_empty() {
+            self.presets = default_vd_presets();
+            self.selected_preset = 0;
+        } else if self.selected_preset >= self.presets.len() {
+            self.selected_preset = 0;
+        }
+    }
+}
+
+/// Camera streaming options (`--video-source=camera`, Android 12+).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CameraOptions {
+    /// "back", "front", "external"
+    pub facing: String,
+    /// Empty string = camera max default; otherwise "1280x720", "1920x1080", "2560x1440", "3840x2160"
+    pub size: String,
+    /// Bitrate in Mbps
+    pub bit_rate_mbps: u32,
+    /// 0 = default camera FPS; otherwise 30, 60, 120
+    pub fps: u32,
+    /// true => `--audio-source=mic`, false => `--no-audio`
+    pub enable_mic: bool,
+}
+
+impl Default for CameraOptions {
+    fn default() -> Self {
+        Self {
+            facing: "back".to_string(),
+            size: "1920x1080".to_string(),
+            bit_rate_mbps: 16,
+            fps: 60,
+            enable_mic: true,
+        }
+    }
+}
+
+impl CameraOptions {
+    pub fn facing_label(&self) -> &'static str {
+        match self.facing.as_str() {
+            "front" => "前置摄像头",
+            "external" => "外置摄像头",
+            _ => "后置摄像头",
+        }
+    }
+
+    pub fn size_label(&self) -> &str {
+        if self.size.is_empty() {
+            "默认最高"
+        } else {
+            &self.size
         }
     }
 }
@@ -144,10 +209,9 @@ impl Default for VirtualDisplayOptions {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PerAppOverride {
-    pub vd_preset: VirtualDisplayPreset,
-    pub custom_width: u32,
-    pub custom_height: u32,
-    pub custom_dpi: u32,
+    pub width: u32,
+    pub height: u32,
+    pub dpi: u32,
     pub video_bit_rate_mbps: u32,
     /// 0 = unlimited (monitor max)
     pub max_fps: u32,
@@ -159,15 +223,29 @@ pub struct PerAppOverride {
 impl Default for PerAppOverride {
     fn default() -> Self {
         Self {
-            vd_preset: VirtualDisplayPreset::Desktop1080p,
-            custom_width: 1920,
-            custom_height: 1080,
-            custom_dpi: 240,
+            width: 1920,
+            height: 1080,
+            dpi: 240,
             video_bit_rate_mbps: 16,
             max_fps: 0,
             flex_display: true,
             enable_audio: true,
             always_on_top: false,
+        }
+    }
+}
+
+impl PerAppOverride {
+    pub fn vd_spec(&self) -> Option<String> {
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let w = self.width.clamp(360, 4096);
+        let h = self.height.clamp(360, 4096);
+        if self.dpi > 0 {
+            Some(format!("{}x{}/{}", w, h, self.dpi.clamp(80, 640)))
+        } else {
+            Some(format!("{}x{}", w, h))
         }
     }
 }
@@ -241,8 +319,6 @@ pub struct MirrorOptions {
     pub video_buffer_ms: u32,
     /// "auto", "0", "90", "180", "270"
     pub orientation: String,
-    /// Frame generation / smooth motion mode
-    pub frame_gen_mode: FrameGenMode,
     pub no_video: bool,
 
     pub enable_audio: bool,
@@ -276,13 +352,12 @@ impl Default for MirrorOptions {
             preset: MirrorPreset::HighQuality,
             max_size: 0,
             video_bit_rate_mbps: 16,
-            max_fps: 0, // Unlimited — matches monitor max refresh rate!
+            max_fps: 0,
             video_codec: "h264".to_string(),
             hwdec: "auto".to_string(),
             render_driver: "direct3d12".to_string(),
             video_buffer_ms: 0,
             orientation: "auto".to_string(),
-            frame_gen_mode: FrameGenMode::MatchDisplay,
             no_video: false,
             enable_audio: true,
             audio_source: "output".to_string(),
@@ -364,8 +439,11 @@ pub struct WirelessHistoryEntry {
 pub struct AppConfig {
     pub theme: ThemeMode,
     pub launch_mode: LaunchMode,
+    pub close_action: CloseAction,
     pub mirror: MirrorOptions,
     pub virtual_display: VirtualDisplayOptions,
+    pub camera: CameraOptions,
+    pub fm_grid_view: bool,
     pub custom_scrcpy_path: String,
     pub custom_adb_path: String,
     pub capture_dir: String,
@@ -384,8 +462,11 @@ impl Default for AppConfig {
         Self {
             theme: ThemeMode::Light,
             launch_mode: LaunchMode::Physical,
+            close_action: CloseAction::Ask,
             mirror: MirrorOptions::default(),
             virtual_display: VirtualDisplayOptions::default(),
+            camera: CameraOptions::default(),
+            fm_grid_view: true,
             custom_scrcpy_path: String::new(),
             custom_adb_path: String::new(),
             capture_dir: paths::default_capture_dir().to_string_lossy().to_string(),
@@ -419,7 +500,7 @@ impl Default for AppConfig {
                     path: "/sdcard/Download".to_string(),
                 },
                 FileBookmark {
-                    name: "相册 Camera".to_string(),
+                    name: "相册 DCIM".to_string(),
                     path: "/sdcard/DCIM/Camera".to_string(),
                 },
                 FileBookmark {
@@ -442,14 +523,18 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn load() -> Self {
         let path = paths::config_file_path();
-        Self::load_from(&path)
+        let mut cfg = Self::load_from(&path);
+        cfg.virtual_display.ensure_presets();
+        cfg
     }
 
     pub fn load_from(path: &PathBuf) -> Self {
-        match std::fs::read_to_string(path) {
+        let mut cfg: Self = match std::fs::read_to_string(path) {
             Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
             Err(_) => Self::default(),
-        }
+        };
+        cfg.virtual_display.ensure_presets();
+        cfg
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -527,49 +612,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_has_unlimited_fps_and_safe_lockscreen_defaults() {
+    fn default_has_v4_safe_and_hidden_decorations_defaults() {
         let opts = MirrorOptions::default();
         assert_eq!(opts.max_fps, 0);
         assert!(!opts.stay_awake);
         assert!(!opts.turn_screen_off);
         assert!(opts.prevent_pc_sleep);
+
+        let vd = VirtualDisplayOptions::default();
+        assert!(vd.no_system_decorations);
+        assert!(vd.show_live_fps);
+        assert_eq!(vd.presets.len(), 4);
+        assert_eq!(vd.active_preset().scrcpy_spec().as_deref(), Some("1920x1080/240"));
     }
 
     #[test]
-    fn virtual_display_spec_formatting() {
-        assert_eq!(
-            VirtualDisplayPreset::Desktop1080p.scrcpy_spec(0, 0, 0).as_deref(),
-            Some("1920x1080/240")
-        );
-        assert_eq!(VirtualDisplayPreset::NativeMatch.scrcpy_spec(0, 0, 0), None);
-        assert_eq!(
-            VirtualDisplayPreset::Custom.scrcpy_spec(1440, 900, 180).as_deref(),
-            Some("1440x900/180")
-        );
-    }
-
-    #[test]
-    fn config_roundtrip_bookmarks_and_overrides() {
+    fn editable_preset_persists_custom_resolution_and_dpi() {
         let mut cfg = AppConfig::default();
-        cfg.theme = ThemeMode::Dark;
-        cfg.app_overrides.insert(
-            "tv.danmaku.bili".to_string(),
-            PerAppOverride {
-                video_bit_rate_mbps: 24,
-                ..Default::default()
-            },
-        );
-        assert!(!cfg.file_bookmarks.is_empty());
+        cfg.virtual_display.presets[0].width = 2560;
+        cfg.virtual_display.presets[0].height = 1440;
+        cfg.virtual_display.presets[0].dpi = 300;
+        cfg.close_action = CloseAction::MinimizeToTray;
+        cfg.camera.facing = "front".to_string();
+        cfg.camera.enable_mic = false;
 
-        let tmp = std::env::temp_dir().join("scrcpy_desk_test_config_v3.json");
+        let tmp = std::env::temp_dir().join("scrcpy_desk_test_config_v4.json");
         cfg.save_to(&tmp).unwrap();
         let loaded = AppConfig::load_from(&tmp);
         let _ = std::fs::remove_file(&tmp);
 
-        assert_eq!(loaded.theme, ThemeMode::Dark);
         assert_eq!(
-            loaded.app_overrides.get("tv.danmaku.bili").unwrap().video_bit_rate_mbps,
-            24
+            loaded.virtual_display.active_preset().scrcpy_spec().as_deref(),
+            Some("2560x1440/300")
         );
+        assert_eq!(loaded.close_action, CloseAction::MinimizeToTray);
+        assert_eq!(loaded.camera.facing, "front");
+        assert!(!loaded.camera.enable_mic);
     }
 }

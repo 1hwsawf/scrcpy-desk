@@ -18,7 +18,7 @@ pub fn exe_dir() -> Option<PathBuf> {
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
 }
 
-/// Checks if the app is running in portable mode (bundled `scrcpy/` folder or `config.json` next to exe).
+/// Checks if the app is running in portable mode (bundled `scrcpy/` folder or `portable.flag` next to exe).
 pub fn is_portable_mode() -> bool {
     exe_dir()
         .map(|d| d.join("scrcpy").is_dir() || d.join("portable.flag").exists())
@@ -39,6 +39,35 @@ pub fn config_file_path() -> PathBuf {
         return dir.join("config.json");
     }
     PathBuf::from("config.json")
+}
+
+/// Base cache directory for extracted Android app icons and File Manager thumbnails.
+pub fn cache_root_dir() -> PathBuf {
+    let dir = if is_portable_mode() {
+        exe_dir()
+            .map(|d| d.join("cache"))
+            .unwrap_or_else(|| PathBuf::from("cache"))
+    } else if let Some(proj) = directories::ProjectDirs::from("io", "scrcpydesk", "ScrcpyDesk") {
+        proj.cache_dir().to_path_buf()
+    } else {
+        std::env::temp_dir().join("ScrcpyDeskCache")
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Disk cache directory for extracted Android app icons (`<cache>/icons/<package>.png`).
+pub fn icon_cache_dir() -> PathBuf {
+    let dir = cache_root_dir().join("icons");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Disk cache directory for File Manager image thumbnails (`<cache>/thumbs/<hash>.png`).
+pub fn thumb_cache_dir() -> PathBuf {
+    let dir = cache_root_dir().join("thumbs");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
 }
 
 /// Default directory for saving screenshots and screen recordings.
@@ -115,6 +144,23 @@ pub fn open_folder_in_explorer(dir: &Path) -> Result<(), String> {
 
     res.map(|_| ())
         .map_err(|e| format!("打开目录失败: {}", e))
+}
+
+/// Opens a local file (e.g., downloaded screenshot) with the OS default viewer.
+pub fn open_file_in_os(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let res = crate::adb::make_silent_command(Path::new("cmd"))
+        .args(["/C", "start", "", &path.to_string_lossy()])
+        .spawn();
+
+    #[cfg(target_os = "macos")]
+    let res = Command::new("open").arg(path).spawn();
+
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let res = Command::new("xdg-open").arg(path).spawn();
+
+    res.map(|_| ())
+        .map_err(|e| format!("无法打开文件 {}: {}", path.display(), e))
 }
 
 #[cfg(test)]
