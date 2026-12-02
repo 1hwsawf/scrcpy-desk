@@ -1,31 +1,30 @@
-# Scrcpy Desk v2.0
+# Scrcpy Desk v3.0
 
-一款使用 **纯 Rust** 构建的极简、高颜值 Android 投屏与虚拟显示器桌面工具，基于 [scrcpy v5.0.1](https://github.com/Genymobile/scrcpy)。
+一款使用 **纯 Rust** 构建的极简、高颜值 Android 投屏、虚拟显示器、文件管理与通知同步桌面工具，基于 [scrcpy v5.0.1](https://github.com/Genymobile/scrcpy)。
 
-- **零依赖原生运行**：纯 Rust 原生 GUI（`eframe` / `egui`），无需 Electron、无需 WebView2，解压即用、体积仅约 3.5 MB。
-- **纯净无冗余**：专注稳定的实体投屏、**虚拟显示器（Virtual Display）**、无线连接与设备管理——**无 AI 功能、无自动化脚本、无任何付费项与广告**。
-- **瑞士极简单焦控制舱 + 明暗双主题**：冷白钴蓝浅色风与午夜深蓝深色风一键切换，具备实体手机 ⇄ 虚拟宽屏平滑变形动画、滑块切换、按压回弹与页面过渡动效。
+- **零依赖原生运行**：纯 Rust 原生 GUI（`eframe` / `egui`）+ 原生 Windows 系统托盘，无需 Electron、无需 WebView2，解压即用。
+- **纯净无冗余**：专注稳定的投屏、虚拟显示器、应用启动、文件管理与系统通知同步——**无 AI 功能、无自动化脚本、无任何付费项**。
+- **瑞士极简双主题 + 圆形扩散换肤动效**：点击右上角日夜切换图标，以按钮为中心呈圆形水波平滑扩散切换冷白钴蓝 / 午夜深蓝双主题。
 
 ## 界面预览
 
-| 冷白钴蓝主题（虚拟显示器模式） | 午夜深蓝主题（虚拟显示器模式） |
+| 主控制舱（桌面图标中文 App 列表 + 10s 实时截屏预览） | 全屏文件管理（书签 + 拖拽上传 / APK 自动安装） |
 | --- | --- |
-| ![Light Theme](assets/screenshots/devices_light.png) | ![Dark Theme](assets/screenshots/devices_dark.png) |
+| ![Main Deck](assets/screenshots/devices_light.png) | ![File Manager](assets/screenshots/files_light.png) |
 
-## 核心功能
+## v3.0 核心功能亮点
 
-- **虚拟显示器（Virtual Display）**：完整支持 `scrcpy v5.0.1` 独立副屏能力——桌面宽屏（1920×1080）/ 便携窗口（1280×960）/ 竖屏副屏（1080×1920）/ 跟随主屏预设、窗口拖拽自适应拉伸（`--flex-display`）、独立本地输入法（`--display-ime-policy=local`）、关闭后应用保留回主屏（`--no-vd-destroy-content`）、隐藏系统装饰栏，并支持一键读取手机应用列表指定 `--start-app` 启动。
-- **实体主屏低延迟投屏**：顶栏多设备胶囊快速切换，支持自定义备注名、同步录屏（MP4 / MKV）、一键快速截屏、安装 APK、推送文件（支持直接拖拽 `.apk` 或任意文件到窗口）及 8 键硬件遥控。
-- **无线 ADB 连接与配对**：支持局域网 IP 直连、USB 一键转无线（TCP/IP 5555）、Android 11+ 无线调试配对码配对，以及历史无线设备一键重连。
-- **画质预设与实时日志**：内置均衡/高清/低延迟/仅音频预设与实时命令行预览；Windows 64 位便携版内置官方 `scrcpy v5.0.1` 与 `adb`，解压双击即用。
+- **桌面图标风格中文 App 列表**：通过 `scrcpy --list-apps` 获取真实中文应用名称，以紧凑桌面图标网格呈现；**双击直接启动到虚拟显示器**；**右键菜单**支持创建 Windows 桌面快捷方式（`.lnk`）、自定义单个 App 专属画面参数（分辨率/码率/帧率/置顶）、固定到系统托盘右键菜单与复制包名。
+- **Windows 系统托盘集成**：左键点击托盘图标直接启动/显示当前设备实体主屏；右键菜单一键启动常用 App 虚拟显示器、唤醒屏幕、关闭屏幕、显示主窗口或退出。
+- **手机通知同步 + 点击直达虚拟屏**：自动捕获手机新通知并弹出原生 Windows 可点击通知（以及主界面通知条），点击通知后直接通过虚拟显示器打开对应 App。
+- **全屏纯净文件管理**：点开顶栏文件夹图标即全屏展示，内置常用目录书签 + 自定义书签收藏，支持浏览、新建目录、下载、删除与拖拽上传；**拖入 `.apk` 文件到窗口任意区域默认自动安装**。
+- **高刷不限帧率 + 帧生成 + 硬件管线**：自动检测当前显示器最高刷新率，**默认不限制投屏帧率**；支持帧生成平滑补帧模式、`--hwdec` 硬件解码、`D3D12/Vulkan/OpenGL` 渲染驱动、0ms 视频缓冲与旋转方向控制。
+- **智能扫描 + 防电脑休眠 + 修复锁屏卡死**：检测到已连接在线设备时每 **5 分钟** 刷新一次，未连接时每 **5 秒** 扫描；投屏期间通过 Windows 原生 `SetThreadExecutionState` 强制防休眠息屏；默认关闭易引发澎湃 OS/MIUI 锁屏卡死的常亮/息屏标志。
+- **实时截屏预览 & 丰富设备信息**：左侧卡片展示设备型号、Wi-Fi 名称、局域网 IP、Android 版本、分辨率与实时电量，支持设备增/删/改名；实体主屏模式下每 **10 秒** 自动刷新真实屏幕截图预览。
 
 ## 下载使用（Windows 64 位）
 
-前往 [Releases](https://github.com/1hwsawf/scrcpy-desk/releases) 页面下载最新的 `ScrcpyDesk-*-win64-portable.zip`：
-
-1. 解压整个压缩包到任意文件夹（保持 `ScrcpyDesk.exe` 与 `scrcpy/` 文件夹在同一目录）。
-2. 双击运行 `ScrcpyDesk.exe`。
-3. 手机开启「开发者选项 → USB 调试 / 无线调试」连接即可开始实体投屏或启动虚拟显示器。
+前往 [Releases](https://github.com/1hwsawf/scrcpy-desk/releases) 页面下载 `ScrcpyDesk-v3.0.0-win64-portable.zip`，解压后双击 `ScrcpyDesk.exe` 即可开箱即用（已内置官方 `scrcpy v5.0.1` + `adb`）。
 
 ## 开源协议
 

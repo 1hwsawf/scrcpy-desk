@@ -35,6 +35,11 @@ pub enum Icon {
     Unplug,
     Edit,
     Bell,
+    GitHub,
+    Bookmark,
+    Download,
+    File,
+    Close,
 }
 
 /// Draws a crisp Lucide-style anti-aliased vector icon scaled cleanly into `rect`.
@@ -262,6 +267,58 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32
             painter.line_segment([pt(18.2, 10.5), pt(19.0, 16.5)], stroke);
             painter.line_segment([pt(4.0, 16.5), pt(20.0, 16.5)], stroke);
             painter.line_segment([pt(10.5, 19.5), pt(13.5, 19.5)], stroke);
+        }
+        Icon::GitHub => {
+            // Minimalist Octocat mark
+            painter.circle_stroke(pt(12.0, 11.5), s * 0.34, stroke);
+            // Cat ears
+            painter.add(Shape::line(vec![pt(6.2, 7.6), pt(5.5, 4.0), pt(9.0, 5.4)], stroke));
+            painter.add(Shape::line(vec![pt(17.8, 7.6), pt(18.5, 4.0), pt(15.0, 5.4)], stroke));
+            // Subtle tail / base
+            painter.line_segment([pt(9.5, 19.5), pt(9.5, 21.5)], stroke);
+            painter.line_segment([pt(14.5, 19.5), pt(14.5, 21.5)], stroke);
+            painter.add(Shape::line(vec![pt(5.0, 17.5), pt(7.0, 19.5), pt(9.5, 19.5)], stroke));
+        }
+        Icon::Bookmark => {
+            painter.add(Shape::closed_line(
+                vec![
+                    pt(6.0, 3.8),
+                    pt(18.0, 3.8),
+                    pt(18.0, 20.5),
+                    pt(12.0, 16.2),
+                    pt(6.0, 20.5),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Download => {
+            painter.line_segment([pt(12.0, 4.5), pt(12.0, 15.5)], stroke);
+            painter.line_segment([pt(8.0, 11.5), pt(12.0, 15.5)], stroke);
+            painter.line_segment([pt(16.0, 11.5), pt(12.0, 15.5)], stroke);
+            painter.add(Shape::line(
+                vec![pt(4.5, 15.0), pt(4.5, 19.0), pt(19.5, 19.0), pt(19.5, 15.0)],
+                stroke,
+            ));
+        }
+        Icon::File => {
+            painter.add(Shape::closed_line(
+                vec![
+                    pt(6.0, 3.5),
+                    pt(14.0, 3.5),
+                    pt(18.5, 8.0),
+                    pt(18.5, 20.5),
+                    pt(6.0, 20.5),
+                ],
+                stroke,
+            ));
+            painter.add(Shape::line(
+                vec![pt(14.0, 3.5), pt(14.0, 8.0), pt(18.5, 8.0)],
+                stroke,
+            ));
+        }
+        Icon::Close => {
+            painter.line_segment([pt(6.5, 6.5), pt(17.5, 17.5)], stroke);
+            painter.line_segment([pt(17.5, 6.5), pt(6.5, 17.5)], stroke);
         }
     }
 }

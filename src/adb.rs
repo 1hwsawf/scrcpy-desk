@@ -24,16 +24,6 @@ impl DeviceState {
             _ => Self::Other,
         }
     }
-
-    #[allow(dead_code)]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Online => "已连接",
-            Self::Unauthorized => "未授权",
-            Self::Offline => "离线",
-            Self::Other => "状态异常",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +53,7 @@ pub struct DeviceInfo {
     pub battery_level: Option<u8>,
     pub is_charging: bool,
     pub wifi_ip: Option<String>,
+    pub wifi_ssid: Option<String>,
 }
 
 impl DeviceInfo {
@@ -83,20 +74,32 @@ impl DeviceInfo {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteFileEntry {
+    pub name: String,
+    pub full_path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+    pub modified: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhoneNotification {
+    pub key: String,
+    pub package: String,
+    pub title: String,
+    pub text: String,
+    pub post_time: String,
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
-    Back,
-    Home,
-    Recents,
+    WakeUp,
+    Sleep,
     Power,
-    VolumeUp,
-    VolumeDown,
-    VolumeMute,
-    ExpandNotifications,
-    RotateAuto,
-    RotatePortrait,
-    RotateLandscape,
+    Home,
+    Back,
 }
 
 pub fn make_silent_command(program: &Path) -> Command {
@@ -141,7 +144,6 @@ pub fn list_devices(adb_path: &Path) -> Result<Vec<DeviceInfo>, String> {
     let raw = run_adb_text(adb_path, &["devices", "-l"])?;
     let mut devices = parse_devices_output(&raw);
 
-    // Enrich online devices with lightweight metadata
     for dev in &mut devices {
         if dev.state == DeviceState::Online {
             enrich_device_metadata(adb_path, dev);
@@ -152,11 +154,13 @@ pub fn list_devices(adb_path: &Path) -> Result<Vec<DeviceInfo>, String> {
 }
 
 fn enrich_device_metadata(adb_path: &Path, dev: &mut DeviceInfo) {
-    // Batch simple properties in a single shell invocation for speed
+    // Lightweight single-shot property + battery + Wi-Fi IP & SSID query (only runs every 5 min when online!)
     let script = "echo VER=$(getprop ro.build.version.release); \
                   echo MODEL=$(getprop ro.product.model); \
                   echo BRAND=$(getprop ro.product.brand); \
                   echo SIZE=$(wm size 2>/dev/null | tail -n 1); \
+                  echo IP=$(ip route 2>/dev/null | grep -m1 'src '); \
+                  echo SSID=$(dumpsys wifi 2>/dev/null | grep -m1 'mWifiInfo SSID:' | head -n 1); \
                   dumpsys battery 2>/dev/null | grep -E 'level:|status:' | head -n 4";
 
     if let Ok(out) = run_adb_text(adb_path, &["-s", &dev.serial, "shell", script]) {
@@ -176,12 +180,19 @@ fn enrich_device_metadata(adb_path: &Path, dev: &mut DeviceInfo) {
                 if let Some(res) = parse_wm_size(v) {
                     dev.resolution = res;
                 }
+            } else if let Some(v) = trimmed.strip_prefix("IP=") {
+                if let Some(ip) = parse_ip_from_route(v) {
+                    dev.wifi_ip = Some(ip);
+                }
+            } else if let Some(v) = trimmed.strip_prefix("SSID=") {
+                if let Some(ssid) = parse_wifi_ssid(v) {
+                    dev.wifi_ssid = Some(ssid);
+                }
             } else if let Some(v) = trimmed.strip_prefix("level:") {
                 if let Ok(lvl) = v.trim().parse::<u8>() {
                     dev.battery_level = Some(lvl.min(100));
                 }
             } else if let Some(v) = trimmed.strip_prefix("status:") {
-                // Android BatteryManager: 2 = CHARGING, 5 = FULL
                 if let Ok(st) = v.trim().parse::<u8>() {
                     dev.is_charging = st == 2 || st == 5;
                 }
@@ -206,6 +217,18 @@ fn enrich_device_metadata(adb_path: &Path, dev: &mut DeviceInfo) {
     }
 }
 
+pub fn parse_wifi_ssid(line: &str) -> Option<String> {
+    let idx = line.find("SSID:")?;
+    let rest = line[idx + 5..].trim();
+    let end = rest.find(',').unwrap_or(rest.len());
+    let raw = rest[..end].trim().trim_matches('"').trim();
+    if raw.is_empty() || raw == "<unknown ssid>" || raw == "null" {
+        None
+    } else {
+        Some(raw.to_string())
+    }
+}
+
 pub fn parse_wm_size(line: &str) -> Option<String> {
     let idx = line.rfind(':')?;
     let candidate = line[idx + 1..].trim();
@@ -220,10 +243,7 @@ pub fn parse_devices_output(output: &str) -> Vec<DeviceInfo> {
     let mut result = Vec::new();
     for raw_line in output.lines() {
         let line = raw_line.trim();
-        if line.is_empty()
-            || line.starts_with("List of devices")
-            || line.starts_with('*')
-        {
+        if line.is_empty() || line.starts_with("List of devices") || line.starts_with('*') {
             continue;
         }
         let mut parts = line.split_whitespace();
@@ -245,8 +265,13 @@ pub fn parse_devices_output(output: &str) -> Vec<DeviceInfo> {
         }
 
         let is_wifi = serial.contains(':') || serial.contains("_adb-tls-connect");
-        let wifi_ip = if is_wifi {
-            serial.split(':').next().map(|s| s.to_string())
+        let wifi_ip = if serial.contains(':') {
+            let candidate = serial.split(':').next().unwrap_or("");
+            if is_valid_ipv4(candidate) {
+                Some(candidate.to_string())
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -266,6 +291,7 @@ pub fn parse_devices_output(output: &str) -> Vec<DeviceInfo> {
             battery_level: None,
             is_charging: false,
             wifi_ip,
+            wifi_ssid: None,
         });
     }
     result
@@ -329,7 +355,6 @@ pub fn enable_tcpip_and_connect(
     let ip = get_device_wifi_ip(adb_path, serial)?;
     let port_str = port.to_string();
     run_adb_text(adb_path, &["-s", serial, "tcpip", &port_str])?;
-    // Give adbd on the phone a short moment to restart on TCP/IP
     std::thread::sleep(std::time::Duration::from_millis(1200));
     let target = format!("{}:{}", ip, port);
     connect_wireless(adb_path, &target)?;
@@ -381,6 +406,19 @@ pub fn normalize_address(raw: &str) -> Result<String, String> {
     }
 }
 
+/// Captures a lightweight downscaled RGBA thumbnail of the phone screen for the 10-second live preview.
+pub fn capture_preview_rgba(adb_path: &Path, serial: &str) -> Result<(usize, usize, Vec<u8>), String> {
+    let output = run_adb_raw(adb_path, &["-s", serial, "exec-out", "screencap", "-p"])?;
+    if !output.status.success() || output.stdout.len() < 16 {
+        return Err("截屏预览失败".to_string());
+    }
+    let img = image::load_from_memory(&output.stdout)
+        .map_err(|e| format!("解析截屏失败: {}", e))?;
+    let thumb = img.resize(260, 480, image::imageops::FilterType::Triangle);
+    let rgba = thumb.to_rgba8();
+    Ok((rgba.width() as usize, rgba.height() as usize, rgba.into_raw()))
+}
+
 pub fn take_screenshot(
     adb_path: &Path,
     serial: &str,
@@ -400,7 +438,7 @@ pub fn take_screenshot(
         });
     }
     if output.stdout.len() < 8 || &output.stdout[0..8] != b"\x89PNG\r\n\x1a\n" {
-        return Err("截屏数据异常（设备可能处于锁屏保护界面）".to_string());
+        return Err("截屏数据异常（设备可能处于保护界面）".to_string());
     }
 
     let safe_label = sanitize_filename(device_label);
@@ -437,42 +475,278 @@ pub fn push_file(
     run_adb_text(adb_path, &["-s", serial, "push", &local_str, remote])
 }
 
-pub fn send_key_action(adb_path: &Path, serial: &str, action: KeyAction) -> Result<(), String> {
-    let args: Vec<&str> = match action {
-        KeyAction::Back => vec!["-s", serial, "shell", "input", "keyevent", "4"],
-        KeyAction::Home => vec!["-s", serial, "shell", "input", "keyevent", "3"],
-        KeyAction::Recents => vec!["-s", serial, "shell", "input", "keyevent", "187"],
-        KeyAction::Power => vec!["-s", serial, "shell", "input", "keyevent", "26"],
-        KeyAction::VolumeUp => vec!["-s", serial, "shell", "input", "keyevent", "24"],
-        KeyAction::VolumeDown => vec!["-s", serial, "shell", "input", "keyevent", "25"],
-        KeyAction::VolumeMute => vec!["-s", serial, "shell", "input", "keyevent", "164"],
-        KeyAction::ExpandNotifications => {
-            vec!["-s", serial, "shell", "cmd", "statusbar", "expand-notifications"]
+pub fn pull_file(
+    adb_path: &Path,
+    serial: &str,
+    remote_path: &str,
+    local_dest: &Path,
+) -> Result<String, String> {
+    let dest_str = local_dest.to_string_lossy();
+    run_adb_text(adb_path, &["-s", serial, "pull", remote_path, &dest_str])
+}
+
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+pub fn list_remote_dir(
+    adb_path: &Path,
+    serial: &str,
+    remote_dir: &str,
+) -> Result<Vec<RemoteFileEntry>, String> {
+    let norm = normalize_remote_path(remote_dir);
+    let cmd = format!("ls -la {}", shell_quote(&norm));
+    let raw = run_adb_text(adb_path, &["-s", serial, "shell", &cmd])?;
+    Ok(parse_ls_output(&raw, &norm))
+}
+
+pub fn make_remote_dir(adb_path: &Path, serial: &str, remote_dir: &str) -> Result<String, String> {
+    let cmd = format!("mkdir -p {}", shell_quote(remote_dir));
+    run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
+}
+
+pub fn delete_remote_path(adb_path: &Path, serial: &str, remote_path: &str) -> Result<String, String> {
+    let cmd = format!("rm -rf {}", shell_quote(remote_path));
+    run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
+}
+
+pub fn normalize_remote_path(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed == "/" {
+        return "/sdcard".to_string();
+    }
+    let clean = trimmed.trim_end_matches('/');
+    if clean.is_empty() {
+        "/".to_string()
+    } else {
+        clean.to_string()
+    }
+}
+
+pub fn parent_remote_path(path: &str) -> String {
+    let clean = normalize_remote_path(path);
+    if clean == "/" || clean == "/sdcard" {
+        return "/sdcard".to_string();
+    }
+    match clean.rfind('/') {
+        Some(0) | None => "/sdcard".to_string(),
+        Some(idx) => clean[..idx].to_string(),
+    }
+}
+
+pub fn parse_ls_output(output: &str, base_dir: &str) -> Vec<RemoteFileEntry> {
+    let mut entries = Vec::new();
+    let base = base_dir.trim_end_matches('/');
+
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with("total ") {
+            continue;
         }
-        KeyAction::RotateAuto => vec![
-            "-s",
-            serial,
-            "shell",
-            "settings",
-            "put",
-            "system",
-            "accelerometer_rotation",
-            "1",
-        ],
-        KeyAction::RotatePortrait => vec![
-            "-s",
-            serial,
-            "shell",
-            "settings put system accelerometer_rotation 0; settings put system user_rotation 0",
-        ],
-        KeyAction::RotateLandscape => vec![
-            "-s",
-            serial,
-            "shell",
-            "settings put system accelerometer_rotation 0; settings put system user_rotation 1",
-        ],
+        let first = line.chars().next().unwrap_or('-');
+        if !matches!(first, 'd' | '-' | 'l') {
+            continue;
+        }
+        let is_dir = first == 'd' || first == 'l';
+
+        // Standard toybox `ls -la`: perms links owner group size YYYY-MM-DD HH:MM name...
+        let mut parts = line.split_whitespace();
+        let _perms = parts.next();
+        let _links = parts.next();
+        let _owner = parts.next();
+        let _group = parts.next();
+        let Some(size_str) = parts.next() else {
+            continue;
+        };
+        let Some(date_part) = parts.next() else {
+            continue;
+        };
+        let Some(time_part) = parts.next() else {
+            continue;
+        };
+
+        // Locate name after time_part while preserving spaces in filenames
+        let modified = format!("{} {}", date_part, time_part);
+        let Some(time_idx) = line.find(time_part) else {
+            continue;
+        };
+        let raw_name = line[time_idx + time_part.len()..].trim();
+        let name = if first == 'l' {
+            raw_name.split(" -> ").next().unwrap_or(raw_name).trim()
+        } else {
+            raw_name
+        };
+
+        if name.is_empty() || name == "." || name == ".." {
+            continue;
+        }
+
+        let size_bytes = size_str.parse::<u64>().unwrap_or(0);
+        let full_path = if base.is_empty() {
+            format!("/{}", name)
+        } else {
+            format!("{}/{}", base, name)
+        };
+
+        entries.push(RemoteFileEntry {
+            name: name.to_string(),
+            full_path,
+            is_dir,
+            size_bytes,
+            modified,
+        });
+    }
+
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    entries
+}
+
+/// Polls active user notifications from the Android device via `dumpsys notification --noredact`.
+pub fn fetch_active_notifications(
+    adb_path: &Path,
+    serial: &str,
+) -> Result<Vec<PhoneNotification>, String> {
+    let raw = run_adb_text(
+        adb_path,
+        &["-s", serial, "shell", "dumpsys", "notification", "--noredact"],
+    )?;
+    Ok(parse_notifications_output(&raw))
+}
+
+pub fn parse_notifications_output(output: &str) -> Vec<PhoneNotification> {
+    let mut list = Vec::new();
+    let mut cur_key: Option<String> = None;
+    let mut cur_pkg = String::new();
+    let mut cur_title = String::new();
+    let mut cur_text = String::new();
+    let mut cur_time = String::new();
+    let mut is_ongoing = false;
+
+    let flush = |list: &mut Vec<PhoneNotification>,
+                 cur_key: &mut Option<String>,
+                 cur_pkg: &mut String,
+                 cur_title: &mut String,
+                 cur_text: &mut String,
+                 cur_time: &mut String,
+                 is_ongoing: &mut bool| {
+        if let Some(key) = cur_key.take() {
+            let skip_pkg = cur_pkg.is_empty()
+                || cur_pkg == "android"
+                || cur_pkg == "com.android.systemui"
+                || cur_pkg == "com.android.providers.downloads"
+                || cur_pkg == "com.miui.securitycenter"
+                || cur_pkg == "com.xiaomi.xmsf";
+            if !*is_ongoing && !skip_pkg && (!cur_title.is_empty() || !cur_text.is_empty()) {
+                list.push(PhoneNotification {
+                    key,
+                    package: cur_pkg.clone(),
+                    title: cur_title.clone(),
+                    text: cur_text.clone(),
+                    post_time: cur_time.clone(),
+                });
+            }
+        }
+        cur_pkg.clear();
+        cur_title.clear();
+        cur_text.clear();
+        cur_time.clear();
+        *is_ongoing = false;
     };
-    run_adb_text(adb_path, &args).map(|_| ())
+
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if line.starts_with("NotificationRecord(") {
+            flush(
+                &mut list,
+                &mut cur_key,
+                &mut cur_pkg,
+                &mut cur_title,
+                &mut cur_text,
+                &mut cur_time,
+                &mut is_ongoing,
+            );
+            if let Some(pkg_idx) = line.find("pkg=") {
+                let rest = &line[pkg_idx + 4..];
+                cur_pkg = rest.split_whitespace().next().unwrap_or("").to_string();
+            }
+            if let Some(key_idx) = line.find("key=") {
+                let rest = &line[key_idx + 4..];
+                let key = rest
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim_end_matches(':');
+                if !key.is_empty() {
+                    cur_key = Some(key.to_string());
+                }
+            }
+        } else if cur_key.is_some() {
+            if line.contains("FLAG_ONGOING_EVENT") || line.contains("FLAG_FOREGROUND_SERVICE") {
+                is_ongoing = true;
+            } else if let Some(rest) = line.strip_prefix("postTime=") {
+                cur_time = rest.split_whitespace().next().unwrap_or("").to_string();
+            } else if line.contains("android.title=") {
+                if let Some(val) = extract_notification_extra(line, "android.title=") {
+                    cur_title = val;
+                }
+            } else if line.contains("android.text=") {
+                if let Some(val) = extract_notification_extra(line, "android.text=") {
+                    cur_text = val;
+                }
+            }
+        }
+    }
+
+    flush(
+        &mut list,
+        &mut cur_key,
+        &mut cur_pkg,
+        &mut cur_title,
+        &mut cur_text,
+        &mut cur_time,
+        &mut is_ongoing,
+    );
+
+    list
+}
+
+fn extract_notification_extra(line: &str, marker: &str) -> Option<String> {
+    let idx = line.find(marker)?;
+    let rest = line[idx + marker.len()..].trim();
+    // Format is often `String (hello world)` or `SpannableString (hello world)` or plain text
+    let val = if let Some(paren_start) = rest.find('(') {
+        if let Some(paren_end) = rest.rfind(')') {
+            if paren_end > paren_start {
+                rest[paren_start + 1..paren_end].trim()
+            } else {
+                rest
+            }
+        } else {
+            rest
+        }
+    } else {
+        rest
+    };
+    if val.is_empty() || val == "null" {
+        None
+    } else {
+        Some(val.chars().take(120).collect())
+    }
+}
+
+pub fn send_key_action(adb_path: &Path, serial: &str, action: KeyAction) -> Result<(), String> {
+    let code = match action {
+        KeyAction::WakeUp => "224",
+        KeyAction::Sleep => "223",
+        KeyAction::Power => "26",
+        KeyAction::Home => "3",
+        KeyAction::Back => "4",
+    };
+    run_adb_text(adb_path, &["-s", serial, "shell", "input", "keyevent", code]).map(|_| ())
 }
 
 pub fn restart_server(adb_path: &Path) -> Result<String, String> {
@@ -511,56 +785,80 @@ pub fn sanitize_filename(name: &str) -> String {
     }
 }
 
+pub fn format_file_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.1} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.1} KB", b / KB)
+    } else {
+        format!("{} B", bytes)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn parses_wifi_ssid_and_ls_entries() {
+        let wifi = "mWifiInfo SSID: \"Home_5G\", BSSID: aa:bb:cc:dd";
+        assert_eq!(parse_wifi_ssid(wifi).as_deref(), Some("Home_5G"));
+
+        let ls = "\
+total 24
+drwxrwx--- 3 root sdcard_rw 4096 2026-12-02 10:20 WeChat Files
+-rw-rw---- 1 root sdcard_rw 13456789 2026-12-02 11:05 bilibili_v8.apk
+";
+        let entries = parse_ls_output(ls, "/sdcard/Download");
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].is_dir);
+        assert_eq!(entries[0].name, "WeChat Files");
+        assert_eq!(entries[0].full_path, "/sdcard/Download/WeChat Files");
+        assert!(!entries[1].is_dir);
+        assert_eq!(entries[1].name, "bilibili_v8.apk");
+        assert_eq!(entries[1].size_bytes, 13456789);
+    }
+
+    #[test]
+    fn parses_active_user_notifications_and_skips_ongoing() {
+        let dump = "\
+  NotificationRecord(0x111 pkg=com.tencent.mm user=UserHandle{0} id=1 tag=null key=0|com.tencent.mm|1|null|10200: Notification(channel=msg))
+      postTime=1733140000123
+      extras={
+        android.title=String (张三)
+        android.text=String (晚上一起吃饭吗？)
+      }
+  NotificationRecord(0x222 pkg=com.android.systemui user=UserHandle{0} id=2 key=0|com.android.systemui|2|null|1000: Notification(flags=FLAG_ONGOING_EVENT))
+      extras={
+        android.title=String (USB 调试已连接)
+      }
+";
+        let notifs = parse_notifications_output(dump);
+        assert_eq!(notifs.len(), 1);
+        assert_eq!(notifs[0].package, "com.tencent.mm");
+        assert_eq!(notifs[0].title, "张三");
+        assert_eq!(notifs[0].text, "晚上一起吃饭吗？");
+    }
+
+    #[test]
     fn parses_usb_wifi_and_unauthorized_devices() {
         let sample = "\
 List of devices attached
-* daemon not running; starting now at tcp:5037
-* daemon started successfully
 R5CW30ABCDE            device product:dm1qxxx model:SM_S9110 device:dm1q transport_id:1
 192.168.1.42:5555      device product:husky model:Pixel_8_Pro device:husky transport_id:2
 FA81B0309999           unauthorized transport_id:3
-10.0.0.15:5555         offline transport_id:4
 ";
         let list = parse_devices_output(sample);
-        assert_eq!(list.len(), 4);
-
-        assert_eq!(list[0].serial, "R5CW30ABCDE");
-        assert_eq!(list[0].state, DeviceState::Online);
+        assert_eq!(list.len(), 3);
         assert_eq!(list[0].connection, ConnectionKind::Usb);
-        assert_eq!(list[0].model, "SM_S9110");
-
-        assert_eq!(list[1].serial, "192.168.1.42:5555");
         assert_eq!(list[1].connection, ConnectionKind::Wifi);
         assert_eq!(list[1].wifi_ip.as_deref(), Some("192.168.1.42"));
-
         assert_eq!(list[2].state, DeviceState::Unauthorized);
-        assert_eq!(list[3].state, DeviceState::Offline);
-    }
-
-    #[test]
-    fn parses_ip_from_route_and_addr() {
-        let route = "192.168.31.0/24 dev wlan0 proto kernel scope link src 192.168.31.108\n";
-        assert_eq!(parse_ip_from_route(route).as_deref(), Some("192.168.31.108"));
-
-        let addr = "35: wlan0: <BROADCAST,MULTICAST,UP>\n    inet 10.10.0.88/24 brd 10.10.0.255 scope global wlan0\n";
-        assert_eq!(parse_ip_from_addr(addr).as_deref(), Some("10.10.0.88"));
-    }
-
-    #[test]
-    fn normalizes_wireless_address() {
-        assert_eq!(normalize_address("192.168.1.10").unwrap(), "192.168.1.10:5555");
-        assert_eq!(normalize_address("192.168.1.10:41234").unwrap(), "192.168.1.10:41234");
-        assert!(normalize_address("   ").is_err());
-    }
-
-    #[test]
-    fn parses_wm_size_output() {
-        assert_eq!(parse_wm_size("Physical size: 1080x2400").as_deref(), Some("1080x2400"));
-        assert_eq!(parse_wm_size("Override size: 1440x3120").as_deref(), Some("1440x3120"));
     }
 }

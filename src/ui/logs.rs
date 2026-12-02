@@ -143,7 +143,7 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
             });
 
             ui.horizontal(|ui| {
-                form_label(ui, p, "手机推送目录");
+                form_label(ui, p, "默认推送目录");
                 if studio_text_edit(
                     ui,
                     p,
@@ -156,13 +156,12 @@ pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
                     config_dirty = true;
                 }
                 ui.add_space(12.0);
-                ui.label(RichText::new("自动扫描间隔").size(12.5).color(p.text_secondary));
-                for &(secs, label) in &[(2_u64, "2秒"), (3, "3秒"), (5, "5秒"), (10, "10秒")] {
-                    if segmented_chip(ui, p, label, app.config.auto_refresh_secs == secs).clicked() {
-                        app.config.auto_refresh_secs = secs;
-                        config_dirty = true;
-                    }
-                }
+                let rule_txt = if app.has_online_device() {
+                    "智能扫描：已连接（每 5 分钟刷新）"
+                } else {
+                    "智能扫描：未连接（每 5 秒刷新）"
+                };
+                status_pill(ui, rule_txt, p.accent_text, p.accent_soft, true);
             });
         });
     });

@@ -5,14 +5,26 @@ mod app;
 mod config;
 mod paths;
 mod scrcpy;
+mod system;
+mod tray;
 mod ui;
 
 use app::{ActiveTab, ScrcpyDeskApp};
-use config::{LaunchMode, ThemeMode};
+use config::{AppConfig, LaunchMode, ThemeMode};
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+
+    // Protocol handler for clicking native Windows Toast notifications:
+    // `ScrcpyDesk.exe --launch-uri "scrcpydesk://vd?serial=...&pkg=..."`
+    if let Some(pos) = args.iter().position(|a| a == "--launch-uri") {
+        if let Some(uri) = args.get(pos + 1) {
+            handle_launch_uri_and_exit(uri);
+            return Ok(());
+        }
+    }
+
     let demo_mode = args.iter().any(|a| a == "--demo");
     let initial_theme = if args.iter().any(|a| a == "--dark") {
         Some(ThemeMode::Dark)
@@ -21,7 +33,9 @@ fn main() -> eframe::Result<()> {
     } else {
         None
     };
-    let initial_tab = if args.iter().any(|a| a == "--tab-wireless") {
+    let initial_tab = if args.iter().any(|a| a == "--tab-files") {
+        Some(ActiveTab::Files)
+    } else if args.iter().any(|a| a == "--tab-wireless") {
         Some(ActiveTab::Wireless)
     } else if args.iter().any(|a| a == "--tab-prefs") {
         Some(ActiveTab::Preferences)
@@ -38,11 +52,18 @@ fn main() -> eframe::Result<()> {
         None
     };
 
+    let (icon_rgba, icon_size) = build_icon_rgba();
+    let window_icon = egui::IconData {
+        rgba: icon_rgba.clone(),
+        width: icon_size,
+        height: icon_size,
+    };
+
     let viewport = egui::ViewportBuilder::default()
         .with_title("Scrcpy Desk")
-        .with_inner_size([1220.0, 760.0])
-        .with_min_inner_size([1000.0, 660.0])
-        .with_icon(build_window_icon());
+        .with_inner_size([1240.0, 770.0])
+        .with_min_inner_size([1020.0, 660.0])
+        .with_icon(window_icon);
 
     let native_options = eframe::NativeOptions {
         viewport,
@@ -55,6 +76,8 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             Ok(Box::new(ScrcpyDeskApp::new(
                 cc,
+                icon_rgba,
+                icon_size,
                 demo_mode,
                 initial_theme,
                 initial_tab,
@@ -64,8 +87,62 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-/// Generates a crisp 64x64 RGBA window/taskbar icon matching the Swiss Cobalt brand emblem.
-fn build_window_icon() -> egui::IconData {
+/// Invoked when the user clicks a native Windows phone notification toast.
+/// Directly spawns `scrcpy.exe --serial <serial> --new-display ... --start-app=<pkg>` cleanly.
+fn handle_launch_uri_and_exit(uri: &str) {
+    let Some((serial, pkg)) = system::parse_launch_uri(uri) else {
+        return;
+    };
+    let cfg = AppConfig::load();
+    let scrcpy_path = cfg.resolved_scrcpy_path();
+    let adb_path = cfg.resolved_adb_path();
+    let app_ov = cfg.app_overrides.get(&pkg);
+    let dev_name = cfg
+        .device_aliases
+        .get(&serial)
+        .cloned()
+        .unwrap_or_else(|| "Android".to_string());
+    let app_name = cfg
+        .pinned_tray_apps
+        .iter()
+        .find(|p| p.package == pkg)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| pkg.rsplit('.').next().unwrap_or(&pkg).to_string());
+
+    let scrcpy_args = scrcpy::build_scrcpy_args(
+        &serial,
+        &dev_name,
+        LaunchMode::VirtualDisplay,
+        &cfg.mirror,
+        &cfg.virtual_display,
+        app_ov,
+        Some((&pkg, &app_name)),
+        None,
+    );
+
+    let mut cmd = adb::make_silent_command(&scrcpy_path);
+    cmd.args(&scrcpy_args);
+    if adb_path.is_file() {
+        cmd.env("ADB", &adb_path);
+    }
+    if let Some(parent) = scrcpy_path.parent() {
+        if parent.is_dir() {
+            cmd.current_dir(parent);
+            let server = parent.join("scrcpy-server");
+            if server.is_file() {
+                cmd.env("SCRCPY_SERVER_PATH", &server);
+            }
+            if let Ok(existing_path) = std::env::var("PATH") {
+                let sep = if cfg!(windows) { ";" } else { ":" };
+                cmd.env("PATH", format!("{}{}{}", parent.display(), sep, existing_path));
+            }
+        }
+    }
+    let _ = cmd.spawn();
+}
+
+/// Generates a crisp 64x64 RGBA icon used for both the app window and Windows System Tray.
+fn build_icon_rgba() -> (Vec<u8>, u32) {
     let size = 64u32;
     let mut rgba = vec![0u8; (size * size * 4) as usize];
 
@@ -81,7 +158,6 @@ fn build_window_icon() -> egui::IconData {
 
             if dist <= 0.5 {
                 let alpha = ((0.5 - dist).clamp(0.0, 1.0) * 255.0) as u8;
-                // Swiss Deep Cobalt #1D4ED8
                 let (mut r, mut g, mut b) = (0x1Du8, 0x4Eu8, 0xD8u8);
 
                 let grad = ((64.0 - fy) / 64.0) * 18.0;
@@ -117,9 +193,5 @@ fn build_window_icon() -> egui::IconData {
         }
     }
 
-    egui::IconData {
-        rgba,
-        width: size,
-        height: size,
-    }
+    (rgba, size)
 }
