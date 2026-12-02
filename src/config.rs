@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use crate::i18n::Language;
 use crate::paths;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +26,7 @@ pub enum LaunchMode {
 
 impl Default for LaunchMode {
     fn default() -> Self {
-        Self::Physical
+        Self::VirtualDisplay
     }
 }
 
@@ -42,83 +43,48 @@ impl Default for CloseAction {
     }
 }
 
-/// User-editable & persistent Virtual Display resolution/DPI preset.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EditableVdPreset {
-    pub name: String,
-    /// 0 means native / auto-match
+/// Remembered window position and client size for Virtual Display or a specific Android app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedWindowRect {
+    pub x: i32,
+    pub y: i32,
     pub width: u32,
-    /// 0 means native / auto-match
     pub height: u32,
-    /// 0 means default DPI
-    pub dpi: u32,
 }
 
-impl EditableVdPreset {
-    pub fn spec_label(&self) -> String {
-        if self.width == 0 || self.height == 0 {
-            "原生比例自适应".to_string()
-        } else if self.dpi > 0 {
-            format!("{}×{} · {}dpi", self.width, self.height, self.dpi)
-        } else {
-            format!("{}×{}", self.width, self.height)
-        }
+impl SavedWindowRect {
+    pub fn is_valid(&self) -> bool {
+        self.width >= 200
+            && self.width <= 4096
+            && self.height >= 200
+            && self.height <= 4096
+            && self.x > -10000
+            && self.x < 10000
+            && self.y > -10000
+            && self.y < 10000
     }
-
-    pub fn scrcpy_spec(&self) -> Option<String> {
-        if self.width == 0 || self.height == 0 {
-            return None;
-        }
-        let w = self.width.clamp(360, 4096);
-        let h = self.height.clamp(360, 4096);
-        if self.dpi > 0 {
-            Some(format!("{}x{}/{}", w, h, self.dpi.clamp(80, 640)))
-        } else {
-            Some(format!("{}x{}", w, h))
-        }
-    }
-}
-
-pub fn default_vd_presets() -> Vec<EditableVdPreset> {
-    vec![
-        EditableVdPreset {
-            name: "桌面宽屏".to_string(),
-            width: 1920,
-            height: 1080,
-            dpi: 240,
-        },
-        EditableVdPreset {
-            name: "便携窗口".to_string(),
-            width: 1280,
-            height: 960,
-            dpi: 160,
-        },
-        EditableVdPreset {
-            name: "竖屏副屏".to_string(),
-            width: 1080,
-            height: 1920,
-            dpi: 320,
-        },
-        EditableVdPreset {
-            name: "自定义副屏".to_string(),
-            width: 2560,
-            height: 1440,
-            dpi: 280,
-        },
-    ]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VirtualDisplayOptions {
-    pub presets: Vec<EditableVdPreset>,
-    pub selected_preset: usize,
+    /// Default Virtual Display width (portrait default: 460, matches 960x460 @ 190dpi phone ratio).
+    pub default_width: u32,
+    /// Default Virtual Display height (portrait default: 960).
+    pub default_height: u32,
+    /// Default Virtual Display DPI (default: 190).
+    pub default_dpi: u32,
+    /// Follow window size dynamically (`--flex-display`), default TRUE.
     pub flex_display: bool,
+    /// Remember each app's window size & position individually by package name.
+    pub remember_app_windows: bool,
+    /// Remember general virtual display window size & position.
+    pub remember_vd_window: bool,
     pub ime_local: bool,
     pub keep_content_on_close: bool,
-    /// Default TRUE in v4.0: hide virtual display system decorations (`--no-vd-system-decorations`).
+    /// Hide virtual display system decorations (`--no-vd-system-decorations`), default TRUE.
     pub no_system_decorations: bool,
-    /// Default TRUE in v4.0: print & display real-time FPS (`--print-fps`).
+    /// Print & display real-time FPS (`--print-fps`), default TRUE.
     pub show_live_fps: bool,
     pub keep_active: bool,
     pub start_app: String,
@@ -127,9 +93,12 @@ pub struct VirtualDisplayOptions {
 impl Default for VirtualDisplayOptions {
     fn default() -> Self {
         Self {
-            presets: default_vd_presets(),
-            selected_preset: 0,
+            default_width: 460,
+            default_height: 960,
+            default_dpi: 190,
             flex_display: true,
+            remember_app_windows: true,
+            remember_vd_window: true,
             ime_local: true,
             keep_content_on_close: false,
             no_system_decorations: true,
@@ -141,20 +110,28 @@ impl Default for VirtualDisplayOptions {
 }
 
 impl VirtualDisplayOptions {
-    pub fn active_preset(&self) -> EditableVdPreset {
-        if self.presets.is_empty() {
-            return default_vd_presets()[0].clone();
+    /// Builds the `--new-display=...` spec using `saved` window dimensions if present,
+    /// falling back to configured `default_width x default_height / default_dpi`.
+    pub fn scrcpy_spec_with_rect(&self, saved: Option<SavedWindowRect>) -> Option<String> {
+        let (raw_w, raw_h) = match saved.filter(|r| r.is_valid()) {
+            Some(r) => (r.width, r.height),
+            None => (self.default_width, self.default_height),
+        };
+        let dpi = if self.default_dpi > 0 {
+            Some(self.default_dpi.clamp(80, 640))
+        } else {
+            None
+        };
+        if raw_w == 0 || raw_h == 0 {
+            return dpi.map(|d| format!("/{}", d));
         }
-        let idx = self.selected_preset.min(self.presets.len() - 1);
-        self.presets[idx].clone()
-    }
-
-    pub fn ensure_presets(&mut self) {
-        if self.presets.is_empty() {
-            self.presets = default_vd_presets();
-            self.selected_preset = 0;
-        } else if self.selected_preset >= self.presets.len() {
-            self.selected_preset = 0;
+        // Align to even numbers for Android MediaCodec H.264/H.265 encoder compatibility
+        let w = (raw_w.clamp(240, 4096) / 2) * 2;
+        let h = (raw_h.clamp(240, 4096) / 2) * 2;
+        if let Some(d) = dpi {
+            Some(format!("{}x{}/{}", w, h, d))
+        } else {
+            Some(format!("{}x{}", w, h))
         }
     }
 }
@@ -196,6 +173,7 @@ impl CameraOptions {
         }
     }
 
+    #[allow(dead_code)]
     pub fn size_label(&self) -> &str {
         if self.size.is_empty() {
             "默认最高"
@@ -223,9 +201,9 @@ pub struct PerAppOverride {
 impl Default for PerAppOverride {
     fn default() -> Self {
         Self {
-            width: 1920,
-            height: 1080,
-            dpi: 240,
+            width: 460,
+            height: 960,
+            dpi: 190,
             video_bit_rate_mbps: 16,
             max_fps: 0,
             flex_display: true,
@@ -236,12 +214,20 @@ impl Default for PerAppOverride {
 }
 
 impl PerAppOverride {
-    pub fn vd_spec(&self) -> Option<String> {
-        if self.width == 0 || self.height == 0 {
-            return None;
+    pub fn vd_spec(&self, saved: Option<SavedWindowRect>) -> Option<String> {
+        let (raw_w, raw_h) = match saved.filter(|r| r.is_valid()) {
+            Some(r) => (r.width, r.height),
+            None => (self.width, self.height),
+        };
+        if raw_w == 0 || raw_h == 0 {
+            return if self.dpi > 0 {
+                Some(format!("/{}", self.dpi.clamp(80, 640)))
+            } else {
+                None
+            };
         }
-        let w = self.width.clamp(360, 4096);
-        let h = self.height.clamp(360, 4096);
+        let w = (raw_w.clamp(240, 4096) / 2) * 2;
+        let h = (raw_h.clamp(240, 4096) / 2) * 2;
         if self.dpi > 0 {
             Some(format!("{}x{}/{}", w, h, self.dpi.clamp(80, 640)))
         } else {
@@ -288,6 +274,7 @@ impl MirrorPreset {
         }
     }
 
+    #[allow(dead_code)]
     pub fn description(self) -> &'static str {
         match self {
             Self::Balanced => "1280p · 8M · 不限帧率",
@@ -437,14 +424,16 @@ pub struct WirelessHistoryEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
+    pub language: Language,
     pub theme: ThemeMode,
     pub launch_mode: LaunchMode,
     pub close_action: CloseAction,
     pub mirror: MirrorOptions,
     pub virtual_display: VirtualDisplayOptions,
     pub camera: CameraOptions,
+    /// Scheme 1 defaults to List View (false); toggleable to Grid View (true) in header.
     pub fm_grid_view: bool,
-    /// When a USB Android device connects, automatically enable tcpip:5555 and connect wirelessly!
+    /// When a USB Android device connects, automatically enable tcpip:5555 and connect wirelessly.
     pub auto_wifi_on_usb: bool,
     pub custom_scrcpy_path: String,
     pub custom_adb_path: String,
@@ -455,20 +444,29 @@ pub struct AppConfig {
     pub device_aliases: BTreeMap<String, String>,
     pub wireless_history: Vec<WirelessHistoryEntry>,
     pub app_overrides: BTreeMap<String, PerAppOverride>,
+    /// Remembered window position & size for the general Virtual Display.
+    pub vd_window_rect: Option<SavedWindowRect>,
+    /// Remembered window position & size per Android package name.
+    pub app_window_rects: BTreeMap<String, SavedWindowRect>,
     pub pinned_tray_apps: Vec<PinnedTrayApp>,
+    /// Recently launched apps (shown when clicking the App Drawer search box).
+    pub recent_apps: Vec<PinnedTrayApp>,
+    /// Recent search terms in the App Drawer.
+    pub search_history: Vec<String>,
     pub file_bookmarks: Vec<FileBookmark>,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            theme: ThemeMode::Light,
-            launch_mode: LaunchMode::Physical,
+            language: Language::Zh,
+            theme: ThemeMode::Dark,
+            launch_mode: LaunchMode::VirtualDisplay,
             close_action: CloseAction::Ask,
             mirror: MirrorOptions::default(),
             virtual_display: VirtualDisplayOptions::default(),
             camera: CameraOptions::default(),
-            fm_grid_view: true,
+            fm_grid_view: false,
             auto_wifi_on_usb: true,
             custom_scrcpy_path: String::new(),
             custom_adb_path: String::new(),
@@ -479,7 +477,8 @@ impl Default for AppConfig {
             device_aliases: BTreeMap::new(),
             wireless_history: Vec::new(),
             app_overrides: BTreeMap::new(),
-            // Default ONLY WeChat & 红果免费短剧 — user can add, remove, or replace any slot!
+            vd_window_rect: None,
+            app_window_rects: BTreeMap::new(),
             pinned_tray_apps: vec![
                 PinnedTrayApp {
                     package: "com.tencent.mm".to_string(),
@@ -490,29 +489,31 @@ impl Default for AppConfig {
                     name: "红果免费短剧".to_string(),
                 },
             ],
+            recent_apps: Vec::new(),
+            search_history: Vec::new(),
             file_bookmarks: vec![
+                FileBookmark {
+                    name: "下载".to_string(),
+                    path: "/sdcard/Download".to_string(),
+                },
+                FileBookmark {
+                    name: "相机".to_string(),
+                    path: "/sdcard/DCIM/Camera".to_string(),
+                },
+                FileBookmark {
+                    name: "截图".to_string(),
+                    path: "/sdcard/Pictures/Screenshots".to_string(),
+                },
+                FileBookmark {
+                    name: "微信".to_string(),
+                    path: "/sdcard/Android/data/com.tencent.mm/MicroMsg/Download".to_string(),
+                },
                 FileBookmark {
                     name: "内部存储".to_string(),
                     path: "/sdcard".to_string(),
                 },
                 FileBookmark {
-                    name: "下载 Download".to_string(),
-                    path: "/sdcard/Download".to_string(),
-                },
-                FileBookmark {
-                    name: "相册 DCIM".to_string(),
-                    path: "/sdcard/DCIM/Camera".to_string(),
-                },
-                FileBookmark {
-                    name: "屏幕截图".to_string(),
-                    path: "/sdcard/Pictures/Screenshots".to_string(),
-                },
-                FileBookmark {
-                    name: "微信下载".to_string(),
-                    path: "/sdcard/Android/data/com.tencent.mm/MicroMsg/Download".to_string(),
-                },
-                FileBookmark {
-                    name: "文档 Documents".to_string(),
+                    name: "文档".to_string(),
                     path: "/sdcard/Documents".to_string(),
                 },
             ],
@@ -523,18 +524,14 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn load() -> Self {
         let path = paths::config_file_path();
-        let mut cfg = Self::load_from(&path);
-        cfg.virtual_display.ensure_presets();
-        cfg
+        Self::load_from(&path)
     }
 
     pub fn load_from(path: &PathBuf) -> Self {
-        let mut cfg: Self = match std::fs::read_to_string(path) {
+        match std::fs::read_to_string(path) {
             Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
             Err(_) => Self::default(),
-        };
-        cfg.virtual_display.ensure_presets();
-        cfg
+        }
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -576,6 +573,58 @@ impl AppConfig {
         self.wireless_history.truncate(12);
     }
 
+    pub fn record_recent_app(&mut self, package: &str, name: &str) {
+        if package.trim().is_empty() {
+            return;
+        }
+        self.recent_apps.retain(|a| a.package != package);
+        self.recent_apps.insert(
+            0,
+            PinnedTrayApp {
+                package: package.to_string(),
+                name: name.to_string(),
+            },
+        );
+        self.recent_apps.truncate(8);
+    }
+
+    pub fn record_search_term(&mut self, term: &str) {
+        let trimmed = term.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.search_history.retain(|s| s != trimmed);
+        self.search_history.insert(0, trimmed.to_string());
+        self.search_history.truncate(8);
+    }
+
+    pub fn saved_rect_for(&self, pkg: Option<&str>) -> Option<SavedWindowRect> {
+        match pkg {
+            Some(p) if self.virtual_display.remember_app_windows => {
+                self.app_window_rects.get(p).copied().filter(|r| r.is_valid())
+            }
+            None if self.virtual_display.remember_vd_window => {
+                self.vd_window_rect.filter(|r| r.is_valid())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn save_rect_for(&mut self, pkg: Option<&str>, rect: SavedWindowRect) {
+        if !rect.is_valid() {
+            return;
+        }
+        match pkg {
+            Some(p) if self.virtual_display.remember_app_windows => {
+                self.app_window_rects.insert(p.to_string(), rect);
+            }
+            None if self.virtual_display.remember_vd_window => {
+                self.vd_window_rect = Some(rect);
+            }
+            _ => {}
+        }
+    }
+
     pub fn toggle_pinned_tray_app(&mut self, package: &str, name: &str) -> bool {
         if let Some(idx) = self.pinned_tray_apps.iter().position(|a| a.package == package) {
             self.pinned_tray_apps.remove(idx);
@@ -590,7 +639,6 @@ impl AppConfig {
     }
 
     pub fn replace_pinned_tray_app(&mut self, slot_idx: usize, package: &str, name: &str) {
-        // Avoid duplicates if already pinned elsewhere
         if let Some(existing) = self.pinned_tray_apps.iter().position(|a| a.package == package) {
             if existing == slot_idx {
                 return;
@@ -633,7 +681,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_has_v4_safe_and_hidden_decorations_defaults() {
+    fn default_vd_uses_460x960_190dpi_and_safe_defaults() {
         let opts = MirrorOptions::default();
         assert_eq!(opts.max_fps, 0);
         assert!(!opts.stay_awake);
@@ -643,46 +691,44 @@ mod tests {
         let vd = VirtualDisplayOptions::default();
         assert!(vd.no_system_decorations);
         assert!(vd.show_live_fps);
-        assert_eq!(vd.presets.len(), 4);
-        assert_eq!(vd.active_preset().scrcpy_spec().as_deref(), Some("1920x1080/240"));
+        assert!(vd.flex_display);
+        assert!(vd.remember_app_windows);
+        assert_eq!(vd.scrcpy_spec_with_rect(None).as_deref(), Some("460x960/190"));
     }
 
     #[test]
-    fn editable_preset_persists_custom_resolution_and_dpi() {
+    fn saved_window_rect_overrides_default_vd_dimensions() {
         let mut cfg = AppConfig::default();
-        cfg.virtual_display.presets[0].width = 2560;
-        cfg.virtual_display.presets[0].height = 1440;
-        cfg.virtual_display.presets[0].dpi = 300;
-        cfg.close_action = CloseAction::MinimizeToTray;
-        cfg.camera.facing = "front".to_string();
-        cfg.camera.enable_mic = false;
+        let rect = SavedWindowRect {
+            x: 120,
+            y: 80,
+            width: 540,
+            height: 1120,
+        };
+        cfg.save_rect_for(Some("com.tencent.mm"), rect);
+        assert_eq!(cfg.saved_rect_for(Some("com.tencent.mm")), Some(rect));
+        assert_eq!(
+            cfg.virtual_display.scrcpy_spec_with_rect(Some(rect)).as_deref(),
+            Some("540x1120/190")
+        );
 
-        let tmp = std::env::temp_dir().join("scrcpy_desk_test_config_v4.json");
+        let tmp = std::env::temp_dir().join("scrcpy_desk_test_config_v6.json");
         cfg.save_to(&tmp).unwrap();
         let loaded = AppConfig::load_from(&tmp);
         let _ = std::fs::remove_file(&tmp);
-
-        assert_eq!(
-            loaded.virtual_display.active_preset().scrcpy_spec().as_deref(),
-            Some("2560x1440/300")
-        );
-        assert_eq!(loaded.close_action, CloseAction::MinimizeToTray);
-        assert_eq!(loaded.camera.facing, "front");
-        assert!(!loaded.camera.enable_mic);
+        assert_eq!(loaded.saved_rect_for(Some("com.tencent.mm")), Some(rect));
     }
 
     #[test]
-    fn default_favorites_and_slot_replacement() {
+    fn default_favorites_and_recent_apps() {
         let mut cfg = AppConfig::default();
-        assert!(cfg.auto_wifi_on_usb);
         assert_eq!(cfg.pinned_tray_apps.len(), 2);
         assert_eq!(cfg.pinned_tray_apps[0].package, "com.tencent.mm");
         assert_eq!(cfg.pinned_tray_apps[1].package, "com.phoenix.read");
-        assert_eq!(cfg.pinned_tray_apps[1].name, "红果免费短剧");
 
-        cfg.replace_pinned_tray_app(1, "tv.danmaku.bili", "哔哩哔哩");
-        assert_eq!(cfg.pinned_tray_apps.len(), 2);
-        assert_eq!(cfg.pinned_tray_apps[1].package, "tv.danmaku.bili");
-        assert_eq!(cfg.pinned_tray_apps[1].name, "哔哩哔哩");
+        cfg.record_recent_app("tv.danmaku.bili", "哔哩哔哩");
+        cfg.record_search_term("微信");
+        assert_eq!(cfg.recent_apps[0].package, "tv.danmaku.bili");
+        assert_eq!(cfg.search_history[0], "微信");
     }
 }

@@ -1,891 +1,849 @@
+use std::time::Instant;
+
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Order, Pos2, Rect, RichText,
-    Sense, Stroke, StrokeKind, Ui, Vec2,
+    Sense, Stroke, StrokeKind, Vec2,
 };
 
 use crate::adb::{self, DeviceState, RemoteFileEntry};
-use crate::app::{ActiveTab, LogLevel, ScrcpyDeskApp};
+use crate::app::{ActiveTab, ScrcpyDeskApp};
+use crate::i18n::t;
 use crate::ui::icons::{draw_icon, Icon};
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{
-    card_frame, fluent_menu_frame, fluent_menu_item, fluent_menu_separator, horizontal_divider,
-    icon_action_button, studio_button, studio_text_edit, ButtonVariant,
-};
+use crate::ui::widgets::{studio_button, ButtonVariant};
 
-/// Full-viewport File Manager (Left Bookmarks + Windows-Style Thumbnail Grid / List View + Full CRUD).
-/// Images & screenshots render real small thumbnails right on each tile (no extra side preview panel!).
-pub fn render(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
-    let total_w = ui.available_width();
-    let total_h = ui.available_height();
-    let sidebar_w = 208.0;
-    let gap = 16.0;
-    let main_w = (total_w - sidebar_w - gap).max(480.0);
+pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
+    let lang = app.config.language;
+    let screen = ctx.screen_rect();
+    let sheet_rect = Rect::from_min_max(
+        Pos2::new(screen.left() + 10.0, screen.top() + 62.0),
+        Pos2::new(screen.right() - 10.0, screen.bottom() - 10.0),
+    );
 
-    let selected_online = app
-        .selected_device()
-        .filter(|d| d.state == DeviceState::Online)
-        .cloned();
+    let selected = app.selected_device().cloned();
+    let is_online = selected
+        .as_ref()
+        .is_some_and(|d| d.state == DeviceState::Online);
+    let serial = selected.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
 
-    let mut navigate_to: Option<String> = None;
-    let mut remove_bookmark_idx: Option<usize> = None;
-    let mut add_bookmark = false;
-    let mut trigger_upload = false;
-    let mut trigger_mkdir: Option<String> = None;
-    let mut trigger_open: Option<RemoteFileEntry> = None;
-    let mut trigger_download: Option<RemoteFileEntry> = None;
-    let mut trigger_delete: Option<RemoteFileEntry> = None;
-    let mut trigger_rename_start: Option<RemoteFileEntry> = None;
-    let mut trigger_rename_commit: Option<(RemoteFileEntry, String)> = None;
-    let mut open_file_ctx: Option<(Pos2, RemoteFileEntry)> = None;
-    let mut trigger_back_deck = false;
-    let mut view_mode_changed = false;
-
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-
-        // Left Bookmarks Sidebar
-        ui.allocate_ui_with_layout(
-            Vec2::new(sidebar_w, total_h),
-            egui::Layout::top_down(egui::Align::LEFT),
-            |ui| {
-                card_frame(p).inner_margin(Margin::same(14)).show(ui, |ui| {
-                    let inner_w = sidebar_w - 30.0;
-                    ui.set_width(inner_w);
-                    ui.set_min_height((total_h - 30.0).max(460.0));
-                    ui.vertical(|ui| {
-                        ui.set_width(inner_w);
-                        ui.spacing_mut().item_spacing.y = 6.0;
-
-                        ui.horizontal(|ui| {
-                            let (r, _) = ui.allocate_exact_size(Vec2::splat(15.0), Sense::hover());
-                            draw_icon(ui.painter(), r, Icon::Bookmark, p.accent);
-                            ui.label(
-                                RichText::new("快捷书签")
-                                    .size(13.5)
-                                    .strong()
-                                    .color(p.text_primary),
-                            );
-                        });
-
-                        ui.add_space(4.0);
-
-                        let bookmarks_snapshot = app.config.file_bookmarks.clone();
-                        let bm_scroll_h = (total_h - 148.0).max(200.0);
-                        egui::ScrollArea::vertical()
-                            .id_salt("fm_bookmarks_scroll_v4")
-                            .max_height(bm_scroll_h)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                for (idx, bm) in bookmarks_snapshot.iter().enumerate() {
-                                    let active = app.fm_current_dir == bm.path;
-                                    ui.horizontal(|ui| {
-                                        let btn_w = if idx >= 6 { inner_w - 26.0 } else { inner_w };
-                                        let (rect, resp) = ui.allocate_exact_size(
-                                            Vec2::new(btn_w, 34.0),
-                                            Sense::click(),
-                                        );
-                                        let bg = if active {
-                                            p.accent_soft
-                                        } else if resp.hovered() {
-                                            p.surface_hover
-                                        } else {
-                                            Color32::TRANSPARENT
-                                        };
-                                        let fg = if active { p.accent_text } else { p.text_primary };
-                                        ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
-                                        let ic_rect = Rect::from_center_size(
-                                            Pos2::new(rect.left() + 14.0, rect.center().y),
-                                            Vec2::splat(14.0),
-                                        );
-                                        draw_icon(
-                                            ui.painter(),
-                                            ic_rect,
-                                            Icon::Folder,
-                                            if active { p.accent } else { p.text_muted },
-                                        );
-                                        ui.painter().text(
-                                            Pos2::new(rect.left() + 28.0, rect.center().y),
-                                            Align2::LEFT_CENTER,
-                                            &bm.name,
-                                            FontId::proportional(12.5),
-                                            fg,
-                                        );
-                                        if resp.hovered() {
-                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                        }
-                                        if resp.on_hover_text(&bm.path).clicked() {
-                                            navigate_to = Some(bm.path.clone());
-                                        }
-
-                                        if idx >= 6 {
-                                            let (xr, xresp) = ui.allocate_exact_size(
-                                                Vec2::splat(22.0),
-                                                Sense::click(),
-                                            );
-                                            draw_icon(
-                                                ui.painter(),
-                                                Rect::from_center_size(xr.center(), Vec2::splat(11.0)),
-                                                Icon::Close,
-                                                if xresp.hovered() { p.danger } else { p.text_muted },
-                                            );
-                                            if xresp.hovered() {
-                                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                            }
-                                            if xresp.on_hover_text("删除书签").clicked() {
-                                                remove_bookmark_idx = Some(idx);
-                                            }
-                                        }
-                                    });
-                                }
-                            });
-
-                        ui.add_space(8.0);
-                        horizontal_divider(ui, p);
-                        ui.add_space(6.0);
-
-                        if studio_button(
-                            ui,
-                            p,
-                            "收藏当前目录",
-                            Some(Icon::Bookmark),
-                            ButtonVariant::Subtle,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            add_bookmark = true;
-                        }
-                        if studio_button(
-                            ui,
-                            p,
-                            "返回主界面",
-                            Some(Icon::Back),
-                            ButtonVariant::Secondary,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            trigger_back_deck = true;
-                        }
-                    });
-                });
-            },
-        );
-
-        // Main Full-Width File Explorer Area (Windows Thumbnail Grid / List View)
-        ui.allocate_ui_with_layout(
-            Vec2::new(main_w, total_h),
-            egui::Layout::top_down(egui::Align::LEFT),
-            |ui| {
-                card_frame(p).inner_margin(Margin::same(16)).show(ui, |ui| {
-                    let inner_w = main_w - 34.0;
-                    ui.set_width(inner_w);
-                    ui.set_min_height((total_h - 34.0).max(460.0));
-                    ui.vertical(|ui| {
-                        ui.set_width(inner_w);
-                        ui.spacing_mut().item_spacing.y = 10.0;
-
-                        // Top Action & Path Bar
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 7.0;
-                            if studio_button(
-                                ui,
-                                p,
-                                "上级",
-                                Some(Icon::Back),
-                                ButtonVariant::Secondary,
-                                app.fm_current_dir != "/sdcard" && app.fm_current_dir != "/",
-                            )
-                            .clicked()
-                            {
-                                navigate_to = Some(adb::parent_remote_path(&app.fm_current_dir));
-                            }
-
-                            let path_w = (inner_w - 590.0).max(160.0);
-                            let path_edit = studio_text_edit(
-                                ui,
-                                p,
-                                &mut app.fm_current_dir,
-                                path_w,
-                                "/sdcard/Pictures/Screenshots",
-                            );
-                            if path_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                navigate_to = Some(app.fm_current_dir.clone());
-                            }
-
-                            studio_text_edit(ui, p, &mut app.fm_search, 128.0, "搜索文件名…");
-
-                            // Grid (Thumbnails) vs List View Toggle
-                            if icon_action_button(
-                                ui,
-                                p,
-                                Icon::GridView,
-                                "缩略图网格视图（图片显示小图）",
-                                app.config.fm_grid_view,
-                                false,
-                                true,
-                            )
-                            .clicked()
-                            {
-                                if !app.config.fm_grid_view {
-                                    app.config.fm_grid_view = true;
-                                    view_mode_changed = true;
-                                }
-                            }
-                            if icon_action_button(
-                                ui,
-                                p,
-                                Icon::ListView,
-                                "详细信息列表视图",
-                                !app.config.fm_grid_view,
-                                false,
-                                true,
-                            )
-                            .clicked()
-                            {
-                                if app.config.fm_grid_view {
-                                    app.config.fm_grid_view = false;
-                                    view_mode_changed = true;
-                                }
-                            }
-
-                            if icon_action_button(
-                                ui,
-                                p,
-                                Icon::Refresh,
-                                "刷新当前目录",
-                                false,
-                                false,
-                                !app.fm_loading,
-                            )
-                            .clicked()
-                            {
-                                navigate_to = Some(app.fm_current_dir.clone());
-                            }
-
-                            if studio_button(
-                                ui,
-                                p,
-                                "新建目录",
-                                Some(Icon::Plus),
-                                ButtonVariant::Secondary,
-                                selected_online.is_some(),
-                            )
-                            .clicked()
-                            {
-                                app.fm_show_new_folder = !app.fm_show_new_folder;
-                            }
-
-                            if studio_button(
-                                ui,
-                                p,
-                                "上传文件",
-                                Some(Icon::Upload),
-                                ButtonVariant::Primary,
-                                selected_online.is_some(),
-                            )
-                            .clicked()
-                            {
-                                trigger_upload = true;
-                            }
-                        });
-
-                        // Optional inline New Folder bar
-                        if app.fm_show_new_folder {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("新文件夹名称").size(12.5).color(p.text_secondary));
-                                let te = studio_text_edit(
-                                    ui,
-                                    p,
-                                    &mut app.fm_new_folder_name,
-                                    220.0,
-                                    "输入文件夹名…",
-                                );
-                                if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                    trigger_mkdir = Some(app.fm_new_folder_name.clone());
-                                }
-                                if studio_button(
-                                    ui,
-                                    p,
-                                    "创建",
-                                    Some(Icon::Check),
-                                    ButtonVariant::Primary,
-                                    !app.fm_new_folder_name.trim().is_empty(),
-                                )
-                                .clicked()
-                                {
-                                    trigger_mkdir = Some(app.fm_new_folder_name.clone());
-                                }
-                                if studio_button(ui, p, "取消", None, ButtonVariant::Subtle, true).clicked() {
-                                    app.fm_show_new_folder = false;
-                                    app.fm_new_folder_name.clear();
-                                }
-                            });
-                        }
-
-                        // Optional inline Rename bar (CRUD Update!)
-                        if let Some((entry, mut draft)) = app.fm_renaming.clone() {
-                            let mut cancel_rename = false;
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("重命名「{}」→", entry.name))
-                                        .size(12.5)
-                                        .color(p.accent_text),
-                                );
-                                let te = studio_text_edit(ui, p, &mut draft, 240.0, "输入新名称…");
-                                if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                    trigger_rename_commit = Some((entry.clone(), draft.clone()));
-                                }
-                                if studio_button(
-                                    ui,
-                                    p,
-                                    "确认改名",
-                                    Some(Icon::Check),
-                                    ButtonVariant::Primary,
-                                    !draft.trim().is_empty() && draft.trim() != entry.name,
-                                )
-                                .clicked()
-                                {
-                                    trigger_rename_commit = Some((entry.clone(), draft.clone()));
-                                }
-                                if studio_button(ui, p, "取消", None, ButtonVariant::Subtle, true).clicked() {
-                                    cancel_rename = true;
-                                }
-                            });
-                            if cancel_rename {
-                                app.fm_renaming = None;
-                            } else if trigger_rename_commit.is_none() {
-                                app.fm_renaming = Some((entry, draft));
-                            }
-                        }
-
-                        horizontal_divider(ui, p);
-
-                        // File Explorer Body
-                        let extra_bar_h = if app.fm_show_new_folder { 40.0 } else { 0.0 }
-                            + if app.fm_renaming.is_some() { 40.0 } else { 0.0 };
-                        let body_h = (total_h - 196.0 - extra_bar_h).max(220.0);
-
-                        if selected_online.is_none() {
-                            ui.add_space(40.0);
-                            ui.vertical_centered(|ui| {
-                                ui.label(
-                                    RichText::new("请先连接一台已授权的 Android 设备以浏览文件")
-                                        .size(14.0)
-                                        .color(p.text_muted),
-                                );
-                            });
-                        } else if app.fm_loading {
-                            ui.add_space(24.0);
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(RichText::new("正在读取手机目录…").size(13.0).color(p.text_secondary));
-                            });
-                        } else if let Some(err) = &app.fm_error {
-                            ui.label(RichText::new(format!("读取目录失败：{}", err)).size(12.5).color(p.danger));
-                        } else {
-                            let filter = app.fm_search.trim().to_ascii_lowercase();
-                            let entries: Vec<RemoteFileEntry> = app
-                                .fm_entries
-                                .iter()
-                                .filter(|e| {
-                                    filter.is_empty() || e.name.to_ascii_lowercase().contains(&filter)
-                                })
-                                .cloned()
-                                .collect();
-                            let serial = selected_online
-                                .as_ref()
-                                .map(|d| d.serial.clone())
-                                .unwrap_or_default();
-
-                            egui::ScrollArea::vertical()
-                                .id_salt("fm_entries_scroll_v4")
-                                .max_height(body_h)
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    if entries.is_empty() {
-                                        ui.add_space(28.0);
-                                        ui.vertical_centered(|ui| {
-                                            ui.label(RichText::new("当前目录为空").size(13.0).color(p.text_muted));
-                                        });
-                                    } else if app.config.fm_grid_view {
-                                        // Windows-Explorer Large-Thumbnail Grid View!
-                                        let cols = ((inner_w / 152.0).floor() as usize).clamp(4, 7);
-                                        let col_gap = 12.0;
-                                        let tile_w = ((inner_w - 14.0 - col_gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
-                                        let tile_h = 154.0;
-
-                                        ui.spacing_mut().item_spacing = Vec2::splat(col_gap);
-                                        for chunk in entries.chunks(cols) {
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = col_gap;
-                                                for entry in chunk {
-                                                    if !entry.is_dir && adb::is_image_filename(&entry.name) {
-                                                        app.request_file_thumbnail(&serial, entry);
-                                                    }
-
-                                                    let is_sel = app.fm_selected_path.as_deref()
-                                                        == Some(entry.full_path.as_str());
-                                                    let (rect, resp) = ui.allocate_exact_size(
-                                                        Vec2::new(tile_w, tile_h),
-                                                        Sense::click(),
-                                                    );
-                                                    let bg = if is_sel {
-                                                        p.accent_soft
-                                                    } else if resp.hovered() {
-                                                        p.surface_hover
-                                                    } else {
-                                                        Color32::TRANSPARENT
-                                                    };
-                                                    let border = if is_sel {
-                                                        p.accent_border
-                                                    } else if resp.hovered() {
-                                                        p.border
-                                                    } else {
-                                                        Color32::TRANSPARENT
-                                                    };
-                                                    ui.painter().rect(
-                                                        rect,
-                                                        CornerRadius::same(12),
-                                                        bg,
-                                                        Stroke::new(1.0_f32, border),
-                                                        StrokeKind::Inside,
-                                                    );
-
-                                                    // Thumbnail Well (104px tall)
-                                                    let well = Rect::from_min_size(
-                                                        Pos2::new(rect.left() + 8.0, rect.top() + 8.0),
-                                                        Vec2::new(rect.width() - 16.0, 102.0),
-                                                    );
-                                                    ui.painter().rect(
-                                                        well,
-                                                        CornerRadius::same(10),
-                                                        p.surface_subtle,
-                                                        Stroke::new(1.0_f32, if is_sel { p.accent_border } else { p.border }),
-                                                        StrokeKind::Inside,
-                                                    );
-
-                                                    if let Some(tex) = app.fm_thumbnails.get(&entry.full_path) {
-                                                        // Render real image thumbnail aspect-fitted inside `well`!
-                                                        let ts = tex.size_vec2();
-                                                        let avail = well.size() - Vec2::splat(10.0);
-                                                        let scale = (avail.x / ts.x.max(1.0))
-                                                            .min(avail.y / ts.y.max(1.0))
-                                                            .min(1.0);
-                                                        let img_rect = Rect::from_center_size(
-                                                            well.center(),
-                                                            ts * scale,
-                                                        );
-                                                        ui.painter().image(
-                                                            tex.id(),
-                                                            img_rect,
-                                                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                                            Color32::WHITE,
-                                                        );
-                                                        draw_ext_badge(ui.painter(), well, &entry.name, Color32::from_rgba_unmultiplied(15, 23, 42, 185));
-                                                    } else if entry.is_dir {
-                                                        draw_icon(
-                                                            ui.painter(),
-                                                            Rect::from_center_size(well.center(), Vec2::splat(38.0)),
-                                                            Icon::Folder,
-                                                            Color32::from_rgb(0xF5, 0x9E, 0x0B),
-                                                        );
-                                                    } else if entry.name.to_ascii_lowercase().ends_with(".apk") {
-                                                        draw_icon(
-                                                            ui.painter(),
-                                                            Rect::from_center_size(well.center(), Vec2::splat(34.0)),
-                                                            Icon::Package,
-                                                            p.success,
-                                                        );
-                                                        draw_ext_badge(ui.painter(), well, "APK", p.success);
-                                                    } else {
-                                                        draw_icon(
-                                                            ui.painter(),
-                                                            Rect::from_center_size(well.center(), Vec2::splat(32.0)),
-                                                            Icon::File,
-                                                            p.text_muted,
-                                                        );
-                                                        if adb::is_image_filename(&entry.name) {
-                                                            draw_ext_badge(ui.painter(), well, &entry.name, p.accent);
-                                                        }
-                                                    }
-
-                                                    // File name & size below well
-                                                    let short: String = if entry.name.chars().count() > 15 {
-                                                        format!("{}…", entry.name.chars().take(14).collect::<String>())
-                                                    } else {
-                                                        entry.name.clone()
-                                                    };
-                                                    ui.painter().text(
-                                                        Pos2::new(rect.center().x, well.bottom() + 14.0),
-                                                        Align2::CENTER_CENTER,
-                                                        &short,
-                                                        FontId::proportional(11.5),
-                                                        p.text_primary,
-                                                    );
-                                                    let meta = if entry.is_dir {
-                                                        "文件夹".to_string()
-                                                    } else {
-                                                        adb::format_file_size(entry.size_bytes)
-                                                    };
-                                                    ui.painter().text(
-                                                        Pos2::new(rect.center().x, well.bottom() + 30.0),
-                                                        Align2::CENTER_CENTER,
-                                                        meta,
-                                                        FontId::proportional(10.0),
-                                                        p.text_muted,
-                                                    );
-
-                                                    if resp.hovered() {
-                                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                                    }
-                                                    if resp.clicked() {
-                                                        app.fm_selected_path = Some(entry.full_path.clone());
-                                                    }
-                                                    if resp.double_clicked() {
-                                                        if entry.is_dir {
-                                                            navigate_to = Some(entry.full_path.clone());
-                                                        } else {
-                                                            trigger_open = Some(entry.clone());
-                                                        }
-                                                    }
-                                                    if resp.secondary_clicked() {
-                                                        app.fm_selected_path = Some(entry.full_path.clone());
-                                                        let pos = ui
-                                                            .ctx()
-                                                            .pointer_interact_pos()
-                                                            .unwrap_or(rect.center());
-                                                        open_file_ctx = Some((pos, entry.clone()));
-                                                    }
-                                                    resp.on_hover_text(format!("{}\n{}", entry.name, entry.modified));
-                                                }
-                                            });
-                                        }
-                                    } else {
-                                        // Compact List View (with small 26×26 inline thumbnail for images!)
-                                        ui.spacing_mut().item_spacing.y = 4.0;
-                                        for entry in &entries {
-                                            if !entry.is_dir && adb::is_image_filename(&entry.name) {
-                                                app.request_file_thumbnail(&serial, entry);
-                                            }
-                                            let is_sel = app.fm_selected_path.as_deref()
-                                                == Some(entry.full_path.as_str());
-                                            Frame::new()
-                                                .fill(if is_sel { p.accent_soft } else { p.surface_subtle })
-                                                .stroke(Stroke::new(1.0_f32, if is_sel { p.accent_border } else { p.border }))
-                                                .corner_radius(CornerRadius::same(9))
-                                                .inner_margin(Margin::symmetric(12, 6))
-                                                .show(ui, |ui| {
-                                                    ui.set_width(inner_w - 30.0);
-                                                    ui.horizontal(|ui| {
-                                                        let (ir, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
-                                                        if let Some(tex) = app.fm_thumbnails.get(&entry.full_path) {
-                                                            ui.painter().image(
-                                                                tex.id(),
-                                                                ir,
-                                                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                                                Color32::WHITE,
-                                                            );
-                                                        } else {
-                                                            let (ic, col) = if entry.is_dir {
-                                                                (Icon::Folder, Color32::from_rgb(0xF5, 0x9E, 0x0B))
-                                                            } else if entry.name.to_ascii_lowercase().ends_with(".apk") {
-                                                                (Icon::Package, p.success)
-                                                            } else {
-                                                                (Icon::File, p.text_secondary)
-                                                            };
-                                                            draw_icon(ui.painter(), Rect::from_center_size(ir.center(), Vec2::splat(16.0)), ic, col);
-                                                        }
-
-                                                        let name_resp = ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(&entry.name)
-                                                                    .size(12.5)
-                                                                    .strong()
-                                                                    .color(p.text_primary),
-                                                            )
-                                                            .sense(Sense::click()),
-                                                        );
-                                                        if name_resp.hovered() {
-                                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                                        }
-                                                        if name_resp.clicked() {
-                                                            app.fm_selected_path = Some(entry.full_path.clone());
-                                                        }
-                                                        if name_resp.double_clicked() {
-                                                            if entry.is_dir {
-                                                                navigate_to = Some(entry.full_path.clone());
-                                                            } else {
-                                                                trigger_open = Some(entry.clone());
-                                                            }
-                                                        }
-                                                        if name_resp.secondary_clicked() {
-                                                            let pos = ui.ctx().pointer_interact_pos().unwrap_or(name_resp.rect.center());
-                                                            open_file_ctx = Some((pos, entry.clone()));
-                                                        }
-
-                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                            ui.spacing_mut().item_spacing.x = 6.0;
-                                                            if icon_action_button(ui, p, Icon::Trash, "删除", false, true, true).clicked() {
-                                                                trigger_delete = Some(entry.clone());
-                                                            }
-                                                            if icon_action_button(ui, p, Icon::Edit, "重命名", false, false, true).clicked() {
-                                                                trigger_rename_start = Some(entry.clone());
-                                                            }
-                                                            if !entry.is_dir
-                                                                && icon_action_button(ui, p, Icon::Download, "下载到电脑", false, false, true).clicked()
-                                                            {
-                                                                trigger_download = Some(entry.clone());
-                                                            }
-                                                            ui.label(
-                                                                RichText::new(&entry.modified)
-                                                                    .monospace()
-                                                                    .size(11.0)
-                                                                    .color(p.text_muted),
-                                                            );
-                                                            let size_txt = if entry.is_dir {
-                                                                "文件夹".to_string()
-                                                            } else {
-                                                                adb::format_file_size(entry.size_bytes)
-                                                            };
-                                                            ui.label(
-                                                                RichText::new(size_txt)
-                                                                    .monospace()
-                                                                    .size(11.0)
-                                                                    .color(p.text_secondary),
-                                                            );
-                                                        });
-                                                    });
-                                                });
-                                        }
-                                    }
-                                });
-                        }
-
-                        // Clean Bottom Hint Strip
-                        Frame::new()
-                            .fill(p.accent_soft)
-                            .stroke(Stroke::new(1.0_f32, p.accent_border))
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(Margin::symmetric(14, 8))
-                            .show(ui, |ui| {
-                                ui.set_width(inner_w - 30.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new("图片/截图自动加载小图缩略图 · 双击打开查看 · 右键增删改查")
-                                            .size(11.5)
-                                            .color(p.accent_text),
-                                    );
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.label(
-                                            RichText::new("拖入文件上传到当前目录 · 拖入 .apk 自动安装")
-                                                .size(11.5)
-                                                .strong()
-                                                .color(p.accent_text),
-                                        );
-                                    });
-                                });
-                            });
-                    });
-                });
-            },
-        );
-    });
-
-    // Keyboard shortcuts (F2 rename, Delete remove) when no text input is focused
-    if !ui.ctx().wants_keyboard_input() && app.fm_renaming.is_none() {
+    // Keyboard shortcuts: F2 Rename / Delete selected entry
+    if app.fm_renaming.is_none() && !app.fm_show_new_folder {
         if let Some(sel_path) = app.fm_selected_path.clone() {
-            if let Some(sel_entry) = app
-                .fm_entries
-                .iter()
-                .find(|e| e.full_path == sel_path)
-                .cloned()
-            {
-                if ui.ctx().input(|i| i.key_pressed(egui::Key::F2)) {
-                    trigger_rename_start = Some(sel_entry);
-                } else if ui.ctx().input(|i| i.key_pressed(egui::Key::Delete)) {
-                    trigger_delete = Some(sel_entry);
+            if let Some(entry) = app.fm_entries.iter().find(|e| e.full_path == sel_path).cloned() {
+                if ctx.input(|i| i.key_pressed(egui::Key::F2)) {
+                    app.fm_renaming = Some((entry.clone(), entry.name.clone()));
+                } else if ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
+                    app.delete_remote_entry(&entry);
                 }
             }
         }
     }
 
-    // Theme-Adapted Fluent File Context Menu
-    if app.file_context_menu.is_some() {
-        render_file_fluent_context_menu(app, ui.ctx(), p);
-    }
+    let mut close_sheet = false;
+    let mut nav_dir: Option<String> = None;
+    let mut open_entry: Option<RemoteFileEntry> = None;
+    let mut install_apk: Option<RemoteFileEntry> = None;
+    let mut open_ctx: Option<(Pos2, RemoteFileEntry)> = None;
+    let mut do_upload = false;
+    let mut do_add_bm = false;
+    let mut batch_download = false;
+    let mut batch_delete = false;
 
-    if view_mode_changed {
-        app.save_config();
-    }
-    if let Some(dir) = navigate_to {
-        app.load_remote_dir(&dir);
-    }
-    if let Some(idx) = remove_bookmark_idx {
-        if idx < app.config.file_bookmarks.len() {
-            app.config.file_bookmarks.remove(idx);
-            app.save_config();
-        }
-    }
-    if add_bookmark {
-        app.add_current_dir_bookmark();
-    }
-    if trigger_upload {
-        if let Some(dev) = selected_online {
-            let cur = app.fm_current_dir.clone();
-            app.pick_and_push_file_to(&dev.serial, &cur);
-        }
-    }
-    if let Some(name) = trigger_mkdir {
-        app.create_remote_folder(&name);
-        app.fm_show_new_folder = false;
-        app.fm_new_folder_name.clear();
-    }
-    if let Some(entry) = trigger_open {
-        app.open_remote_file_in_os(&entry);
-    }
-    if let Some(entry) = trigger_download {
-        app.download_remote_file(&entry);
-    }
-    if let Some(entry) = trigger_delete {
-        app.delete_remote_entry(&entry);
-    }
-    if let Some(entry) = trigger_rename_start {
-        let name = entry.name.clone();
-        app.fm_renaming = Some((entry, name));
-    }
-    if let Some((entry, new_name)) = trigger_rename_commit {
-        app.rename_remote_entry(&entry, &new_name);
-    }
-    if let Some(ctx_menu) = open_file_ctx {
-        app.close_all_context_menus();
-        app.file_context_menu = Some(ctx_menu);
-    }
-    if trigger_back_deck {
+    egui::Area::new(egui::Id::new("files_sheet_v6"))
+        .order(Order::Middle)
+        .fixed_pos(sheet_rect.min)
+        .show(ctx, |ui| {
+            ui.set_min_size(sheet_rect.size());
+            ui.set_max_size(sheet_rect.size());
+
+            Frame::new()
+                .fill(p.canvas)
+                .stroke(Stroke::new(1.0_f32, p.border_strong))
+                .corner_radius(CornerRadius::same(24))
+                .shadow(p.toast_shadow)
+                .inner_margin(Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    let inner = sheet_rect.size() - Vec2::new(28.0, 20.0);
+                    ui.set_min_size(inner);
+                    ui.set_max_size(inner);
+
+                    // 1. Drag Handle
+                    let (hr, hresp) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 14.0), Sense::click_and_drag());
+                    ui.painter().rect_filled(
+                        Rect::from_center_size(hr.center(), Vec2::new(38.0, 4.0)),
+                        CornerRadius::same(2),
+                        p.border_strong,
+                    );
+                    if hresp.clicked() || (hresp.dragged() && hresp.drag_delta().y > 10.0) {
+                        close_sheet = true;
+                    }
+
+                    // 2. Header Row: [<] 文件管理   [⊞/≡] [↻]
+                    ui.horizontal(|ui| {
+                        let (br, bresp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                        if bresp.hovered() {
+                            ui.painter()
+                                .rect_filled(br, CornerRadius::same(8), p.surface_hover);
+                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        draw_icon(
+                            ui.painter(),
+                            Rect::from_center_size(br.center(), Vec2::splat(16.0)),
+                            Icon::Back,
+                            p.text_primary,
+                        );
+                        if bresp.clicked() {
+                            close_sheet = true;
+                        }
+
+                        if app.fm_multi_select {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} {}",
+                                    t(lang, "已选择", "Selected"),
+                                    app.fm_selected_paths.len()
+                                ))
+                                .size(15.0)
+                                .strong()
+                                .color(p.text_primary),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new(t(lang, "文件管理", "File Manager"))
+                                    .size(15.0)
+                                    .strong()
+                                    .color(p.text_primary),
+                            );
+                        }
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+
+                            // Refresh button
+                            if small_icon_btn(ui, p, Icon::Refresh, t(lang, "刷新目录", "Refresh")).clicked() {
+                                nav_dir = Some(app.fm_current_dir.clone());
+                            }
+
+                            // Grid / List toggle
+                            let view_icon = if app.config.fm_grid_view {
+                                Icon::ListView
+                            } else {
+                                Icon::GridView
+                            };
+                            let view_tip = if app.config.fm_grid_view {
+                                t(lang, "切换为列表视图", "Switch to List View")
+                            } else {
+                                t(lang, "切换为缩略图网格", "Switch to Thumbnail Grid")
+                            };
+                            if small_icon_btn(ui, p, view_icon, view_tip).clicked() {
+                                app.config.fm_grid_view = !app.config.fm_grid_view;
+                                app.save_config();
+                            }
+                        });
+                    });
+
+                    ui.add_space(6.0);
+
+                    // 3. Horizontal Bookmark Chips
+                    let bookmarks = app.config.file_bookmarks.clone();
+                    egui::ScrollArea::horizontal()
+                        .id_salt("fm_bm_scroll_v6")
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                for bm in &bookmarks {
+                                    let active = app.fm_current_dir == bm.path;
+                                    let resp = bookmark_chip(ui, p, &bm.name, active);
+                                    if resp.clicked() {
+                                        nav_dir = Some(bm.path.clone());
+                                    }
+                                }
+                            });
+                        });
+
+                    ui.add_space(6.0);
+
+                    // 4. Breadcrumb + Parent Up + Quick Search
+                    ui.horizontal(|ui| {
+                        if app.fm_current_dir != "/sdcard" && app.fm_current_dir != "/" {
+                            if ui.small_button("↑").on_hover_text(t(lang, "上级目录", "Parent")).clicked() {
+                                nav_dir = Some(adb::parent_remote_path(&app.fm_current_dir));
+                            }
+                        }
+                        let crumb_short = app
+                            .fm_current_dir
+                            .strip_prefix("/sdcard/")
+                            .map(|r| format!("内部存储 › {}", r.replace('/', " › ")))
+                            .unwrap_or_else(|| {
+                                if app.fm_current_dir == "/sdcard" {
+                                    t(lang, "内部存储", "Internal Storage").to_string()
+                                } else {
+                                    app.fm_current_dir.clone()
+                                }
+                            });
+                        ui.label(
+                            RichText::new(crumb_short)
+                                .size(11.5)
+                                .strong()
+                                .color(p.text_secondary),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut app.fm_search)
+                                    .desired_width(110.0)
+                                    .hint_text(t(lang, "筛选...", "Filter...")),
+                            );
+                        });
+                    });
+
+                    // Inline New Folder bar
+                    if app.fm_show_new_folder {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let te = ui.add(
+                                egui::TextEdit::singleline(&mut app.fm_new_folder_name)
+                                    .desired_width(ui.available_width() - 110.0)
+                                    .hint_text(t(lang, "输入新文件夹名", "New folder name")),
+                            );
+                            let create = ui.button(t(lang, "创建", "Create")).clicked()
+                                || (te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                            if create {
+                                let name = app.fm_new_folder_name.clone();
+                                app.create_remote_folder(&name);
+                                app.fm_show_new_folder = false;
+                            }
+                            if ui.button("×").clicked() {
+                                app.fm_show_new_folder = false;
+                            }
+                        });
+                    }
+
+                    // Inline Rename bar
+                    if let Some((entry, mut draft)) = app.fm_renaming.clone() {
+                        ui.add_space(4.0);
+                        let mut commit = false;
+                        let mut cancel = false;
+                        ui.horizontal(|ui| {
+                            let te = ui.add(
+                                egui::TextEdit::singleline(&mut draft)
+                                    .desired_width(ui.available_width() - 110.0),
+                            );
+                            if ui.button(t(lang, "重命名", "Rename")).clicked()
+                                || (te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                            {
+                                commit = true;
+                            }
+                            if ui.button("×").clicked() {
+                                cancel = true;
+                            }
+                        });
+                        if commit {
+                            app.rename_remote_entry(&entry, &draft);
+                            app.fm_renaming = None;
+                        } else if cancel {
+                            app.fm_renaming = None;
+                        } else {
+                            app.fm_renaming = Some((entry, draft));
+                        }
+                    }
+
+                    ui.add_space(4.0);
+
+                    // 5. Scrollable File List or 3-Column Thumbnail Grid
+                    let list_h = (ui.available_height() - 56.0).max(120.0);
+                    let q = app.fm_search.trim().to_lowercase();
+                    let entries: Vec<RemoteFileEntry> = app
+                        .fm_entries
+                        .iter()
+                        .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q))
+                        .cloned()
+                        .collect();
+
+                    egui::ScrollArea::vertical()
+                        .id_salt("fm_entries_scroll_v6")
+                        .max_height(list_h)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if !is_online {
+                                ui.add_space(40.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        RichText::new(t(lang, "请先连接手机设备", "Connect a device first"))
+                                            .size(13.0)
+                                            .color(p.text_muted),
+                                    );
+                                });
+                            } else if app.fm_loading && entries.is_empty() {
+                                ui.add_space(40.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        RichText::new(t(lang, "正在读取目录...", "Loading directory..."))
+                                            .size(12.5)
+                                            .color(p.text_muted),
+                                    );
+                                });
+                            } else if let Some(err) = &app.fm_error {
+                                ui.label(RichText::new(err).size(12.0).color(p.danger));
+                            } else if entries.is_empty() {
+                                ui.add_space(40.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        RichText::new(t(lang, "当前目录为空（支持直接拖入文件）", "Empty folder (drag & drop files here)"))
+                                            .size(12.0)
+                                            .color(p.text_muted),
+                                    );
+                                });
+                            } else if app.config.fm_grid_view {
+                                // 3-column Windows-style Thumbnail Grid
+                                let cols = 3usize;
+                                let cell_w = ((ui.available_width() - 16.0) / cols as f32).max(96.0);
+                                for chunk in entries.chunks(cols) {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        for entry in chunk {
+                                            if !entry.is_dir && adb::is_image_filename(&entry.name) {
+                                                app.request_file_thumbnail(&serial, entry);
+                                            }
+                                            let thumb = app.fm_thumbnails.get(&entry.full_path).cloned();
+                                            let is_sel = if app.fm_multi_select {
+                                                app.fm_selected_paths.contains(&entry.full_path)
+                                            } else {
+                                                app.fm_selected_path.as_deref()
+                                                    == Some(entry.full_path.as_str())
+                                            };
+                                            let resp = draw_grid_file_cell(
+                                                ui,
+                                                p,
+                                                entry,
+                                                thumb.as_ref(),
+                                                cell_w,
+                                                is_sel,
+                                                app.fm_multi_select,
+                                            );
+                                            if resp.clicked() {
+                                                if app.fm_multi_select {
+                                                    if !app.fm_selected_paths.remove(&entry.full_path) {
+                                                        app.fm_selected_paths.insert(entry.full_path.clone());
+                                                    }
+                                                } else {
+                                                    app.fm_selected_path = Some(entry.full_path.clone());
+                                                }
+                                            }
+                                            if resp.double_clicked() {
+                                                if entry.is_dir {
+                                                    nav_dir = Some(entry.full_path.clone());
+                                                } else if entry.name.to_ascii_lowercase().ends_with(".apk") {
+                                                    install_apk = Some(entry.clone());
+                                                } else {
+                                                    open_entry = Some(entry.clone());
+                                                }
+                                            }
+                                            if resp.secondary_clicked() {
+                                                let pos = ctx
+                                                    .pointer_interact_pos()
+                                                    .unwrap_or(resp.rect.center());
+                                                open_ctx = Some((pos, entry.clone()));
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(8.0);
+                                }
+                            } else {
+                                // Scheme 1 List View with 40x40 thumbs + inline APK Install button!
+                                for entry in &entries {
+                                    if !entry.is_dir && adb::is_image_filename(&entry.name) {
+                                        app.request_file_thumbnail(&serial, entry);
+                                    }
+                                    let thumb = app.fm_thumbnails.get(&entry.full_path).cloned();
+                                    let is_sel = if app.fm_multi_select {
+                                        app.fm_selected_paths.contains(&entry.full_path)
+                                    } else {
+                                        app.fm_selected_path.as_deref() == Some(entry.full_path.as_str())
+                                    };
+                                    let (resp, apk_clicked) = draw_list_file_row(
+                                        ui,
+                                        p,
+                                        entry,
+                                        thumb.as_ref(),
+                                        is_sel,
+                                        app.fm_multi_select,
+                                        t(lang, "安装", "Install"),
+                                    );
+                                    if apk_clicked {
+                                        install_apk = Some(entry.clone());
+                                    } else if resp.double_clicked() {
+                                        if entry.is_dir {
+                                            nav_dir = Some(entry.full_path.clone());
+                                        } else if entry.name.to_ascii_lowercase().ends_with(".apk") {
+                                            install_apk = Some(entry.clone());
+                                        } else {
+                                            open_entry = Some(entry.clone());
+                                        }
+                                    } else if resp.clicked() {
+                                        if app.fm_multi_select {
+                                            if !app.fm_selected_paths.remove(&entry.full_path) {
+                                                app.fm_selected_paths.insert(entry.full_path.clone());
+                                            }
+                                        } else if entry.is_dir {
+                                            nav_dir = Some(entry.full_path.clone());
+                                        } else {
+                                            app.fm_selected_path = Some(entry.full_path.clone());
+                                        }
+                                    }
+                                    if resp.secondary_clicked() {
+                                        let pos = ctx
+                                            .pointer_interact_pos()
+                                            .unwrap_or(resp.rect.center());
+                                        open_ctx = Some((pos, entry.clone()));
+                                    }
+                                }
+                            }
+                        });
+
+                    ui.add_space(6.0);
+
+                    // 6. Bottom Action Bar
+                    ui.separator();
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if app.fm_multi_select {
+                            let has_sel = !app.fm_selected_paths.is_empty();
+                            if studio_button(
+                                ui,
+                                p,
+                                t(lang, "下载到电脑", "Download"),
+                                Some(Icon::Download),
+                                ButtonVariant::Primary,
+                                has_sel,
+                            )
+                            .clicked()
+                            {
+                                batch_download = true;
+                            }
+                            if studio_button(
+                                ui,
+                                p,
+                                t(lang, "删除", "Delete"),
+                                Some(Icon::Trash),
+                                ButtonVariant::Danger,
+                                has_sel,
+                            )
+                            .clicked()
+                            {
+                                batch_delete = true;
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if studio_button(
+                                    ui,
+                                    p,
+                                    t(lang, "完成", "Done"),
+                                    None,
+                                    ButtonVariant::Subtle,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    app.fm_multi_select = false;
+                                    app.fm_selected_paths.clear();
+                                }
+                            });
+                        } else {
+                            if studio_button(
+                                ui,
+                                p,
+                                t(lang, "上传", "Upload"),
+                                Some(Icon::Upload),
+                                ButtonVariant::Primary,
+                                is_online,
+                            )
+                            .clicked()
+                            {
+                                do_upload = true;
+                            }
+                            if studio_button(
+                                ui,
+                                p,
+                                t(lang, "新建", "New"),
+                                Some(Icon::Plus),
+                                ButtonVariant::Secondary,
+                                is_online,
+                            )
+                            .clicked()
+                            {
+                                app.fm_show_new_folder = !app.fm_show_new_folder;
+                                app.fm_new_folder_name.clear();
+                            }
+                            if studio_button(
+                                ui,
+                                p,
+                                t(lang, "多选", "Select"),
+                                Some(Icon::Check),
+                                ButtonVariant::Secondary,
+                                is_online,
+                            )
+                            .clicked()
+                            {
+                                app.fm_multi_select = true;
+                                app.fm_selected_paths.clear();
+                            }
+                            if studio_button(
+                                ui,
+                                p,
+                                t(lang, "书签", "Star"),
+                                Some(Icon::Bookmark),
+                                ButtonVariant::Subtle,
+                                is_online,
+                            )
+                            .clicked()
+                            {
+                                do_add_bm = true;
+                            }
+                        }
+                    });
+                });
+        });
+
+    if close_sheet {
+        app.fm_multi_select = false;
+        app.fm_selected_paths.clear();
         app.switch_tab(ActiveTab::Deck);
     }
-}
-
-fn draw_ext_badge(painter: &egui::Painter, well: Rect, name_or_tag: &str, bg: Color32) {
-    let ext = if name_or_tag.contains('.') {
-        name_or_tag
-            .rsplit('.')
-            .next()
-            .unwrap_or("IMG")
-            .to_ascii_uppercase()
-    } else {
-        name_or_tag.to_string()
-    };
-    let badge_w = (ext.len() as f32 * 6.5 + 10.0).max(28.0);
-    let badge = Rect::from_min_size(
-        Pos2::new(well.right() - badge_w - 5.0, well.bottom() - 19.0),
-        Vec2::new(badge_w, 15.0),
-    );
-    painter.rect_filled(badge, CornerRadius::same(4), bg);
-    painter.text(
-        badge.center(),
-        Align2::CENTER_CENTER,
-        ext,
-        FontId::monospace(8.5),
-        Color32::WHITE,
-    );
-}
-
-fn render_file_fluent_context_menu(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
-    let Some((pos, entry)) = app.file_context_menu.clone() else {
-        return;
-    };
-    let screen = ctx.screen_rect();
-    let menu_w = 204.0;
-    let menu_h = 200.0;
-    let clamped = Pos2::new(
-        pos.x.min(screen.right() - menu_w - 20.0).max(8.0),
-        pos.y.min(screen.bottom() - menu_h - 14.0).max(8.0),
-    );
-
-    enum FileAct {
-        Open,
-        Download,
-        Rename,
-        CopyPath,
-        Delete,
-        Close,
+    if let Some(dir) = nav_dir {
+        app.load_remote_dir(&dir);
     }
-    let mut act: Option<FileAct> = None;
-
-    let area_resp = egui::Area::new(egui::Id::new("file_fluent_ctx_menu_v4"))
-        .order(Order::Foreground)
-        .fixed_pos(clamped)
-        .show(ctx, |ui| {
-            fluent_menu_frame(p).show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-
-                    let open_lbl = if entry.is_dir {
-                        "打开文件夹"
-                    } else if adb::is_image_filename(&entry.name) {
-                        "打开 / 查看原图"
-                    } else {
-                        "使用系统程序打开"
-                    };
-                    if fluent_menu_item(ui, p, menu_w, Some(Icon::Folder), open_lbl, "双击", true, false).clicked() {
-                        act = Some(FileAct::Open);
-                    }
-                    if !entry.is_dir
-                        && fluent_menu_item(ui, p, menu_w, Some(Icon::Download), "下载到电脑…", "", false, false).clicked()
-                    {
-                        act = Some(FileAct::Download);
-                    }
-                    fluent_menu_separator(ui, p, menu_w);
-                    if fluent_menu_item(ui, p, menu_w, Some(Icon::Edit), "重命名", "F2", false, false).clicked() {
-                        act = Some(FileAct::Rename);
-                    }
-                    if fluent_menu_item(ui, p, menu_w, Some(Icon::Copy), "复制设备路径", "", false, false).clicked() {
-                        act = Some(FileAct::CopyPath);
-                    }
-                    fluent_menu_separator(ui, p, menu_w);
-                    if fluent_menu_item(ui, p, menu_w, Some(Icon::Trash), "删除文件", "Del", false, true).clicked() {
-                        act = Some(FileAct::Delete);
-                    }
-                });
-            });
-        })
-        .response;
-
-    if act.is_none()
-        && ctx.input(|i| {
-            i.key_pressed(egui::Key::Escape)
-                || (i.pointer.any_click()
-                    && i.pointer
-                        .interact_pos()
-                        .is_some_and(|pt| !area_resp.rect.contains(pt)))
-        })
-    {
-        act = Some(FileAct::Close);
+    if let Some(entry) = open_entry {
+        app.open_remote_file_in_os(&entry);
     }
-
-    if let Some(a) = act {
-        app.file_context_menu = None;
-        match a {
-            FileAct::Open => {
-                app.open_remote_file_in_os(&entry);
-            }
-            FileAct::Download => {
-                app.download_remote_file(&entry);
-            }
-            FileAct::Rename => {
-                let name = entry.name.clone();
-                app.fm_renaming = Some((entry, name));
-            }
-            FileAct::CopyPath => {
-                ctx.copy_text(entry.full_path.clone());
-                app.push_toast(LogLevel::Info, format!("已复制路径：{}", entry.full_path), None);
-            }
-            FileAct::Delete => {
-                app.delete_remote_entry(&entry);
-            }
-            FileAct::Close => {}
+    if let Some(entry) = install_apk {
+        app.install_remote_apk(&entry);
+    }
+    if let Some((pos, entry)) = open_ctx {
+        app.close_all_context_menus();
+        app.file_context_menu = Some((pos, entry));
+        app.context_menu_opened_at = Instant::now();
+    }
+    if do_upload && !serial.is_empty() {
+        let dir = app.fm_current_dir.clone();
+        app.pick_and_push_file_to(&serial, &dir);
+    }
+    if do_add_bm {
+        app.add_current_dir_bookmark();
+    }
+    if batch_download {
+        let targets: Vec<RemoteFileEntry> = app
+            .fm_entries
+            .iter()
+            .filter(|e| !e.is_dir && app.fm_selected_paths.contains(&e.full_path))
+            .cloned()
+            .collect();
+        for t_entry in targets {
+            app.download_remote_file(&t_entry);
         }
+        app.fm_multi_select = false;
+        app.fm_selected_paths.clear();
+    }
+    if batch_delete {
+        let targets: Vec<RemoteFileEntry> = app
+            .fm_entries
+            .iter()
+            .filter(|e| app.fm_selected_paths.contains(&e.full_path))
+            .cloned()
+            .collect();
+        for t_entry in targets {
+            app.delete_remote_entry(&t_entry);
+        }
+        app.fm_multi_select = false;
+        app.fm_selected_paths.clear();
+    }
+}
+
+fn small_icon_btn(ui: &mut egui::Ui, p: &Palette, icon: Icon, tip: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+    ui.painter().rect(
+        r,
+        CornerRadius::same(9),
+        if resp.hovered() {
+            p.surface_hover
+        } else {
+            p.surface
+        },
+        Stroke::new(1.0_f32, p.border),
+        StrokeKind::Inside,
+    );
+    draw_icon(
+        ui.painter(),
+        Rect::from_center_size(r.center(), Vec2::splat(15.0)),
+        icon,
+        p.text_primary,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.on_hover_text(tip)
+}
+
+fn bookmark_chip(ui: &mut egui::Ui, p: &Palette, label: &str, active: bool) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), FontId::proportional(11.5), p.text_primary);
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 20.0, 26.0), Sense::click());
+    let bg = if active {
+        p.accent_soft
+    } else if resp.hovered() {
+        p.surface_hover
+    } else {
+        p.surface
+    };
+    let bd = if active { p.accent_border } else { p.border };
+    let fg = if active { p.accent_text } else { p.text_secondary };
+    ui.painter().rect(
+        r,
+        CornerRadius::same(13),
+        bg,
+        Stroke::new(1.0_f32, bd),
+        StrokeKind::Inside,
+    );
+    ui.painter()
+        .text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(11.5), fg);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn draw_list_file_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    entry: &RemoteFileEntry,
+    thumb: Option<&egui::TextureHandle>,
+    selected: bool,
+    multi: bool,
+    install_label: &str,
+) -> (egui::Response, bool) {
+    let is_apk = !entry.is_dir && entry.name.to_ascii_lowercase().ends_with(".apk");
+    let row_w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, 52.0), Sense::click());
+    let bg = if selected {
+        p.accent_soft
+    } else if resp.hovered() {
+        p.surface_hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    if bg != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+
+    let mut x = rect.left() + 6.0;
+    if multi {
+        let cb = Rect::from_center_size(Pos2::new(x + 9.0, rect.center().y), Vec2::splat(16.0));
+        ui.painter().rect(
+            cb,
+            CornerRadius::same(5),
+            if selected { p.accent } else { Color32::TRANSPARENT },
+            Stroke::new(1.3_f32, if selected { p.accent } else { p.border_strong }),
+            StrokeKind::Inside,
+        );
+        if selected {
+            draw_icon(
+                ui.painter(),
+                Rect::from_center_size(cb.center(), Vec2::splat(11.0)),
+                Icon::Check,
+                p.accent_btn_ink,
+            );
+        }
+        x += 24.0;
+    }
+
+    let th_rect = Rect::from_min_size(Pos2::new(x, rect.center().y - 19.0), Vec2::splat(38.0));
+    draw_file_thumb(ui.painter(), th_rect, entry, thumb, p);
+    x += 48.0;
+
+    let right_reserve = if is_apk && !multi { 62.0 } else { 14.0 };
+    let max_chars = ((rect.right() - right_reserve - x) / 7.2).max(10.0) as usize;
+    let disp_name: String = if entry.name.chars().count() > max_chars {
+        format!("{}…", entry.name.chars().take(max_chars - 1).collect::<String>())
+    } else {
+        entry.name.clone()
+    };
+    ui.painter().text(
+        Pos2::new(x, rect.center().y - 8.0),
+        Align2::LEFT_CENTER,
+        &disp_name,
+        FontId::proportional(12.5),
+        p.text_primary,
+    );
+    let sub = if entry.is_dir {
+        if entry.modified.is_empty() {
+            "文件夹".to_string()
+        } else {
+            entry.modified.clone()
+        }
+    } else if entry.modified.is_empty() {
+        format_bytes(entry.size_bytes)
+    } else {
+        format!("{} · {}", format_bytes(entry.size_bytes), entry.modified)
+    };
+    ui.painter().text(
+        Pos2::new(x, rect.center().y + 9.0),
+        Align2::LEFT_CENTER,
+        &sub,
+        FontId::proportional(10.5),
+        p.text_muted,
+    );
+
+    let mut apk_clicked = false;
+    if is_apk && !multi {
+        let btn_rect = Rect::from_center_size(
+            Pos2::new(rect.right() - 32.0, rect.center().y),
+            Vec2::new(50.0, 24.0),
+        );
+        let bresp = ui.interact(
+            btn_rect,
+            ui.id().with(("apk_inst", &entry.full_path)),
+            Sense::click(),
+        );
+        ui.painter().rect_filled(
+            btn_rect,
+            CornerRadius::same(12),
+            if bresp.hovered() { p.accent_hover } else { p.accent },
+        );
+        ui.painter().text(
+            btn_rect.center(),
+            Align2::CENTER_CENTER,
+            install_label,
+            FontId::proportional(11.0),
+            p.accent_btn_ink,
+        );
+        if bresp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if bresp.clicked() {
+            apk_clicked = true;
+        }
+    }
+
+    (resp, apk_clicked)
+}
+
+fn draw_grid_file_cell(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    entry: &RemoteFileEntry,
+    thumb: Option<&egui::TextureHandle>,
+    width: f32,
+    selected: bool,
+    multi: bool,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, width + 26.0), Sense::click());
+    if selected {
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(12),
+            p.accent_soft,
+            Stroke::new(1.5_f32, p.accent),
+            StrokeKind::Inside,
+        );
+    } else if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(12), p.surface_hover);
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+
+    let tb = Rect::from_min_size(
+        Pos2::new(rect.left() + 6.0, rect.top() + 6.0),
+        Vec2::splat(width - 12.0),
+    );
+    draw_file_thumb(ui.painter(), tb, entry, thumb, p);
+
+    if multi {
+        let cb = Rect::from_center_size(Pos2::new(tb.left() + 12.0, tb.top() + 12.0), Vec2::splat(16.0));
+        ui.painter().circle_filled(
+            cb.center(),
+            8.0,
+            if selected {
+                p.accent
+            } else {
+                Color32::from_rgba_unmultiplied(0, 0, 0, 90)
+            },
+        );
+        if selected {
+            draw_icon(
+                ui.painter(),
+                Rect::from_center_size(cb.center(), Vec2::splat(10.0)),
+                Icon::Check,
+                p.accent_btn_ink,
+            );
+        }
+    }
+
+    let short: String = if entry.name.chars().count() > 11 {
+        format!("{}…", entry.name.chars().take(10).collect::<String>())
+    } else {
+        entry.name.clone()
+    };
+    ui.painter().text(
+        Pos2::new(rect.center().x, rect.bottom() - 12.0),
+        Align2::CENTER_CENTER,
+        &short,
+        FontId::proportional(11.0),
+        p.text_primary,
+    );
+
+    resp.on_hover_text(&entry.name)
+}
+
+fn draw_file_thumb(
+    painter: &egui::Painter,
+    rect: Rect,
+    entry: &RemoteFileEntry,
+    thumb: Option<&egui::TextureHandle>,
+    p: &Palette,
+) {
+    if let Some(tex) = thumb {
+        painter.image(
+            tex.id(),
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        return;
+    }
+
+    let lower = entry.name.to_ascii_lowercase();
+    let (bg, fg, icon) = if entry.is_dir {
+        (p.warning_soft, p.warning, Icon::Folder)
+    } else if lower.ends_with(".apk") {
+        (p.success_soft, p.success, Icon::Package)
+    } else if lower.ends_with(".mp4") || lower.ends_with(".mkv") || lower.ends_with(".mov") {
+        (p.accent_soft, p.accent_text, Icon::Play)
+    } else {
+        (p.surface_subtle, p.text_secondary, Icon::File)
+    };
+    painter.rect_filled(rect, CornerRadius::same(9), bg);
+    draw_icon(
+        painter,
+        Rect::from_center_size(rect.center(), Vec2::splat(rect.width() * 0.48)),
+        icon,
+        fg,
+    );
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{} B", bytes)
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else if bytes < 1024 * 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
     }
 }

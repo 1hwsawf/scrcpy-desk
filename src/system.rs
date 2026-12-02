@@ -49,6 +49,91 @@ pub fn set_prevent_sleep(prevent: bool) {
     }
 }
 
+/// Captures the visible top-level window position `(x, y)` and client size `(width, height)` for a running child PID.
+/// Used to remember every Virtual Display and per-app scrcpy window's exact size & position.
+pub fn find_process_window_rect(pid: u32) -> Option<crate::config::SavedWindowRect> {
+    #[cfg(windows)]
+    {
+        use crate::config::SavedWindowRect;
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetClientRect, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+            IsWindowVisible,
+        };
+
+        struct SearchState {
+            target_pid: u32,
+            found: Option<SavedWindowRect>,
+        }
+
+        unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let state = &mut *(lparam as *mut SearchState);
+            let mut win_pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut win_pid);
+            if win_pid != state.target_pid {
+                return 1;
+            }
+            if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+                return 1;
+            }
+            let mut wr: RECT = std::mem::zeroed();
+            let mut cr: RECT = std::mem::zeroed();
+            if GetWindowRect(hwnd, &mut wr) != 0 && GetClientRect(hwnd, &mut cr) != 0 {
+                let cw = (cr.right - cr.left).max(0) as u32;
+                let ch = (cr.bottom - cr.top).max(0) as u32;
+                if cw >= 200 && ch >= 200 {
+                    state.found = Some(SavedWindowRect {
+                        x: wr.left,
+                        y: wr.top,
+                        width: cw,
+                        height: ch,
+                    });
+                    return 0; // Stop enumeration
+                }
+            }
+            1
+        }
+
+        let mut state = SearchState {
+            target_pid: pid,
+            found: None,
+        };
+        unsafe {
+            EnumWindows(Some(enum_proc), &mut state as *mut SearchState as LPARAM);
+        }
+        state.found
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Restores & focuses a hidden or minimized Windows window by its title (used by the background tray thread).
+#[allow(dead_code)]
+pub fn restore_window_by_title(title: &str) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        };
+        let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+            if !hwnd.is_null() {
+                ShowWindow(hwnd, SW_SHOW);
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = title;
+    }
+}
+
 /// Opens a URL in the system default web browser.
 pub fn open_url(url: &str) {
     #[cfg(windows)]

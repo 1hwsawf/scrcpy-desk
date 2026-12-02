@@ -2,6 +2,7 @@ use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontF
 use crate::config::ThemeMode;
 
 #[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
 pub struct Palette {
     pub is_dark: bool,
 

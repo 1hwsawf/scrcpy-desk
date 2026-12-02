@@ -500,6 +500,7 @@ pub fn capture_preview_rgba(adb_path: &Path, serial: &str) -> Result<PreviewCapt
     })
 }
 
+#[allow(dead_code)]
 pub fn take_screenshot(
     adb_path: &Path,
     serial: &str,
@@ -538,6 +539,54 @@ pub fn install_apk(adb_path: &Path, serial: &str, apk_path: &Path) -> Result<Str
         Ok(out)
     } else {
         Err(format!("安装失败: {}", out))
+    }
+}
+
+/// Installs an APK file already located on the Android device (e.g. `/sdcard/Download/app.apk`).
+/// Copies to `/data/local/tmp` first to avoid Android 11+ SELinux denials on `/sdcard`.
+pub fn install_remote_apk(adb_path: &Path, serial: &str, remote_path: &str) -> Result<String, String> {
+    let tmp = "/data/local/tmp/_scrcpy_desk_install.apk";
+    let cmd = format!(
+        "cp {} {} && pm install -r {}; RC=$?; rm -f {}; exit $RC",
+        shell_quote(remote_path),
+        tmp,
+        tmp,
+        tmp
+    );
+    let out = run_adb_text(adb_path, &["-s", serial, "shell", &cmd])?;
+    if out.contains("Success") {
+        Ok(out)
+    } else {
+        Err(format!("安装失败: {}", out))
+    }
+}
+
+/// Ensures the Android display & SurfaceFlinger are awake before starting Physical Mirror
+/// or Virtual Display, preventing a black screen when the phone screen was turned off.
+/// Uses idempotent `KEYCODE_WAKEUP` (never turns off an already-awake screen).
+pub fn ensure_screen_awake(adb_path: &Path, serial: &str) {
+    let check_cmd = "dumpsys power 2>/dev/null | grep -E 'mWakefulness=|Display Power: state=' | head -n 4";
+    let was_asleep = run_adb_text(adb_path, &["-s", serial, "shell", check_cmd])
+        .map(|out| {
+            let lower = out.to_ascii_lowercase();
+            lower.contains("asleep")
+                || lower.contains("dozing")
+                || lower.contains("state=off")
+                || lower.contains("state=doze")
+        })
+        .unwrap_or(true);
+
+    if was_asleep {
+        let _ = run_adb_text(
+            adb_path,
+            &[
+                "-s",
+                serial,
+                "shell",
+                "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard 2>/dev/null",
+            ],
+        );
+        std::thread::sleep(std::time::Duration::from_millis(220));
     }
 }
 
@@ -995,6 +1044,7 @@ pub fn sanitize_filename(name: &str) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn format_file_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;

@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, Response, RichText, Sense,
     Stroke, StrokeKind, Ui, Vec2,

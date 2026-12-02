@@ -15,7 +15,7 @@ use crate::config::{AppConfig, CloseAction, FileBookmark, LaunchMode, PerAppOver
 use crate::paths;
 use crate::scrcpy::{self, AndroidAppInfo, ScrcpyEvent, ScrcpyManager};
 use crate::system;
-use crate::tray::{TrayCommand, TrayController};
+use crate::tray::{TrayCommand, TrayController, TrayRuntimeSnapshot};
 use crate::ui;
 
 pub const GITHUB_REPO_URL: &str = "https://github.com/1hwsawf/scrcpy-desk";
@@ -25,8 +25,6 @@ pub enum ActiveTab {
     Deck,
     Files,
     Wireless,
-    Preferences,
-    Logs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,9 +53,6 @@ pub struct Toast {
 }
 
 /// True circular clip-path theme reveal (Telegram / View Transitions style):
-/// 1. `Capturing` requests a screenshot of the current (old theme) frame.
-/// 2. `Animating` switches real UI to the new theme and renders the old screenshot
-///    with an expanding transparent circular hole radiating from the Sun/Moon button.
 #[derive(Clone)]
 pub enum ThemeRevealState {
     Capturing {
@@ -156,8 +151,15 @@ pub struct ScrcpyDeskApp {
     pub device_switched_at: Instant,
     pub monitor_max_fps: u32,
 
-    // Native window-size driven Mini Mode status & Close Choice Dialog
-    pub is_mini_viewport: bool,
+    // Portrait immersive bottom-sheet App Drawer + Pop-out Settings window
+    pub app_drawer_open: bool,
+    pub app_drawer_anim: f32,
+    pub app_search_focused: bool,
+    pub settings_window_open: bool,
+    pub settings_section: usize,
+    pub device_dropdown_open: bool,
+
+    // Close Choice Dialog
     pub show_close_dialog: bool,
     pub close_remember_choice: bool,
     pub force_quit: bool,
@@ -165,12 +167,11 @@ pub struct ScrcpyDeskApp {
     // True circular clip-path theme reveal
     pub theme_reveal: Option<ThemeRevealState>,
 
-    // Theme-adapted custom Fluent context menus & Tray popup
+    // Theme-adapted animated Fluent context menus
     pub app_context_menu: Option<(Pos2, String, AndroidAppInfo)>,
     pub file_context_menu: Option<(Pos2, RemoteFileEntry)>,
     pub device_context_menu: Option<(Pos2, String)>,
-    pub tray_popup: Option<Pos2>,
-    pub tray_popup_opened_at: Option<Instant>,
+    pub context_menu_opened_at: Instant,
 
     // Device state + USB auto-Wi-Fi de-duplication
     pub devices: Vec<DeviceInfo>,
@@ -180,6 +181,7 @@ pub struct ScrcpyDeskApp {
     pub is_refreshing: bool,
     pub busy_label: Option<String>,
     pub last_refresh: Instant,
+    last_rect_poll: Instant,
     auto_wifi_attempted: HashSet<String>,
 
     // Live 10s screen preview state (with silent black-screen guard)
@@ -190,10 +192,7 @@ pub struct ScrcpyDeskApp {
     // Live FPS readout per device (from `--print-fps`)
     pub live_fps: HashMap<String, u32>,
 
-    // Editable VD Preset modal: (index, name, width_str, height_str, dpi_str)
-    pub editing_vd_preset: Option<(usize, String, String, String, String)>,
-
-    // Customizable & Replaceable Favorite Apps (`常用 App`) Manager Modal
+    // Customizable & Replaceable Favorite Apps (`常用应用`) Manager Modal
     pub managing_favorites: bool,
     pub replacing_favorite_slot: Option<usize>,
     pub fav_search_filter: String,
@@ -202,14 +201,13 @@ pub struct ScrcpyDeskApp {
     pub device_apps: HashMap<String, Vec<AndroidAppInfo>>,
     pub loading_apps: bool,
     pub app_search_filter: String,
-    pub app_show_system: bool,
     pub editing_app_override: Option<(String, String, PerAppOverride)>,
     pub app_icons: HashMap<String, TextureHandle>,
     pub app_icon_requested: HashSet<String>,
     icon_queue: VecDeque<(String, String)>,
     icon_workers_active: usize,
 
-    // Full-Screen File Manager (Windows Thumbnail Grid + CRUD)
+    // Portrait Slide-Up File Manager (List / Thumbnail Grid + CRUD + APK Install)
     pub fm_current_dir: String,
     pub fm_entries: Vec<RemoteFileEntry>,
     pub fm_loading: bool,
@@ -218,6 +216,8 @@ pub struct ScrcpyDeskApp {
     pub fm_show_new_folder: bool,
     pub fm_search: String,
     pub fm_selected_path: Option<String>,
+    pub fm_multi_select: bool,
+    pub fm_selected_paths: HashSet<String>,
     pub fm_renaming: Option<(RemoteFileEntry, String)>,
     pub fm_thumbnails: HashMap<String, TextureHandle>,
     pub fm_thumb_requested: HashSet<String>,
@@ -249,6 +249,7 @@ pub struct ScrcpyDeskApp {
     pub tray: TrayController,
     pub sleep_prevented: bool,
     pub logs: Vec<LogEntry>,
+    #[allow(dead_code)]
     pub log_filter: Option<LogLevel>,
     pub toasts: Vec<Toast>,
 
@@ -288,7 +289,14 @@ impl ScrcpyDeskApp {
         }
 
         let monitor_max_fps = system::detect_monitor_max_fps();
-        let tray = TrayController::new(icon_rgba, icon_size, icon_size, "等待设备连接");
+        let tray = TrayController::new(
+            icon_rgba,
+            icon_size,
+            icon_size,
+            "等待设备连接",
+            &config.pinned_tray_apps,
+            cc.egui_ctx.clone(),
+        );
 
         let (tx, rx) = mpsc::channel();
         let now = Instant::now();
@@ -300,7 +308,12 @@ impl ScrcpyDeskApp {
             tab_switched_at: now - Duration::from_secs(2),
             device_switched_at: now - Duration::from_secs(2),
             monitor_max_fps,
-            is_mini_viewport: false,
+            app_drawer_open: false,
+            app_drawer_anim: 0.0,
+            app_search_focused: false,
+            settings_window_open: false,
+            settings_section: 2, // Default open on Virtual Display tab
+            device_dropdown_open: false,
             show_close_dialog: false,
             close_remember_choice: false,
             force_quit: false,
@@ -308,8 +321,7 @@ impl ScrcpyDeskApp {
             app_context_menu: None,
             file_context_menu: None,
             device_context_menu: None,
-            tray_popup: None,
-            tray_popup_opened_at: None,
+            context_menu_opened_at: now - Duration::from_secs(2),
             devices: Vec::new(),
             selected_serial: None,
             editing_alias_serial: None,
@@ -317,25 +329,24 @@ impl ScrcpyDeskApp {
             is_refreshing: false,
             busy_label: None,
             last_refresh: now - Duration::from_secs(600),
+            last_rect_poll: now,
             auto_wifi_attempted: HashSet::new(),
             preview_textures: HashMap::new(),
             last_preview_fetch: now - Duration::from_secs(60),
             is_fetching_preview: false,
             live_fps: HashMap::new(),
-            editing_vd_preset: None,
             managing_favorites: false,
             replacing_favorite_slot: None,
             fav_search_filter: String::new(),
             device_apps: HashMap::new(),
             loading_apps: false,
             app_search_filter: String::new(),
-            app_show_system: false,
             editing_app_override: None,
             app_icons: HashMap::new(),
             app_icon_requested: HashSet::new(),
             icon_queue: VecDeque::new(),
             icon_workers_active: 0,
-            fm_current_dir: "/sdcard/Pictures/Screenshots".to_string(),
+            fm_current_dir: "/sdcard/Download".to_string(),
             fm_entries: Vec::new(),
             fm_loading: false,
             fm_error: None,
@@ -343,6 +354,8 @@ impl ScrcpyDeskApp {
             fm_show_new_folder: false,
             fm_search: String::new(),
             fm_selected_path: None,
+            fm_multi_select: false,
+            fm_selected_paths: HashSet::new(),
             fm_renaming: None,
             fm_thumbnails: HashMap::new(),
             fm_thumb_requested: HashSet::new(),
@@ -1328,6 +1341,51 @@ impl ScrcpyDeskApp {
         self.push_toast(LogLevel::Success, format!("已收藏书签：{}", name), None);
     }
 
+    pub fn install_remote_apk(&mut self, entry: &RemoteFileEntry) {
+        let Some(dev) = self.selected_device().cloned() else {
+            return;
+        };
+        let fname = entry.name.clone();
+        if self.demo_mode {
+            self.push_toast(
+                LogLevel::Success,
+                format!("已安装 {}（演示模式）", fname),
+                None,
+            );
+            return;
+        }
+        let adb_path = self.config.resolved_adb_path();
+        let serial = dev.serial;
+        let remote = entry.full_path.clone();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.busy_label = Some(format!("正在安装 {}...", fname));
+        std::thread::spawn(move || {
+            let msg = match adb::install_remote_apk(&adb_path, &serial, &remote) {
+                Ok(_) => BgMessage::ActionFinished {
+                    level: LogLevel::Success,
+                    source: "APK 安装".to_string(),
+                    message: format!("已安装 {}", fname),
+                    refresh_devices: false,
+                    refresh_dir: false,
+                    open_folder: None,
+                    wireless_connected: None,
+                },
+                Err(e) => BgMessage::ActionFinished {
+                    level: LogLevel::Error,
+                    source: "APK 安装".to_string(),
+                    message: format!("安装 {} 失败：{}", fname, e),
+                    refresh_devices: false,
+                    refresh_dir: false,
+                    open_folder: None,
+                    wireless_connected: None,
+                },
+            };
+            let _ = tx.send(msg);
+            ctx.request_repaint();
+        });
+    }
+
     pub fn start_session(&mut self, serial: &str, mode: LaunchMode, record: bool) {
         self.start_app_session(serial, mode, None, record);
     }
@@ -1342,6 +1400,11 @@ impl ScrcpyDeskApp {
         let Some(dev) = self.devices.iter().find(|d| d.serial == serial).cloned() else {
             return;
         };
+        if let Some((pkg, app_cn)) = app_target {
+            self.config.record_recent_app(pkg, app_cn);
+            self.save_config();
+        }
+
         let name = self.device_display_name(&dev);
         let mode_label = if mode == LaunchMode::Camera {
             format!("{}摄像头", self.config.camera.facing_label())
@@ -1359,6 +1422,7 @@ impl ScrcpyDeskApp {
 
         if self.demo_mode {
             self.demo_running.insert(dev.serial.clone(), mode);
+            self.live_fps.insert(dev.serial.clone(), 120);
             self.push_toast(
                 LogLevel::Success,
                 format!("已启动 {} {}（演示模式）", name, mode_label),
@@ -1377,6 +1441,12 @@ impl ScrcpyDeskApp {
         let per_app_ov = app_target
             .and_then(|(pkg, _)| self.config.app_overrides.get(pkg))
             .cloned();
+        let saved_rect = if mode == LaunchMode::VirtualDisplay {
+            self.config
+                .saved_rect_for(app_target.map(|(pkg, _)| pkg))
+        } else {
+            None
+        };
 
         let (ev_tx, ev_rx) = mpsc::channel();
         let bg_tx = self.tx.clone();
@@ -1399,6 +1469,7 @@ impl ScrcpyDeskApp {
             &self.config.camera,
             per_app_ov.as_ref(),
             app_target,
+            saved_rect,
             record_dir.as_deref(),
             ev_tx,
         ) {
@@ -1434,6 +1505,7 @@ impl ScrcpyDeskApp {
         let dev_name = self.device_display_name(&dev);
         let scrcpy_path = self.config.resolved_scrcpy_path();
         let per_app_ov = self.config.app_overrides.get(&app_info.package);
+        let saved_rect = self.config.saved_rect_for(Some(&app_info.package));
         let args = scrcpy::build_scrcpy_args(
             &dev.serial,
             &dev_name,
@@ -1443,6 +1515,7 @@ impl ScrcpyDeskApp {
             &self.config.camera,
             per_app_ov,
             Some((&app_info.package, &app_info.name)),
+            saved_rect,
             None,
             false,
         );
@@ -1471,7 +1544,15 @@ impl ScrcpyDeskApp {
             return;
         }
 
-        if let Some((mode, rec_path)) = self.scrcpy.stop_mirror(serial) {
+        let (stopped, captured_rects) = self.scrcpy.stop_mirror(serial);
+        if !captured_rects.is_empty() {
+            for (pkg, rect) in captured_rects {
+                self.config.save_rect_for(pkg.as_deref(), rect);
+            }
+            self.save_config();
+        }
+
+        if let Some((mode, rec_path)) = stopped {
             let label = match mode {
                 LaunchMode::VirtualDisplay => "虚拟显示器",
                 LaunchMode::Camera => "摄像头",
@@ -1494,6 +1575,7 @@ impl ScrcpyDeskApp {
         }
     }
 
+    #[allow(dead_code)]
     pub fn take_screenshot(&mut self, serial: &str) {
         let Some(dev) = self.devices.iter().find(|d| d.serial == serial).cloned() else {
             return;
@@ -1894,12 +1976,15 @@ impl ScrcpyDeskApp {
 
     fn handle_tray_events(&mut self, ctx: &egui::Context) {
         let cmds = self.tray.poll_commands();
-        let ppp = ctx.pixels_per_point().max(1.0);
         for cmd in cmds {
             match cmd {
+                TrayCommand::ShowWindow => {
+                    self.tray.set_window_hidden(false);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
                 TrayCommand::OpenPhysicalMirror => {
-                    self.tray_popup = None;
-                    self.tray_popup_opened_at = None;
                     if let Some(dev) = self
                         .selected_device()
                         .filter(|d| d.state == DeviceState::Online)
@@ -1908,18 +1993,47 @@ impl ScrcpyDeskApp {
                     {
                         self.start_session(&dev.serial, LaunchMode::Physical, false);
                     } else {
+                        self.tray.set_window_hidden(false);
                         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                     }
                 }
-                TrayCommand::OpenFluentMenu { x, y } => {
-                    // Convert physical pixels to logical points for secondary borderless viewport
-                    let lx = (x / ppp - 220.0).max(16.0);
-                    let ly = (y / ppp - 320.0).max(16.0);
-                    self.tray_popup = Some(Pos2::new(lx, ly));
-                    self.tray_popup_opened_at = Some(Instant::now());
-                    ctx.request_repaint();
+                TrayCommand::OpenVdApp { package, name } => {
+                    if let Some(dev) = self
+                        .selected_device()
+                        .filter(|d| d.state == DeviceState::Online)
+                        .or_else(|| self.devices.iter().find(|d| d.state == DeviceState::Online))
+                        .cloned()
+                    {
+                        self.start_app_session(
+                            &dev.serial,
+                            LaunchMode::VirtualDisplay,
+                            Some((&package, &name)),
+                            false,
+                        );
+                    }
+                }
+                TrayCommand::WakeUp => {
+                    if let Some(dev) = self
+                        .selected_device()
+                        .filter(|d| d.state == DeviceState::Online)
+                        .cloned()
+                    {
+                        self.send_key_action(&dev.serial, KeyAction::WakeUp, "唤醒屏幕");
+                    }
+                }
+                TrayCommand::Sleep => {
+                    if let Some(dev) = self
+                        .selected_device()
+                        .filter(|d| d.state == DeviceState::Online)
+                        .cloned()
+                    {
+                        self.send_key_action(&dev.serial, KeyAction::Sleep, "关闭屏幕");
+                    }
+                }
+                TrayCommand::Quit => {
+                    self.request_quit_now(ctx);
                 }
             }
         }
@@ -1928,8 +2042,8 @@ impl ScrcpyDeskApp {
     pub fn request_quit_now(&mut self, ctx: &egui::Context) {
         self.force_quit = true;
         self.show_close_dialog = false;
-        self.tray_popup = None;
-        self.tray_popup_opened_at = None;
+        self.settings_window_open = false;
+        self.tray.set_window_hidden(false);
         self.stop_qr_pairing();
         self.scrcpy.stop_all();
         system::set_prevent_sleep(false);
@@ -1939,8 +2053,8 @@ impl ScrcpyDeskApp {
 
     pub fn minimize_to_tray_now(&mut self, ctx: &egui::Context) {
         self.show_close_dialog = false;
-        self.tray_popup = None;
-        self.tray_popup_opened_at = None;
+        self.settings_window_open = false;
+        self.tray.set_window_hidden(true);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
     }
 
@@ -2247,7 +2361,15 @@ impl ScrcpyDeskApp {
             }
         }
 
+        let mut saved_any_rect = false;
         for exited in self.scrcpy.poll_exited() {
+            if exited.mode == LaunchMode::VirtualDisplay {
+                if let Some(rect) = exited.last_known_rect {
+                    self.config
+                        .save_rect_for(exited.app_package.as_deref(), rect);
+                    saved_any_rect = true;
+                }
+            }
             if self.scrcpy.active_count_for(&exited.serial) == 0 {
                 self.live_fps.remove(&exited.serial);
             }
@@ -2281,6 +2403,9 @@ impl ScrcpyDeskApp {
                 self.push_log(LogLevel::Error, mode_label, &msg);
                 self.push_toast(LogLevel::Error, msg, None);
             }
+        }
+        if saved_any_rect {
+            self.save_config();
         }
     }
 
@@ -2390,6 +2515,7 @@ impl ScrcpyDeskApp {
         }
     }
 
+    #[allow(dead_code)]
     pub fn open_capture_folder(&mut self) {
         let dir = self.config.resolved_capture_dir();
         if let Err(e) = paths::open_folder_in_explorer(&dir) {
@@ -2400,14 +2526,35 @@ impl ScrcpyDeskApp {
 
 impl eframe::App for ScrcpyDeskApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let screen = ctx.screen_rect();
-        self.is_mini_viewport = screen.width() < 780.0 || screen.height() < 520.0;
-
         self.handle_close_request(ctx);
         self.advance_theme_reveal(ctx);
         self.drain_background_events();
         self.handle_tray_events(ctx);
         self.handle_dropped_files(ctx);
+
+        // Smooth bottom-sheet App Drawer slide animation (0.0 <-> 1.0)
+        let target_anim = if self.app_drawer_open { 1.0_f32 } else { 0.0_f32 };
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+        let diff = target_anim - self.app_drawer_anim;
+        let drawer_animating = diff.abs() > 0.002;
+        if drawer_animating {
+            self.app_drawer_anim += diff * (1.0 - (-dt * 16.0).exp());
+            if (target_anim - self.app_drawer_anim).abs() <= 0.002 {
+                self.app_drawer_anim = target_anim;
+            }
+        }
+
+        // Periodically sample & remember every active Virtual Display window's size & position
+        if self.scrcpy.active_count() > 0 && self.last_rect_poll.elapsed() >= Duration::from_millis(1200) {
+            self.last_rect_poll = Instant::now();
+            let updated_rects = self.scrcpy.poll_window_rects();
+            if !updated_rects.is_empty() {
+                for (pkg, rect) in updated_rects {
+                    self.config.save_rect_for(pkg.as_deref(), rect);
+                }
+                self.save_config();
+            }
+        }
 
         let should_prevent_sleep = self.config.mirror.prevent_pc_sleep
             && (self.scrcpy.active_count() > 0 || self.has_online_device());
@@ -2420,7 +2567,19 @@ impl eframe::App for ScrcpyDeskApp {
             .selected_device()
             .map(|d| self.device_display_name(d))
             .unwrap_or_else(|| "等待设备连接".to_string());
-        self.tray.sync_tooltip(&tray_label);
+        let tray_snapshot = TrayRuntimeSnapshot {
+            serial: self
+                .selected_device()
+                .filter(|d| d.state == DeviceState::Online)
+                .or_else(|| self.devices.iter().find(|d| d.state == DeviceState::Online))
+                .map(|d| d.serial.clone()),
+            device_name: tray_label.clone(),
+            scrcpy_path: self.config.resolved_scrcpy_path(),
+            adb_path: self.config.resolved_adb_path(),
+            config: self.config.clone(),
+        };
+        self.tray
+            .sync_state(&tray_label, &self.config.pinned_tray_apps, tray_snapshot);
 
         self.toasts.retain(|t| {
             let limit = if t.launch_vd_app.is_some() { 6.5 } else { 4.2 };
@@ -2438,11 +2597,10 @@ impl eframe::App for ScrcpyDeskApp {
                 self.refresh_devices();
             }
 
-            // Silent 10-second live screenshot preview (with black-screen guard)
+            // Silent 10-second live screenshot preview for immersive portrait background
             if self.config.live_preview_enabled
-                && !self.is_mini_viewport
                 && self.active_tab == ActiveTab::Deck
-                && self.config.launch_mode == LaunchMode::Physical
+                && !self.app_drawer_open
                 && !self.is_fetching_preview
                 && self.last_preview_fetch.elapsed() >= Duration::from_secs(10)
             {
@@ -2472,14 +2630,20 @@ impl eframe::App for ScrcpyDeskApp {
             }
         }
 
+        let ctx_menu_animating = (self.app_context_menu.is_some()
+            || self.file_context_menu.is_some()
+            || self.device_context_menu.is_some())
+            && self.context_menu_opened_at.elapsed() < Duration::from_millis(200);
+
         let in_anim = self.theme_reveal.is_some()
+            || drawer_animating
+            || ctx_menu_animating
             || self.tab_switched_at.elapsed() < Duration::from_millis(260)
             || self.device_switched_at.elapsed() < Duration::from_millis(260)
             || !self.toasts.is_empty()
             || self.scrcpy.active_count() > 0
             || !self.demo_running.is_empty()
-            || self.is_refreshing
-            || self.tray_popup.is_some();
+            || self.is_refreshing;
 
         if in_anim {
             ctx.request_repaint_after(Duration::from_millis(16));

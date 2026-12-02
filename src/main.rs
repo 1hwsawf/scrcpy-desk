@@ -4,6 +4,7 @@ mod adb;
 mod apk_icon;
 mod app;
 mod config;
+mod i18n;
 mod paths;
 mod scrcpy;
 mod system;
@@ -15,6 +16,9 @@ use config::{AppConfig, LaunchMode, ThemeMode};
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    // Extract embedded minimal scrcpy v5.0.1 runtime on first launch (single-EXE release builds)
+    let _ = paths::ensure_embedded_runtime();
+
     let args: Vec<String> = std::env::args().collect();
 
     // Protocol handler for clicking native Windows Toast notifications:
@@ -27,7 +31,8 @@ fn main() -> eframe::Result<()> {
     }
 
     let demo_mode = args.iter().any(|a| a == "--demo");
-    let start_mini = args.iter().any(|a| a == "--mini");
+    let start_drawer = args.iter().any(|a| a == "--drawer");
+    let start_settings = args.iter().any(|a| a == "--tab-prefs" || a == "--settings");
     let initial_theme = if args.iter().any(|a| a == "--dark") {
         Some(ThemeMode::Dark)
     } else if args.iter().any(|a| a == "--light") {
@@ -35,14 +40,10 @@ fn main() -> eframe::Result<()> {
     } else {
         None
     };
-    let initial_tab = if args.iter().any(|a| a == "--tab-files") {
+    let initial_tab = if args.iter().any(|a| a == "--tab-files" || a == "--files") {
         Some(ActiveTab::Files)
     } else if args.iter().any(|a| a == "--tab-wireless") {
         Some(ActiveTab::Wireless)
-    } else if args.iter().any(|a| a == "--tab-prefs") {
-        Some(ActiveTab::Preferences)
-    } else if args.iter().any(|a| a == "--tab-logs") {
-        Some(ActiveTab::Logs)
     } else {
         None
     };
@@ -63,18 +64,11 @@ fn main() -> eframe::Result<()> {
         height: icon_size,
     };
 
-    // Native Windows window resizing triggers Mini Mode automatically (< 780x520).
-    // Minimum inner size [400, 210] guarantees all Mini Mode controls remain 100% readable.
-    let init_size = if start_mini {
-        [420.0, 224.0]
-    } else {
-        [1240.0, 770.0]
-    };
-
+    // Phone-proportioned portrait window (420 x 880, ~1:2.1) with safe minimum bounds
     let viewport = egui::ViewportBuilder::default()
         .with_title("Scrcpy Desk")
-        .with_inner_size(init_size)
-        .with_min_inner_size([400.0, 210.0])
+        .with_inner_size([420.0, 880.0])
+        .with_min_inner_size([380.0, 720.0])
         .with_icon(window_icon);
 
     let native_options = eframe::NativeOptions {
@@ -86,7 +80,7 @@ fn main() -> eframe::Result<()> {
         "Scrcpy Desk",
         native_options,
         Box::new(move |cc| {
-            Ok(Box::new(ScrcpyDeskApp::new(
+            let mut app = ScrcpyDeskApp::new(
                 cc,
                 icon_rgba,
                 icon_size,
@@ -94,7 +88,15 @@ fn main() -> eframe::Result<()> {
                 initial_theme,
                 initial_tab,
                 initial_mode,
-            )))
+            );
+            if start_drawer {
+                app.app_drawer_open = true;
+                app.app_drawer_anim = 1.0;
+            }
+            if start_settings {
+                app.settings_window_open = true;
+            }
+            Ok(Box::new(app))
         }),
     )
 }
@@ -107,7 +109,10 @@ fn handle_launch_uri_and_exit(uri: &str) {
     let cfg = AppConfig::load();
     let scrcpy_path = cfg.resolved_scrcpy_path();
     let adb_path = cfg.resolved_adb_path();
+    adb::ensure_screen_awake(&adb_path, &serial);
+
     let app_ov = cfg.app_overrides.get(&pkg);
+    let saved_rect = cfg.saved_rect_for(Some(&pkg));
     let dev_name = cfg
         .device_aliases
         .get(&serial)
@@ -129,6 +134,7 @@ fn handle_launch_uri_and_exit(uri: &str) {
         &cfg.camera,
         app_ov,
         Some((&pkg, &app_name)),
+        saved_rect,
         None,
         false,
     );

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.0)'
+        description: 'Release tag (e.g. v0.0.6)'
         required: true
-        default: 'v1.0.0'
+        default: 'v0.0.6'
 
 permissions:
   contents: write
@@ -33,77 +33,74 @@ jobs:
       - name: Cache Cargo registry & target
         uses: Swatinem/rust-cache@v2
 
-      - name: Run Rust unit tests
-        run: cargo test --release --target x86_64-pc-windows-msvc
-
-      - name: Build Windows 64-bit release binary
-        run: cargo build --release --target x86_64-pc-windows-msvc
-
-      - name: Bundle scrcpy v5.0.1 (win64) & package portable ZIP
+      - name: Prepare minimal scrcpy v5.0.1 runtime bundle for single-EXE embedding
         shell: pwsh
         run: |
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $pkgName = "ScrcpyDesk-$tag-win64-portable"
-          $outDir = "dist\$pkgName"
-          New-Item -ItemType Directory -Force -Path "$outDir\scrcpy" | Out-Null
-
-          # Copy Scrcpy Desk binary
-          Copy-Item "target\x86_64-pc-windows-msvc\release\scrcpy-desk.exe" "$outDir\ScrcpyDesk.exe"
-          New-Item -ItemType File -Force -Path "$outDir\portable.flag" | Out-Null
-
-          # Download official scrcpy win64 package
+          New-Item -ItemType Directory -Force -Path "dist\scrcpy_min" | Out-Null
           $scrcpyUrl = "https://github.com/Genymobile/scrcpy/releases/download/v$env:SCRCPY_VERSION/scrcpy-win64-v$env:SCRCPY_VERSION.zip"
           Invoke-WebRequest -Uri $scrcpyUrl -OutFile "dist\scrcpy-win64.zip"
           Expand-Archive -Path "dist\scrcpy-win64.zip" -DestinationPath "dist\scrcpy_extract" -Force
 
           $extracted = Get-ChildItem -Path "dist\scrcpy_extract" -Directory | Select-Object -First 1
-          Copy-Item "$($extracted.FullName)\*" "$outDir\scrcpy\" -Recurse -Force
+          # Strip all non-essential scripts/docs/icons (.bat, .vbs, .png, .1, README, etc.)
+          # Keep ONLY required binaries & DLLs: *.exe, *.dll, scrcpy-server
+          Get-ChildItem -Path $extracted.FullName -File | Where-Object {
+            $_.Extension -in @('.exe', '.dll') -or $_.Name -eq 'scrcpy-server'
+          } | Copy-Item -Destination "dist\scrcpy_min\" -Force
 
-          # Include quick-start note
-          @"
-          Scrcpy Desk $tag (Windows 64-bit Portable)
-          ==========================================
-          1. 解压整个文件夹到任意目录（请保留同级 scrcpy 文件夹）。
-          2. 直接双击运行 ScrcpyDesk.exe 即可，无需安装 WebView2 或其它运行库。
-          3. 插上 USB 数据线将自动开启无线调试并建立无线连接；也可点击「+ 添加设备」扫码直连 Android 11+ 设备。
-          4. 拖动缩小 Windows 窗口（小于 780x520）即可自动进入迷你小屏模式，拉宽或最大化自动恢复完整界面。
-          5. 截图与录屏文件默认保存在「图片\ScrcpyDesk」目录，可在日志与路径页修改。
-          "@ | Set-Content -Path "$outDir\使用说明.txt" -Encoding UTF8
+          Write-Host "Minimal embedded runtime files:"
+          Get-ChildItem "dist\scrcpy_min" | Select-Object Name, Length | Format-Table -AutoSize
 
-          $zipPath = "dist\$pkgName.zip"
-          Compress-Archive -Path "$outDir" -DestinationPath $zipPath -Force
+          Compress-Archive -Path "dist\scrcpy_min\*" -DestinationPath "dist\scrcpy-runtime.zip" -CompressionLevel Optimal -Force
+          $zipSizeMB = [math]::Round((Get-Item "dist\scrcpy-runtime.zip").Length / 1MB, 2)
+          Write-Host "Minimal runtime zip size: $zipSizeMB MB"
 
-          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash
-          "$hash  $pkgName.zip" | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ASCII
+      - name: Run Rust unit tests
+        run: cargo test --release --target x86_64-pc-windows-msvc
+
+      - name: Build single-EXE Windows 64-bit release binary (with embedded minimal scrcpy)
+        run: cargo build --release --target x86_64-pc-windows-msvc --features embed-scrcpy
+
+      - name: Package single-EXE release & checksums
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $exeName = "ScrcpyDesk-$tag-win64.exe"
+          $exeOut = "dist\$exeName"
+          Copy-Item "target\x86_64-pc-windows-msvc\release\scrcpy-desk.exe" $exeOut -Force
+
+          $hash = (Get-FileHash -Path $exeOut -Algorithm SHA256).Hash
+          "$hash  $exeName" | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ASCII
+
+          $exeSizeMB = [math]::Round((Get-Item $exeOut).Length / 1MB, 2)
+          Write-Host "Final single EXE: $exeName ($exeSizeMB MB)"
 
           echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
-          echo "ZIP_PATH=$zipPath" >> $env:GITHUB_ENV
+          echo "EXE_PATH=$exeOut" >> $env:GITHUB_ENV
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Scrcpy Desk ${{ env.RELEASE_TAG }} (Windows x64)
+          name: Scrcpy Desk ${{ env.RELEASE_TAG }} (Windows x64 Single-EXE)
           draft: false
           prerelease: false
           body: |
-            ## Scrcpy Desk ${{ env.RELEASE_TAG }} — Windows 64-bit 便携版
+            ## Scrcpy Desk ${{ env.RELEASE_TAG }} — Windows 64-bit 单文件版
 
-            纯 Rust 原生打造的极简 Android 投屏、虚拟显示器、摄像头、文件管理与通知联动桌面工具（无 WebView2、无 AI、无自动化、无付费项）。
+            纯 Rust 原生打造的极简 Android 投屏、虚拟显示器、摄像头与文件管理桌面工具（单 EXE 开箱即用，无 WebView2、无 AI、无自动化、无付费项）。
 
-            ### v0.0.5 重点更新与修复
-            - **全新层次化深色主题（浅色主题保持不变）**：告别纯黑与简单反色——采用近黑深灰画布（`#121418`）、明暗分层表面（`#121418 → #1A1D24 → #22262F → #282D37`）与 `1px` 细边框；柔和灰白主文字（`#E6E8EC`）与全部柔化 WCAG AA 强调色（`#7CA7F8` / `#6CD49B` / `#EAB66A` / `#EE8388`），深色色值全部统一收口至主题变量。
-            - **三步法重构设置页 & 上下排全宽表单**：设置页去掉最外层嵌套框，采用居中的单列阅读宽 + 分组标题 + 一项设置占一行（左文字右控件），并将「清理本地缓存 / 恢复全部默认设置」等破坏性操作安全隔离于底部；无线连接页表单改为名称在上、输入框全宽并支持实时内联校验提示。
-            - **扫码无线连接（Android 11+ QR Code）+ 有线接入自动转无线**：新增真实可扫描无线调试二维码（`WIFI:T:ADB;S:...;P:...;;`），后台自动监听局域网 mDNS 并自动完成配对与连接；插上 USB 有线设备后自动执行 `tcpip:5555` 并连接无线（可在设置中开关）。
-            - **原生 Windows 窗口触发小屏模式 & 窗口缩放下限保护**：移除顶栏手动缩小按钮，拖动缩小 Windows 窗口（宽 `< 780` 或高 `< 520`）即无缝切换迷你小屏模式，拉宽或点击 Windows 最大化自动恢复完整界面；同时锁定最小窗口尺寸（`400×210`），避免自由缩放导致内容无法显示。
-            - **可自定义、可替换的常用 App**：默认仅包含「微信」与「红果免费短剧」（`com.phoenix.read`），支持随时在小屏模式、应用列表顶栏或右键菜单中添加、移除或替换任意槽位。
-            - **修复大量 App 图标无法正常显示**：全新纯 Rust 远程按需字节区间 ZIP + 二进制 `AndroidManifest.xml` (AXML) + `resources.arsc` 解析引擎，彻底解决 Split AAB 分包、200MB+ 超大 APK（微信/抖音/红果/B站等）、AndResGuard 混淆资源名及 Adaptive Icon 导致的图标缺失问题。
-            - **修复虚拟显示器预设点击修改无反应**：修复预设卡片与右上角编辑按钮的点击层级遮挡 bug，现点击编辑图标或双击预设卡片均可稳定弹出编辑并保存分辨率与 DPI。
-            - **全面代码审查与稳定性加固**：补齐文件管理 `F2` 重命名 / `Delete` 删除快捷键、托盘菜单失焦自动关闭、远程 `ls` 时间戳解析与重命名路径安全校验，全工程 0 编译警告。
+            ### v0.0.6 重点更新与修复
+            - **全新手机比例沉浸式竖屏界面（方案 1）**：默认 `420×880` 手机比例窗口，手机实时截屏铺满背景；右上角精简为苹果样式电量图标（数字内显）、中/EN 语言切换与日夜切换；底部浮起控制面板，上滑或点击即可平滑展开全屏手机风格应用列表（去掉用户/全部筛选，点击搜索框显示最近打开与搜索历史）。
+            - **适配竖屏的文件管理（方案 1）**：底部上滑抽屉风格，顶部横向书签胶囊、列表/缩略图网格一键切换、多选批量下载/删除、拖入 APK 自动安装，手机内 `.apk` 文件行尾直接带「安装」按钮且支持右键菜单一键安装。
+            - **独立弹出的系统参数设置窗口**：点击设置弹出原生独立窗口，三步法分组排版；去掉虚拟显示器预设，默认采用 `460×960 / 190 DPI` 跟随窗口（`--flex-display`），自动适配应用横竖屏比例，并自动记住通用虚拟屏和每个应用各自的窗口大小与位置。
+            - **修复黑屏问题**：启动实体主屏或虚拟显示器前自动检测手机熄屏状态并唤醒解锁，避免熄屏状态下投屏黑屏。
+            - **修复实时帧率不显示**：Windows 端改用隐藏 ConPTY 管道启动 `scrcpy`，彻底解决 C stdio 4KB 缓冲导致 `--print-fps` 延迟数分钟的问题，实时帧率每秒即时刷新在停止按钮上。
+            - **修复最小化托盘失灵 + 换回 Windows 原生托盘菜单**：改用 Windows 系统原生托盘右键菜单，并将托盘事件监听移至独立后台线程，窗口最小化或隐藏至托盘时左键直连实体主屏、右键打开常用应用虚拟屏与唤醒/熄屏均 100% 即时响应。
+            - **右键菜单动画 + 单 EXE 精简合并**：全部右键菜单加入平滑淡入上滑动画；精简剔除 `scrcpy` 中的 `.bat/.vbs/文档/图标` 等无关文件后合并进单一 `ScrcpyDesk.exe`，首次启动自动解压缓存。
 
             ### 快速使用
-            1. 下载下方 `ScrcpyDesk-${{ env.RELEASE_TAG }}-win64-portable.zip` 并解压到任意文件夹。
-            2. 双击 `ScrcpyDesk.exe` 即可开箱即用（已内置官方 `scrcpy v5.0.1` + `adb`）。
+            直接下载下方 `ScrcpyDesk-${{ env.RELEASE_TAG }}-win64.exe` 双击运行即可（已内置精简版 `scrcpy v5.0.1` + `adb`）。
           files: |
-            ${{ env.ZIP_PATH }}
+            ${{ env.EXE_PATH }}
             dist/SHA256SUMS.txt

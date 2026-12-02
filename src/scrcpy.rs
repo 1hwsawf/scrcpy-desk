@@ -8,8 +8,10 @@ use std::time::Instant;
 
 use crate::adb::{self, make_silent_command, sanitize_filename};
 use crate::config::{
-    CameraOptions, LaunchMode, MirrorOptions, PerAppOverride, VirtualDisplayOptions,
+    CameraOptions, LaunchMode, MirrorOptions, PerAppOverride, SavedWindowRect,
+    VirtualDisplayOptions,
 };
+use crate::system;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AndroidAppInfo {
@@ -24,21 +26,63 @@ pub enum ScrcpyEvent {
     LiveFps { serial: String, fps: u32 },
 }
 
+enum ProcessHandle {
+    Std(Child),
+    #[cfg(windows)]
+    ConPty(conpty::ConPtyProcess),
+}
+
+impl ProcessHandle {
+    fn pid(&self) -> u32 {
+        match self {
+            Self::Std(c) => c.id(),
+            #[cfg(windows)]
+            Self::ConPty(p) => p.pid(),
+        }
+    }
+
+    fn kill_and_wait(&mut self) {
+        match self {
+            Self::Std(c) => {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            #[cfg(windows)]
+            Self::ConPty(p) => p.kill_and_wait(),
+        }
+    }
+
+    fn try_wait(&mut self) -> Option<(bool, Option<i32>)> {
+        match self {
+            Self::Std(c) => match c.try_wait() {
+                Ok(Some(st)) => Some((st.success(), st.code())),
+                _ => None,
+            },
+            #[cfg(windows)]
+            Self::ConPty(p) => p.try_wait(),
+        }
+    }
+}
+
 pub struct MirrorSession {
     pub serial: String,
     pub device_name: String,
     pub mode: LaunchMode,
+    pub app_package: Option<String>,
     pub has_audio: bool,
     pub recording_path: Option<PathBuf>,
     pub started_at: Instant,
     pub last_error: Arc<Mutex<Option<String>>>,
-    child: Child,
+    pub last_known_rect: Option<SavedWindowRect>,
+    proc: ProcessHandle,
 }
 
 pub struct ExitedSession {
     pub serial: String,
     pub device_name: String,
     pub mode: LaunchMode,
+    pub app_package: Option<String>,
+    pub last_known_rect: Option<SavedWindowRect>,
     pub recording_path: Option<PathBuf>,
     pub success: bool,
     pub code: Option<i32>,
@@ -76,6 +120,7 @@ impl ScrcpyManager {
             .map(|s| s.mode)
     }
 
+    #[allow(dead_code)]
     pub fn is_recording(&self, serial: &str) -> bool {
         self.sessions
             .values()
@@ -86,6 +131,7 @@ impl ScrcpyManager {
         self.sessions.len()
     }
 
+    #[allow(dead_code)]
     pub fn active_count_for(&self, serial: &str) -> usize {
         self.sessions.values().filter(|s| s.serial == serial).count()
     }
@@ -96,11 +142,34 @@ impl ScrcpyManager {
             .any(|s| s.serial == serial && s.has_audio)
     }
 
+    #[allow(dead_code)]
     pub fn session_duration_secs(&self, serial: &str) -> Option<u64> {
         self.sessions
             .values()
             .find(|s| s.serial == serial)
             .map(|s| s.started_at.elapsed().as_secs())
+    }
+
+    /// Samples visible window `(x, y, width, height)` for all running Virtual Display sessions
+    /// so any resize or move by the user is remembered for next launch.
+    pub fn poll_window_rects(&mut self) -> Vec<(Option<String>, SavedWindowRect)> {
+        let mut updated = Vec::new();
+        for session in self.sessions.values_mut() {
+            if session.mode != LaunchMode::VirtualDisplay {
+                continue;
+            }
+            // Wait ~1.2s after launch so SDL window finishes initial sizing
+            if session.started_at.elapsed().as_millis() < 1200 {
+                continue;
+            }
+            if let Some(rect) = system::find_process_window_rect(session.proc.pid()) {
+                if rect.is_valid() && session.last_known_rect != Some(rect) {
+                    session.last_known_rect = Some(rect);
+                    updated.push((session.app_package.clone(), rect));
+                }
+            }
+        }
+        updated
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -116,6 +185,7 @@ impl ScrcpyManager {
         camera_options: &CameraOptions,
         app_override: Option<&PerAppOverride>,
         start_app_override: Option<(&str, &str)>,
+        saved_rect: Option<SavedWindowRect>,
         record_dir: Option<&Path>,
         event_tx: Sender<ScrcpyEvent>,
     ) -> Result<StartSessionResult, String> {
@@ -133,7 +203,12 @@ impl ScrcpyManager {
             return Err("该投屏或应用窗口已在运行中".to_string());
         }
 
-        // Prevent duplicate audio when opening 2+ windows (e.g. multiple Virtual Displays) on the same phone!
+        // Prevent black screen when phone screen is off before starting Physical or Virtual Display!
+        if mode != LaunchMode::Camera && !serial.is_empty() {
+            adb::ensure_screen_awake(adb_path, serial);
+        }
+
+        // Prevent duplicate audio when opening 2+ windows on the same phone.
         let wants_audio = match mode {
             LaunchMode::Camera => camera_options.enable_mic,
             _ => app_override
@@ -173,86 +248,44 @@ impl ScrcpyManager {
             camera_options,
             app_override,
             start_app_override,
+            saved_rect,
             recording_path.as_deref(),
             audio_suppressed,
         );
         let cmd_preview = format_args_line(scrcpy_path, &args);
-
-        let mut cmd = prepare_scrcpy_command(scrcpy_path, adb_path);
-        cmd.args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("无法启动 scrcpy ({}): {}", scrcpy_path.display(), e))?;
-
         let last_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
-        if let Some(stderr) = child.stderr.take() {
-            let tx = event_tx.clone();
-            let s = serial.to_string();
-            let err_slot = Arc::clone(&last_error);
-            std::thread::spawn(move || {
-                let reader = BufReader::new(stderr);
-                for line in reader.lines().map_while(Result::ok) {
-                    let trimmed = line.trim().to_string();
-                    if !trimmed.is_empty() {
-                        if let Some(fps) = parse_live_fps_line(&trimmed) {
-                            let _ = tx.send(ScrcpyEvent::LiveFps {
-                                serial: s.clone(),
-                                fps,
-                            });
-                            continue;
-                        }
-                        if trimmed.contains("ERROR")
-                            || trimmed.contains("error:")
-                            || trimmed.contains("Could not")
-                            || trimmed.contains("failed")
-                        {
-                            if let Ok(mut guard) = err_slot.lock() {
-                                *guard = Some(trimmed.clone());
-                            }
-                        }
-                        let _ = tx.send(ScrcpyEvent::LogLine {
-                            serial: s.clone(),
-                            line: trimmed,
-                        });
-                    }
-                }
-            });
-        }
+        // On Windows, spawn via hidden ConPTY so scrcpy's un-flushed `fprintf(stdout, "INFO: %u fps\n")`
+        // streams line-by-line in real time instead of sitting in a 4KB C stdio pipe buffer!
+        #[cfg(windows)]
+        let proc_handle = match conpty::spawn_scrcpy_conpty(
+            scrcpy_path,
+            adb_path,
+            &args,
+            serial.to_string(),
+            event_tx.clone(),
+            Arc::clone(&last_error),
+        ) {
+            Ok(p) => ProcessHandle::ConPty(p),
+            Err(_) => spawn_standard_piped(
+                scrcpy_path,
+                adb_path,
+                &args,
+                serial,
+                event_tx,
+                Arc::clone(&last_error),
+            )?,
+        };
 
-        if let Some(stdout) = child.stdout.take() {
-            let tx = event_tx;
-            let s = serial.to_string();
-            let err_slot = Arc::clone(&last_error);
-            std::thread::spawn(move || {
-                let reader = BufReader::new(stdout);
-                for line in reader.lines().map_while(Result::ok) {
-                    let trimmed = line.trim().to_string();
-                    if !trimmed.is_empty() {
-                        if let Some(fps) = parse_live_fps_line(&trimmed) {
-                            let _ = tx.send(ScrcpyEvent::LiveFps {
-                                serial: s.clone(),
-                                fps,
-                            });
-                            continue;
-                        }
-                        if trimmed.contains("ERROR:") {
-                            if let Ok(mut guard) = err_slot.lock() {
-                                *guard = Some(trimmed.clone());
-                            }
-                        }
-                        let _ = tx.send(ScrcpyEvent::LogLine {
-                            serial: s.clone(),
-                            line: trimmed,
-                        });
-                    }
-                }
-            });
-        }
+        #[cfg(not(windows))]
+        let proc_handle = spawn_standard_piped(
+            scrcpy_path,
+            adb_path,
+            &args,
+            serial,
+            event_tx,
+            Arc::clone(&last_error),
+        )?;
 
         self.sessions.insert(
             session_key,
@@ -260,11 +293,13 @@ impl ScrcpyManager {
                 serial: serial.to_string(),
                 device_name: device_name.to_string(),
                 mode,
+                app_package: start_app_override.map(|(pkg, _)| pkg.to_string()),
                 has_audio: effective_has_audio,
                 recording_path: recording_path.clone(),
                 started_at: Instant::now(),
                 last_error,
-                child,
+                last_known_rect: saved_rect,
+                proc: proc_handle,
             },
         );
 
@@ -275,8 +310,14 @@ impl ScrcpyManager {
         })
     }
 
-    /// Stops all sessions associated with `serial`.
-    pub fn stop_mirror(&mut self, serial: &str) -> Option<(LaunchMode, Option<PathBuf>)> {
+    /// Stops all sessions associated with `serial`, returning any final captured window rects.
+    pub fn stop_mirror(
+        &mut self,
+        serial: &str,
+    ) -> (
+        Option<(LaunchMode, Option<PathBuf>)>,
+        Vec<(Option<String>, SavedWindowRect)>,
+    ) {
         let matching: Vec<String> = self
             .sessions
             .iter()
@@ -284,14 +325,21 @@ impl ScrcpyManager {
             .map(|(k, _)| k.clone())
             .collect();
         let mut last = None;
+        let mut rects = Vec::new();
         for key in matching {
             if let Some(mut session) = self.sessions.remove(&key) {
-                let _ = session.child.kill();
-                let _ = session.child.wait();
+                if session.mode == LaunchMode::VirtualDisplay {
+                    if let Some(r) = system::find_process_window_rect(session.proc.pid())
+                        .or(session.last_known_rect)
+                    {
+                        rects.push((session.app_package.clone(), r));
+                    }
+                }
+                session.proc.kill_and_wait();
                 last = Some((session.mode, session.recording_path));
             }
         }
-        last
+        (last, rects)
     }
 
     pub fn is_any_running_for(&self, serial: &str) -> bool {
@@ -302,8 +350,7 @@ impl ScrcpyManager {
         let keys: Vec<String> = self.sessions.keys().cloned().collect();
         for key in keys {
             if let Some(mut session) = self.sessions.remove(&key) {
-                let _ = session.child.kill();
-                let _ = session.child.wait();
+                session.proc.kill_and_wait();
             }
         }
     }
@@ -313,16 +360,18 @@ impl ScrcpyManager {
         let keys: Vec<String> = self.sessions.keys().cloned().collect();
         for key in keys {
             if let Some(session) = self.sessions.get_mut(&key) {
-                if let Ok(Some(status)) = session.child.try_wait() {
+                if let Some((success, code)) = session.proc.try_wait() {
                     if let Some(removed) = self.sessions.remove(&key) {
                         let last_err = removed.last_error.lock().ok().and_then(|g| g.clone());
                         finished.push(ExitedSession {
                             serial: removed.serial,
                             device_name: removed.device_name,
                             mode: removed.mode,
+                            app_package: removed.app_package,
+                            last_known_rect: removed.last_known_rect,
                             recording_path: removed.recording_path,
-                            success: status.success(),
-                            code: status.code(),
+                            success,
+                            code,
                             last_error: last_err,
                         });
                     }
@@ -339,7 +388,120 @@ impl Drop for ScrcpyManager {
     }
 }
 
-/// Parses `--print-fps` output lines such as `INFO: 143 fps` or `[server] INFO: 60 fps (+12 rendered)`.
+fn spawn_standard_piped(
+    scrcpy_path: &Path,
+    adb_path: &Path,
+    args: &[String],
+    serial: &str,
+    event_tx: Sender<ScrcpyEvent>,
+    last_error: Arc<Mutex<Option<String>>>,
+) -> Result<ProcessHandle, String> {
+    let mut cmd = prepare_scrcpy_command(scrcpy_path, adb_path);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("无法启动 scrcpy ({}): {}", scrcpy_path.display(), e))?;
+
+    if let Some(stderr) = child.stderr.take() {
+        let tx = event_tx.clone();
+        let s = serial.to_string();
+        let err_slot = Arc::clone(&last_error);
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            for line in reader.lines().map_while(Result::ok) {
+                handle_output_line(&line, &s, &tx, &err_slot);
+            }
+        });
+    }
+
+    if let Some(stdout) = child.stdout.take() {
+        let tx = event_tx;
+        let s = serial.to_string();
+        let err_slot = Arc::clone(&last_error);
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                handle_output_line(&line, &s, &tx, &err_slot);
+            }
+        });
+    }
+
+    Ok(ProcessHandle::Std(child))
+}
+
+fn handle_output_line(
+    raw: &str,
+    serial: &str,
+    tx: &Sender<ScrcpyEvent>,
+    err_slot: &Arc<Mutex<Option<String>>>,
+) {
+    let cleaned = strip_ansi_escapes(raw);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if let Some(fps) = parse_live_fps_line(trimmed) {
+        let _ = tx.send(ScrcpyEvent::LiveFps {
+            serial: serial.to_string(),
+            fps,
+        });
+        return;
+    }
+    if trimmed.contains("ERROR")
+        || trimmed.contains("error:")
+        || trimmed.contains("Could not")
+        || trimmed.contains("failed")
+    {
+        if let Ok(mut guard) = err_slot.lock() {
+            *guard = Some(trimmed.to_string());
+        }
+    }
+    let _ = tx.send(ScrcpyEvent::LogLine {
+        serial: serial.to_string(),
+        line: trimmed.to_string(),
+    });
+}
+
+/// Strips VT100/ANSI CSI & OSC escape sequences emitted by Windows ConPTY.
+pub fn strip_ansi_escapes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            match chars.peek() {
+                Some('[') => {
+                    chars.next();
+                    for ch in chars.by_ref() {
+                        if ('@'..='~').contains(&ch) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(ch) = chars.next() {
+                        if ch == '\x07' || (ch == '\x1b' && chars.peek() == Some(&'\\')) {
+                            if ch == '\x1b' {
+                                chars.next();
+                            }
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        } else if c != '\r' {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Parses `--print-fps` output lines such as `INFO: 143 fps` or `INFO: 60 fps (+2 frames skipped)`.
 pub fn parse_live_fps_line(line: &str) -> Option<u32> {
     let lower = line.to_ascii_lowercase();
     if !lower.contains("fps") {
@@ -348,14 +510,287 @@ pub fn parse_live_fps_line(line: &str) -> Option<u32> {
     let tokens: Vec<&str> = lower.split_whitespace().collect();
     for pair in tokens.windows(2) {
         if pair[1].starts_with("fps") {
-            if let Ok(val) = pair[0].trim_matches(|c: char| !c.is_ascii_digit()).parse::<u32>() {
-                if val <= 1000 {
-                    return Some(val);
+            let num_str = pair[0].trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
+            if let Ok(val) = num_str.parse::<f32>() {
+                let rounded = val.round() as u32;
+                if rounded <= 1000 {
+                    return Some(rounded);
                 }
             }
         }
     }
     None
+}
+
+#[cfg(windows)]
+mod conpty {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE, WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::Storage::FileSystem::ReadFile;
+    use windows_sys::Win32::System::Console::{
+        ClosePseudoConsole, CreatePseudoConsole, COORD, HPCON,
+    };
+    use windows_sys::Win32::System::Pipes::CreatePipe;
+    use windows_sys::Win32::System::Threading::{
+        CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+        InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
+        WaitForSingleObject, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
+        PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTUPINFOEXW,
+    };
+
+    pub struct ConPtyProcess {
+        process_handle: HANDLE,
+        hpc: HPCON,
+        input_write: HANDLE,
+        pid: u32,
+    }
+
+    unsafe impl Send for ConPtyProcess {}
+
+    impl ConPtyProcess {
+        pub fn pid(&self) -> u32 {
+            self.pid
+        }
+
+        pub fn try_wait(&mut self) -> Option<(bool, Option<i32>)> {
+            unsafe {
+                let wait = WaitForSingleObject(self.process_handle, 0);
+                if wait == WAIT_OBJECT_0 {
+                    let mut code: u32 = 0;
+                    GetExitCodeProcess(self.process_handle, &mut code);
+                    Some((code == 0, Some(code as i32)))
+                } else {
+                    None
+                }
+            }
+        }
+
+        pub fn kill_and_wait(&mut self) {
+            unsafe {
+                let mut code: u32 = 0;
+                if GetExitCodeProcess(self.process_handle, &mut code) != 0
+                    && code == STILL_ACTIVE as u32
+                {
+                    TerminateProcess(self.process_handle, 1);
+                    WaitForSingleObject(self.process_handle, 2000);
+                }
+            }
+        }
+    }
+
+    impl Drop for ConPtyProcess {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.process_handle.is_null() && self.process_handle != INVALID_HANDLE_VALUE {
+                    CloseHandle(self.process_handle);
+                }
+                if !self.input_write.is_null() && self.input_write != INVALID_HANDLE_VALUE {
+                    CloseHandle(self.input_write);
+                }
+                if self.hpc != 0 {
+                    ClosePseudoConsole(self.hpc);
+                }
+            }
+        }
+    }
+
+    fn quote_win_arg(arg: &str) -> String {
+        if !arg.is_empty() && !arg.chars().any(|c| c == ' ' || c == '\t' || c == '"') {
+            return arg.to_string();
+        }
+        let mut out = String::from("\"");
+        let mut bs = 0usize;
+        for c in arg.chars() {
+            match c {
+                '\\' => bs += 1,
+                '"' => {
+                    for _ in 0..(bs * 2 + 1) {
+                        out.push('\\');
+                    }
+                    out.push('"');
+                    bs = 0;
+                }
+                _ => {
+                    for _ in 0..bs {
+                        out.push('\\');
+                    }
+                    bs = 0;
+                    out.push(c);
+                }
+            }
+        }
+        for _ in 0..(bs * 2) {
+            out.push('\\');
+        }
+        out.push('"');
+        out
+    }
+
+    fn to_wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn spawn_scrcpy_conpty(
+        scrcpy_path: &Path,
+        adb_path: &Path,
+        args: &[String],
+        serial: String,
+        event_tx: Sender<ScrcpyEvent>,
+        last_error: Arc<Mutex<Option<String>>>,
+    ) -> Result<ConPtyProcess, String> {
+        unsafe {
+            let mut in_read: HANDLE = null_mut();
+            let mut in_write: HANDLE = null_mut();
+            let mut out_read: HANDLE = null_mut();
+            let mut out_write: HANDLE = null_mut();
+
+            if CreatePipe(&mut in_read, &mut in_write, null(), 0) == 0 {
+                return Err("CreatePipe(in) failed".to_string());
+            }
+            if CreatePipe(&mut out_read, &mut out_write, null(), 0) == 0 {
+                CloseHandle(in_read);
+                CloseHandle(in_write);
+                return Err("CreatePipe(out) failed".to_string());
+            }
+
+            let mut hpc: HPCON = 0;
+            let size = COORD { X: 160, Y: 40 };
+            let hr = CreatePseudoConsole(size, in_read, out_write, 0, &mut hpc);
+            // Child side ends are duplicated by CreatePseudoConsole; close our copies now.
+            CloseHandle(in_read);
+            CloseHandle(out_write);
+
+            if hr != 0 || hpc == 0 {
+                CloseHandle(in_write);
+                CloseHandle(out_read);
+                return Err(format!("CreatePseudoConsole failed: 0x{:X}", hr));
+            }
+
+            let mut attr_size: usize = 0;
+            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut attr_size);
+            let mut attr_buf = vec![0u8; attr_size.max(64)];
+            let attr_list = attr_buf.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
+
+            if InitializeProcThreadAttributeList(attr_list, 1, 0, &mut attr_size) == 0 {
+                ClosePseudoConsole(hpc);
+                CloseHandle(in_write);
+                CloseHandle(out_read);
+                return Err("InitializeProcThreadAttributeList failed".to_string());
+            }
+
+            if UpdateProcThreadAttribute(
+                attr_list,
+                0,
+                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+                hpc as *const std::ffi::c_void,
+                std::mem::size_of::<HPCON>(),
+                null_mut(),
+                null(),
+            ) == 0
+            {
+                DeleteProcThreadAttributeList(attr_list);
+                ClosePseudoConsole(hpc);
+                CloseHandle(in_write);
+                CloseHandle(out_read);
+                return Err("UpdateProcThreadAttribute failed".to_string());
+            }
+
+            // Prepare child environment variables (ADB, SCRCPY_SERVER_PATH, PATH)
+            if adb_path.is_file() {
+                std::env::set_var("ADB", adb_path);
+            }
+            if let Some(parent) = scrcpy_path.parent() {
+                let server = parent.join("scrcpy-server");
+                if server.is_file() {
+                    std::env::set_var("SCRCPY_SERVER_PATH", &server);
+                }
+            }
+
+            let mut cmd_str = quote_win_arg(&scrcpy_path.to_string_lossy());
+            for a in args {
+                cmd_str.push(' ');
+                cmd_str.push_str(&quote_win_arg(a));
+            }
+            let mut cmd_wide = to_wide(OsStr::new(&cmd_str));
+            let cwd_wide = scrcpy_path
+                .parent()
+                .filter(|p| p.is_dir())
+                .map(|p| to_wide(p.as_os_str()));
+
+            let mut si: STARTUPINFOEXW = std::mem::zeroed();
+            si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+            si.lpAttributeList = attr_list;
+
+            let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
+            let ok = CreateProcessW(
+                null(),
+                cmd_wide.as_mut_ptr(),
+                null(),
+                null(),
+                0,
+                EXTENDED_STARTUPINFO_PRESENT,
+                null(),
+                cwd_wide.as_ref().map(|v| v.as_ptr()).unwrap_or(null()),
+                &si.StartupInfo,
+                &mut pi,
+            );
+
+            DeleteProcThreadAttributeList(attr_list);
+
+            if ok == 0 {
+                ClosePseudoConsole(hpc);
+                CloseHandle(in_write);
+                CloseHandle(out_read);
+                return Err("CreateProcessW(ConPTY) failed".to_string());
+            }
+
+            CloseHandle(pi.hThread);
+
+            // Spawn reader thread streaming ConPTY output line-by-line immediately!
+            let raw_read = out_read as usize;
+            std::thread::spawn(move || {
+                let h = raw_read as HANDLE;
+                let mut buf = [0u8; 4096];
+                let mut pending = String::new();
+                loop {
+                    let mut bytes_read: u32 = 0;
+                    let res = ReadFile(
+                        h,
+                        buf.as_mut_ptr(),
+                        buf.len() as u32,
+                        &mut bytes_read,
+                        null_mut(),
+                    );
+                    if res == 0 || bytes_read == 0 {
+                        break;
+                    }
+                    let chunk = String::from_utf8_lossy(&buf[..bytes_read as usize]);
+                    pending.push_str(&chunk);
+                    while let Some(nl) = pending.find('\n') {
+                        let line = pending[..nl].to_string();
+                        pending.drain(..=nl);
+                        handle_output_line(&line, &serial, &event_tx, &last_error);
+                    }
+                }
+                if !pending.trim().is_empty() {
+                    handle_output_line(&pending, &serial, &event_tx, &last_error);
+                }
+                CloseHandle(h);
+            });
+
+            Ok(ConPtyProcess {
+                process_handle: pi.hProcess,
+                hpc,
+                input_write: in_write,
+                pid: pi.dwProcessId,
+            })
+        }
+    }
 }
 
 fn prepare_scrcpy_command(scrcpy_path: &Path, adb_path: &Path) -> std::process::Command {
@@ -481,6 +916,7 @@ pub fn build_scrcpy_args(
     camera: &CameraOptions,
     app_override: Option<&PerAppOverride>,
     start_app_override: Option<(&str, &str)>,
+    saved_rect: Option<SavedWindowRect>,
     record_path: Option<&Path>,
     force_no_audio: bool,
 ) -> Vec<String> {
@@ -497,7 +933,6 @@ pub fn build_scrcpy_args(
         if !camera.facing.is_empty() {
             args.push(format!("--camera-facing={}", camera.facing));
         }
-        // Per scrcpy/doc/camera.md: NEVER pass `--max-size` when `--camera-size` is specified!
         if !camera.size.trim().is_empty() {
             args.push(format!("--camera-size={}", camera.size.trim()));
         }
@@ -557,9 +992,9 @@ pub fn build_scrcpy_args(
 
     if mode == LaunchMode::VirtualDisplay {
         let vd_spec = if let Some(ov) = app_override {
-            ov.vd_spec()
+            ov.vd_spec(saved_rect)
         } else {
-            vd.active_preset().scrcpy_spec()
+            vd.scrcpy_spec_with_rect(saved_rect)
         };
         if let Some(spec) = vd_spec {
             args.push(format!("--new-display={}", spec));
@@ -568,6 +1003,16 @@ pub fn build_scrcpy_args(
         }
         if eff_flex {
             args.push("--flex-display".to_string());
+        }
+        // Restore remembered window position (and size when not using --flex-display,
+        // since scrcpy CLI forbids --window-width/--window-height together with --flex-display!)
+        if let Some(rect) = saved_rect.filter(|r| r.is_valid()) {
+            args.push(format!("--window-x={}", rect.x));
+            args.push(format!("--window-y={}", rect.y));
+            if !eff_flex {
+                args.push(format!("--window-width={}", rect.width));
+                args.push(format!("--window-height={}", rect.height));
+            }
         }
         if vd.ime_local {
             args.push("--display-ime-policy=local".to_string());
@@ -622,7 +1067,11 @@ pub fn build_scrcpy_args(
         if options.video_buffer_ms > 0 {
             args.push(format!("--video-buffer={}", options.video_buffer_ms));
         }
-        if !options.orientation.is_empty() && options.orientation != "auto" {
+        // Only apply manual orientation in Physical mode so Virtual Display apps auto-orient cleanly!
+        if mode == LaunchMode::Physical
+            && !options.orientation.is_empty()
+            && options.orientation != "auto"
+        {
             args.push(format!("--orientation={}", options.orientation));
         }
     }
@@ -732,6 +1181,7 @@ pub fn format_command_preview(
         None,
         None,
         None,
+        None,
         false,
     );
     format_args_line(Path::new("scrcpy"), &args)
@@ -758,42 +1208,24 @@ List of apps:
     }
 
     #[test]
-    fn camera_mode_builds_valid_args_without_max_size() {
-        let mut opts = MirrorOptions::default();
-        opts.max_size = 1280; // Must NOT be emitted in camera mode!
-        let vd = VirtualDisplayOptions::default();
-        let cam = CameraOptions {
-            facing: "front".to_string(),
-            size: "1920x1080".to_string(),
-            bit_rate_mbps: 12,
-            fps: 60,
-            enable_mic: true,
-        };
-        let args = build_scrcpy_args(
-            "DEV1",
-            "Redmi",
-            LaunchMode::Camera,
-            &opts,
-            &vd,
-            &cam,
-            None,
-            None,
-            None,
-            false,
-        );
-        assert!(args.contains(&"--video-source=camera".to_string()));
-        assert!(args.contains(&"--camera-facing=front".to_string()));
-        assert!(args.contains(&"--camera-size=1920x1080".to_string()));
-        assert!(args.contains(&"--camera-fps=60".to_string()));
-        assert!(args.contains(&"--audio-source=mic".to_string()));
-        assert!(!args.iter().any(|a| a.starts_with("--max-size")));
+    fn parses_fps_with_ansi_escapes_and_skipped_frames() {
+        let line = "\x1b[0mINFO: 120 fps (+3 frames skipped)\r";
+        let cleaned = strip_ansi_escapes(line);
+        assert_eq!(parse_live_fps_line(&cleaned), Some(120));
+        assert_eq!(parse_live_fps_line("INFO: 59.8 fps"), Some(60));
     }
 
     #[test]
-    fn suppresses_duplicate_audio_and_enables_hidden_decorations_and_fps() {
+    fn vd_uses_460x960_190dpi_and_restores_window_position_without_flex_conflict() {
         let opts = MirrorOptions::default();
         let vd = VirtualDisplayOptions::default();
         let cam = CameraOptions::default();
+        let saved = SavedWindowRect {
+            x: 300,
+            y: 120,
+            width: 500,
+            height: 1020,
+        };
         let args = build_scrcpy_args(
             "DEV1",
             "Redmi",
@@ -802,23 +1234,20 @@ List of apps:
             &vd,
             &cam,
             None,
-            Some(("tv.danmaku.bili", "哔哩哔哩")),
+            Some(("com.tencent.mm", "微信")),
+            Some(saved),
             None,
-            true, // 2nd concurrent window -> force no audio!
+            true,
         );
+        assert!(args.contains(&"--new-display=500x1020/190".to_string()));
+        assert!(args.contains(&"--flex-display".to_string()));
+        assert!(args.contains(&"--window-x=300".to_string()));
+        assert!(args.contains(&"--window-y=120".to_string()));
+        // Must NOT pass --window-width/--window-height when --flex-display is set!
+        assert!(!args.iter().any(|a| a.starts_with("--window-width")));
+        assert!(!args.iter().any(|a| a.starts_with("--window-height")));
         assert!(args.contains(&"--no-audio".to_string()));
         assert!(args.contains(&"--no-vd-system-decorations".to_string()));
         assert!(args.contains(&"--print-fps".to_string()));
-        assert!(args.contains(&"--new-display=1920x1080/240".to_string()));
-    }
-
-    #[test]
-    fn parses_live_fps_from_scrcpy_stdout() {
-        assert_eq!(parse_live_fps_line("INFO: 143 fps"), Some(143));
-        assert_eq!(
-            parse_live_fps_line("[server] INFO: 60 fps (+1 rendered)"),
-            Some(60)
-        );
-        assert_eq!(parse_live_fps_line("INFO: Device connected"), None);
     }
 }

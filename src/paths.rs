@@ -84,11 +84,70 @@ pub fn default_capture_dir() -> PathBuf {
     PathBuf::from("captures")
 }
 
+pub const EMBEDDED_RUNTIME_VERSION: &str = "v5.0.1";
+
+#[cfg(feature = "embed-scrcpy")]
+const EMBEDDED_SCRCPY_ZIP: &[u8] = include_bytes!("../dist/scrcpy-runtime.zip");
+
+/// Directory where the single-EXE embedded minimal scrcpy runtime is extracted & cached.
+pub fn embedded_runtime_dir() -> PathBuf {
+    let base = if let Some(proj) = directories::ProjectDirs::from("io", "scrcpydesk", "ScrcpyDesk") {
+        proj.data_local_dir().to_path_buf()
+    } else {
+        std::env::temp_dir().join("ScrcpyDeskRuntime")
+    };
+    base.join("runtime").join(EMBEDDED_RUNTIME_VERSION)
+}
+
+/// Extracts the embedded minimal scrcpy runtime once on first launch (only active when built with `--features embed-scrcpy`).
+pub fn ensure_embedded_runtime() -> Result<Option<PathBuf>, String> {
+    #[cfg(feature = "embed-scrcpy")]
+    {
+        let dir = embedded_runtime_dir();
+        let sentinel = dir.join(SCRCPY_BIN_NAME);
+        let server = dir.join("scrcpy-server");
+        if sentinel.is_file() && server.is_file() {
+            return Ok(Some(dir));
+        }
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("无法创建内置运行库目录: {}", e))?;
+        let cursor = std::io::Cursor::new(EMBEDDED_SCRCPY_ZIP);
+        let mut archive = zip::ZipArchive::new(cursor)
+            .map_err(|e| format!("无法读取内置运行库压缩包: {}", e))?;
+        for i in 0..archive.len() {
+            let mut file = archive
+                .by_index(i)
+                .map_err(|e| format!("解压内置运行库条目失败: {}", e))?;
+            let Some(enclosed) = file.enclosed_name().map(|p| p.to_path_buf()) else {
+                continue;
+            };
+            let out_path = dir.join(enclosed);
+            if file.is_dir() {
+                let _ = std::fs::create_dir_all(&out_path);
+            } else {
+                if let Some(parent) = out_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let mut out_file = std::fs::File::create(&out_path)
+                    .map_err(|e| format!("写入运行库文件失败 ({}): {}", out_path.display(), e))?;
+                std::io::copy(&mut file, &mut out_file)
+                    .map_err(|e| format!("解压运行库文件失败 ({}): {}", out_path.display(), e))?;
+            }
+        }
+        Ok(Some(dir))
+    }
+    #[cfg(not(feature = "embed-scrcpy"))]
+    {
+        Ok(None)
+    }
+}
+
 /// Resolves an external tool binary (`scrcpy` or `adb`) in priority order:
 /// 1. User-configured custom path (if non-empty and exists)
 /// 2. Bundled `<exe_dir>/scrcpy/<bin>`
 /// 3. Adjacent `<exe_dir>/<bin>`
-/// 4. System PATH fallback (`bin_name`)
+/// 4. Embedded single-EXE extracted runtime `<local_data>/runtime/v5.0.1/<bin>`
+/// 5. System PATH fallback (`bin_name`)
 pub fn resolve_binary(custom_path: &str, bin_name: &str) -> PathBuf {
     let trimmed = custom_path.trim();
     if !trimmed.is_empty() {
@@ -115,11 +174,19 @@ pub fn resolve_binary(custom_path: &str, bin_name: &str) -> PathBuf {
         }
     }
 
+    let embedded = embedded_runtime_dir().join(bin_name);
+    if embedded.is_file() {
+        return embedded;
+    }
+
     PathBuf::from(bin_name)
 }
 
-/// Returns whether a resolved binary path points to the bundled scrcpy folder.
+/// Returns whether a resolved binary path points to the bundled or embedded scrcpy runtime.
 pub fn is_bundled_binary(path: &Path) -> bool {
+    if path.starts_with(embedded_runtime_dir()) {
+        return true;
+    }
     if let Some(dir) = exe_dir() {
         return path.starts_with(dir);
     }
