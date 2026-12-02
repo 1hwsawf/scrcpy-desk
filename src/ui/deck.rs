@@ -18,8 +18,7 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
     let screen = ctx.screen_rect();
     let anim = app.app_drawer_anim.clamp(0.0, 1.0);
 
-    // Collapsed height ~236px; Expanded fills from y=64 to bottom-10
-    let collapsed_h = 236.0_f32;
+    let collapsed_h = 240.0_f32;
     let expanded_h = (screen.height() - 74.0).max(420.0);
     let sheet_h = collapsed_h + (expanded_h - collapsed_h) * anim;
 
@@ -28,7 +27,7 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
         Pos2::new(screen.right() - 10.0, screen.bottom() - 10.0),
     );
 
-    egui::Area::new(egui::Id::new("immersive_bottom_sheet_v6"))
+    egui::Area::new(egui::Id::new("immersive_bottom_sheet_v7"))
         .order(Order::Middle)
         .fixed_pos(sheet_rect.min)
         .show(ctx, |ui| {
@@ -40,10 +39,10 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                 .stroke(Stroke::new(1.0_f32, p.border_strong))
                 .corner_radius(CornerRadius::same(24))
                 .shadow(p.toast_shadow)
-                .inner_margin(Margin::symmetric(14, 10))
+                .inner_margin(Margin::symmetric(16, 10))
                 .show(ui, |ui| {
-                    ui.set_min_size(sheet_rect.size() - Vec2::new(28.0, 20.0));
-                    ui.set_max_size(sheet_rect.size() - Vec2::new(28.0, 20.0));
+                    ui.set_min_size(sheet_rect.size() - Vec2::new(32.0, 20.0));
+                    ui.set_max_size(sheet_rect.size() - Vec2::new(32.0, 20.0));
 
                     render_sheet_handle(app, ui, p);
                     ui.add_space(6.0);
@@ -65,25 +64,41 @@ fn render_sheet_handle(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, p: &Palette) 
     );
 
     // Drag pill indicator
-    let pill = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 5.0), Vec2::new(38.0, 4.0));
+    let pill = Rect::from_center_size(
+        Pos2::new(rect.center().x, rect.top() + 5.0),
+        Vec2::new(38.0, 4.0),
+    );
     ui.painter()
         .rect_filled(pill, CornerRadius::same(2), p.border_strong);
 
-    let hint = if app.app_drawer_open {
-        t(lang, "⌄ 下滑收起", "⌄ Swipe down to collapse")
+    let (icon, hint) = if app.app_drawer_open {
+        (Icon::ChevronDown, t(lang, "下滑收起", "Swipe down to collapse"))
     } else {
-        t(lang, "⌃ 上滑打开应用列表", "⌃ Swipe up for App List")
+        (Icon::ChevronUp, t(lang, "上滑打开应用列表", "Swipe up for App List"))
     };
+    let ink = if resp.hovered() {
+        p.text_primary
+    } else {
+        p.text_muted
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(hint.to_string(), FontId::proportional(11.5), ink);
+    let total_w = 13.0 + 4.0 + galley.size().x;
+    let sx = rect.center().x - total_w * 0.5;
+    let cy = rect.top() + 19.0;
+    draw_icon(
+        ui.painter(),
+        Rect::from_center_size(Pos2::new(sx + 6.5, cy), Vec2::splat(13.0)),
+        icon,
+        ink,
+    );
     ui.painter().text(
-        Pos2::new(rect.center().x, rect.top() + 19.0),
-        Align2::CENTER_CENTER,
+        Pos2::new(sx + 17.0, cy),
+        Align2::LEFT_CENTER,
         hint,
-        FontId::proportional(11.0),
-        if resp.hovered() {
-            p.text_primary
-        } else {
-            p.text_muted
-        },
+        FontId::proportional(11.5),
+        ink,
     );
 
     if resp.hovered() {
@@ -92,20 +107,11 @@ fn render_sheet_handle(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, p: &Palette) 
     if resp.clicked() {
         app.app_drawer_open = !app.app_drawer_open;
     }
-    if resp.drag_stopped() {
-        let dy = resp.drag_delta().y;
-        if dy < -4.0 {
-            app.app_drawer_open = true;
-        } else if dy > 4.0 {
-            app.app_drawer_open = false;
-        }
-    }
-    // Also detect upward swipe gesture anywhere on handle while dragging
     if resp.dragged() {
         let dy = resp.drag_delta().y;
-        if !app.app_drawer_open && dy < -12.0 {
+        if !app.app_drawer_open && dy < -10.0 {
             app.app_drawer_open = true;
-        } else if app.app_drawer_open && dy > 12.0 {
+        } else if app.app_drawer_open && dy > 10.0 {
             app.app_drawer_open = false;
         }
     }
@@ -188,7 +194,6 @@ fn render_collapsed_controls(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
 
-        // Primary Launch / Stop button
         let (pr, presp) = ui.allocate_exact_size(Vec2::new(primary_w, btn_h), Sense::click());
         let (bg, border, ink, icon, label) = if is_running {
             let lbl = match fps {
@@ -272,7 +277,6 @@ fn render_collapsed_controls(
             }
         }
 
-        // Settings button (opens standalone pop-out OS window!)
         if square_action_btn(
             ui,
             p,
@@ -287,7 +291,6 @@ fn render_collapsed_controls(
             app.settings_window_open = !app.settings_window_open;
         }
 
-        // File Manager button (opens Scheme 1 slide-up File Manager sheet!)
         if square_action_btn(
             ui,
             p,
@@ -303,10 +306,11 @@ fn render_collapsed_controls(
         }
     });
 
-    ui.add_space(12.0);
+    ui.add_space(10.0);
 
-    // 3. Favorite Apps Row (WeChat, 红果免费短剧, + 添加)
-    render_favorites_row(app, ctx, ui, p, &serial, is_online);
+    // 3. Favorite Apps Row (strictly aligned with responsive cell width)
+    let (_, cell_w) = compute_grid_metrics(ui.available_width());
+    render_favorites_only_row(app, ctx, ui, p, &serial, is_online, cell_w);
 }
 
 fn square_action_btn(
@@ -347,13 +351,23 @@ fn square_action_btn(
     resp.on_hover_text(tooltip)
 }
 
-fn render_favorites_row(
+/// Computes responsive column count (4 cols on 420px portrait, 6-8+ cols on wider desktop)
+/// and uniform tile width so every section shares the EXACT same left alignment baseline!
+fn compute_grid_metrics(avail_w: f32) -> (usize, f32) {
+    let gap = 8.0_f32;
+    let cols = ((avail_w + gap) / 92.0).floor().clamp(4.0, 10.0) as usize;
+    let cell_w = ((avail_w - (cols - 1) as f32 * gap) / cols as f32).floor().max(72.0);
+    (cols, cell_w)
+}
+
+fn render_favorites_only_row(
     app: &mut ScrcpyDeskApp,
     ctx: &egui::Context,
     ui: &mut egui::Ui,
     p: &Palette,
     serial: &str,
     is_online: bool,
+    cell_w: f32,
 ) {
     let lang = app.config.language;
     let favs = app.config.pinned_tray_apps.clone();
@@ -362,13 +376,13 @@ fn render_favorites_row(
     let mut open_manage = false;
 
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().item_spacing.x = 8.0;
         for fav in favs.iter().take(4) {
             if is_online && !serial.is_empty() {
                 app.request_app_icon(serial, &fav.package);
             }
             let icon_tex = app.app_icons.get(&fav.package).cloned();
-            let resp = draw_app_tile(ui, p, &fav.name, &fav.package, icon_tex.as_ref(), 74.0);
+            let resp = draw_app_tile(ui, p, &fav.name, &fav.package, icon_tex.as_ref(), cell_w);
             if resp.clicked() && is_online {
                 launch_app = Some((fav.package.clone(), fav.name.clone()));
             }
@@ -387,37 +401,7 @@ fn render_favorites_row(
             }
         }
 
-        // "+ 添加" dashed tile
-        let (ar, aresp) = ui.allocate_exact_size(Vec2::new(74.0, 68.0), Sense::click());
-        let box_rect = Rect::from_center_size(Pos2::new(ar.center().x, ar.top() + 24.0), Vec2::splat(42.0));
-        ui.painter().rect(
-            box_rect,
-            CornerRadius::same(12),
-            if aresp.hovered() {
-                p.surface_hover
-            } else {
-                Color32::TRANSPARENT
-            },
-            Stroke::new(1.2_f32, p.border_strong),
-            StrokeKind::Inside,
-        );
-        draw_icon(
-            ui.painter(),
-            Rect::from_center_size(box_rect.center(), Vec2::splat(16.0)),
-            Icon::Plus,
-            p.text_secondary,
-        );
-        ui.painter().text(
-            Pos2::new(ar.center().x, ar.top() + 57.0),
-            Align2::CENTER_CENTER,
-            t(lang, "添加", "Add"),
-            FontId::proportional(11.0),
-            p.text_secondary,
-        );
-        if aresp.hovered() {
-            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if aresp.clicked() {
+        if draw_add_tile(ui, p, t(lang, "添加", "Add"), cell_w).clicked() {
             open_manage = true;
         }
     });
@@ -437,7 +421,10 @@ fn render_favorites_row(
     }
 }
 
-/// Full-window phone-style App Drawer (NO 用户/全部 filters; Search box shows Recent Apps & Search History!).
+/// Scheme 2 Expanded App Drawer:
+/// - Rounded search bar with vector magnifying glass + Esc support
+/// - Compact unified `常用 & 最近打开` single row (vertical divider, strict grid alignment, zero big white card)
+/// - Responsive 4~8+ column `全部应用` grid sharing the exact same left edge & cell width!
 fn render_expanded_app_drawer(
     app: &mut ScrcpyDeskApp,
     ctx: &egui::Context,
@@ -451,7 +438,20 @@ fn render_expanded_app_drawer(
         .is_some_and(|d| d.state == DeviceState::Online);
     let serial = selected.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
 
-    // 1. Rounded Search Bar
+    // Esc clears search or collapses drawer
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        && app.app_context_menu.is_none()
+        && !app.managing_favorites
+        && app.editing_app_override.is_none()
+    {
+        if !app.app_search_filter.is_empty() {
+            app.app_search_filter.clear();
+        } else {
+            app.app_drawer_open = false;
+        }
+    }
+
+    // 1. Rounded Search Bar with crisp vector Search icon (zero tofu!)
     let search_frame = Frame::new()
         .fill(p.surface)
         .stroke(Stroke::new(
@@ -470,20 +470,33 @@ fn render_expanded_app_drawer(
 
     search_frame.show(ui, |ui| {
         ui.horizontal(|ui| {
+            let (ir, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+            draw_icon(ui.painter(), ir, Icon::Search, p.text_muted);
+
             let te = ui.add(
                 egui::TextEdit::singleline(&mut app.app_search_filter)
                     .frame(false)
-                    .desired_width(ui.available_width() - 28.0)
-                    .hint_text(t(lang, "搜索应用（点击查看最近打开）", "Search apps...")),
+                    .desired_width((ui.available_width() - 28.0).max(80.0))
+                    .hint_text(t(lang, "搜索应用（按名称或包名）", "Search apps by name or package")),
             );
-            if te.gained_focus() {
-                app.app_search_focused = true;
-            }
+            app.app_search_focused = te.has_focus();
             if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 record_term = Some(app.app_search_filter.clone());
             }
-            if !app.app_search_filter.is_empty() && ui.small_button("×").clicked() {
-                clear_search = true;
+            if !app.app_search_filter.is_empty() {
+                let (cr, cresp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                draw_icon(
+                    ui.painter(),
+                    Rect::from_center_size(cr.center(), Vec2::splat(12.0)),
+                    Icon::Close,
+                    if cresp.hovered() { p.text_primary } else { p.text_muted },
+                );
+                if cresp.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if cresp.clicked() {
+                    clear_search = true;
+                }
             }
         });
     });
@@ -498,110 +511,8 @@ fn render_expanded_app_drawer(
 
     ui.add_space(10.0);
 
-    // 2. When Search is focused & empty -> show Recent Opened Apps + Search History chips!
+    // 2. Scrollable Scheme 2 Layout (Unified Responsive Grid Alignment!)
     let query = app.app_search_filter.trim().to_lowercase();
-    if app.app_search_focused && query.is_empty() && (!app.config.recent_apps.is_empty() || !app.config.search_history.is_empty()) {
-        Frame::new()
-            .fill(p.surface)
-            .stroke(Stroke::new(1.0_f32, p.border))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::symmetric(12, 10))
-            .show(ui, |ui| {
-                let recents = app.config.recent_apps.clone();
-                if !recents.is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(t(lang, "最近打开", "Recently Opened"))
-                                .size(11.5)
-                                .strong()
-                                .color(p.text_secondary),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button(t(lang, "清除", "Clear")).clicked() {
-                                app.config.recent_apps.clear();
-                                app.save_config();
-                            }
-                        });
-                    });
-                    ui.add_space(6.0);
-                    let mut launch_recent: Option<(String, String)> = None;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                        for rec in recents.iter().take(4) {
-                            let tex = app.app_icons.get(&rec.package).cloned();
-                            let r = draw_app_tile(ui, p, &rec.name, &rec.package, tex.as_ref(), 74.0);
-                            if r.clicked() && is_online {
-                                launch_recent = Some((rec.package.clone(), rec.name.clone()));
-                            }
-                        }
-                    });
-                    if let Some((pkg, name)) = launch_recent {
-                        app.start_app_session(&serial, LaunchMode::VirtualDisplay, Some((&pkg, &name)), false);
-                    }
-                }
-
-                let hist = app.config.search_history.clone();
-                if !hist.is_empty() {
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(t(lang, "搜索历史", "Search History"))
-                            .size(11.5)
-                            .strong()
-                            .color(p.text_secondary),
-                    );
-                    ui.add_space(4.0);
-                    let mut pick_term: Option<String> = None;
-                    let mut remove_term: Option<String> = None;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                        for h in &hist {
-                            Frame::new()
-                                .fill(p.surface_subtle)
-                                .stroke(Stroke::new(1.0_f32, p.border))
-                                .corner_radius(CornerRadius::same(12))
-                                .inner_margin(Margin::symmetric(8, 3))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        if ui
-                                            .add(
-                                                egui::Label::new(
-                                                    RichText::new(h).size(11.5).color(p.text_primary),
-                                                )
-                                                .sense(Sense::click()),
-                                            )
-                                            .clicked()
-                                        {
-                                            pick_term = Some(h.clone());
-                                        }
-                                        if ui
-                                            .add(
-                                                egui::Label::new(
-                                                    RichText::new("×").size(11.5).color(p.text_muted),
-                                                )
-                                                .sense(Sense::click()),
-                                            )
-                                            .clicked()
-                                        {
-                                            remove_term = Some(h.clone());
-                                        }
-                                    });
-                                });
-                        }
-                    });
-                    if let Some(term) = pick_term {
-                        app.app_search_filter = term;
-                    }
-                    if let Some(rem) = remove_term {
-                        app.config.search_history.retain(|x| x != &rem);
-                        app.save_config();
-                    }
-                }
-            });
-        ui.add_space(10.0);
-    }
-
-    // 3. Scrollable Favorites + 4-Column Phone-Style App Grid
     let all_apps = app.device_apps.get(&serial).cloned().unwrap_or_default();
     let filtered: Vec<AndroidAppInfo> = all_apps
         .into_iter()
@@ -614,29 +525,159 @@ fn render_expanded_app_drawer(
 
     let mut launch_app: Option<(String, String)> = None;
     let mut open_ctx: Option<(Pos2, AndroidAppInfo)> = None;
+    let mut open_manage = false;
 
     egui::ScrollArea::vertical()
+        .id_salt("app_drawer_scroll_v7")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            let avail_w = ui.available_width();
+            let (cols, cell_w) = compute_grid_metrics(avail_w);
+
+            // Scheme 2: Merged `常用 & 最近打开` compact single row on the EXACT same grid baseline!
             if query.is_empty() {
-                ui.label(
-                    RichText::new(t(lang, "常用", "Favorites"))
-                        .size(11.5)
-                        .strong()
-                        .color(p.text_secondary),
-                );
+                let favs = app.config.pinned_tray_apps.clone();
+                let recents: Vec<_> = app
+                    .config
+                    .recent_apps
+                    .iter()
+                    .filter(|r| !favs.iter().any(|f| f.package == r.package))
+                    .cloned()
+                    .collect();
+
+                ui.horizontal(|ui| {
+                    let heading = if recents.is_empty() {
+                        t(lang, "常用应用", "Favorites")
+                    } else {
+                        t(lang, "常用 & 最近打开", "Favorites & Recent")
+                    };
+                    ui.label(
+                        RichText::new(heading)
+                            .size(12.0)
+                            .strong()
+                            .color(p.text_secondary),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mresp = ui.add(
+                            egui::Label::new(
+                                RichText::new(t(lang, "管理", "Manage"))
+                                    .size(11.5)
+                                    .color(p.accent_text),
+                            )
+                            .sense(Sense::click()),
+                        );
+                        if mresp.hovered() {
+                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if mresp.clicked() {
+                            open_manage = true;
+                        }
+                    });
+                });
                 ui.add_space(6.0);
-                render_favorites_row(app, ctx, ui, p, &serial, is_online);
-                ui.add_space(12.0);
+
+                // Place Favorites + "+ 添加" + [vertical divider] + Recent apps inside one clean horizontal row
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let max_favs = if recents.is_empty() {
+                        cols.saturating_sub(1).max(1)
+                    } else {
+                        (cols / 2).max(2)
+                    };
+                    let mut slots_used = 0usize;
+
+                    for fav in favs.iter().take(max_favs) {
+                        if is_online && !serial.is_empty() {
+                            app.request_app_icon(&serial, &fav.package);
+                        }
+                        let tex = app.app_icons.get(&fav.package).cloned();
+                        let resp =
+                            draw_app_tile(ui, p, &fav.name, &fav.package, tex.as_ref(), cell_w);
+                        if resp.clicked() && is_online {
+                            launch_app = Some((fav.package.clone(), fav.name.clone()));
+                        }
+                        if resp.secondary_clicked() {
+                            let pos = ctx
+                                .pointer_interact_pos()
+                                .unwrap_or(Pos2::new(resp.rect.center().x, resp.rect.bottom()));
+                            open_ctx = Some((
+                                pos,
+                                AndroidAppInfo {
+                                    name: fav.name.clone(),
+                                    package: fav.package.clone(),
+                                    is_system: false,
+                                },
+                            ));
+                        }
+                        slots_used += 1;
+                    }
+
+                    if slots_used < cols {
+                        if draw_add_tile(ui, p, t(lang, "添加", "Add"), cell_w).clicked() {
+                            open_manage = true;
+                        }
+                        slots_used += 1;
+                    }
+
+                    let remaining = cols.saturating_sub(slots_used);
+                    if !recents.is_empty() && remaining >= 2 {
+                        // Crisp vertical divider occupying a compact slot
+                        let (dr, _) = ui.allocate_exact_size(Vec2::new(10.0, 74.0), Sense::hover());
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(dr.center().x, dr.top() + 10.0),
+                                Pos2::new(dr.center().x, dr.top() + 56.0),
+                            ],
+                            Stroke::new(1.0_f32, p.border_strong),
+                        );
+                        for rec in recents.iter().take(remaining) {
+                            if is_online && !serial.is_empty() {
+                                app.request_app_icon(&serial, &rec.package);
+                            }
+                            let tex = app.app_icons.get(&rec.package).cloned();
+                            let resp =
+                                draw_app_tile(ui, p, &rec.name, &rec.package, tex.as_ref(), cell_w);
+                            if resp.clicked() && is_online {
+                                launch_app = Some((rec.package.clone(), rec.name.clone()));
+                            }
+                            if resp.secondary_clicked() {
+                                let pos = ctx
+                                    .pointer_interact_pos()
+                                    .unwrap_or(Pos2::new(resp.rect.center().x, resp.rect.bottom()));
+                                open_ctx = Some((
+                                    pos,
+                                    AndroidAppInfo {
+                                        name: rec.name.clone(),
+                                        package: rec.package.clone(),
+                                        is_system: false,
+                                    },
+                                ));
+                            }
+                        }
+                    }
+                });
+
+                ui.add_space(6.0);
+                let (sep_r, _) =
+                    ui.allocate_exact_size(Vec2::new(avail_w, 1.0), Sense::hover());
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(sep_r.left(), sep_r.center().y),
+                        Pos2::new(sep_r.right(), sep_r.center().y),
+                    ],
+                    Stroke::new(1.0_f32, p.border),
+                );
+                ui.add_space(8.0);
             }
 
+            // All Apps header + Responsive Grid (same cols, same cell_w, same left edge!)
             ui.label(
                 RichText::new(format!(
                     "{} · {}",
                     t(lang, "全部应用", "All Apps"),
                     filtered.len()
                 ))
-                .size(11.5)
+                .size(12.0)
                 .strong()
                 .color(p.text_secondary),
             );
@@ -655,11 +696,9 @@ fn render_expanded_app_drawer(
                         .color(p.text_muted),
                 );
             } else {
-                let cols = 4usize;
-                let cell_w = ((ui.available_width() - 18.0) / cols as f32).max(70.0);
                 for chunk in filtered.chunks(cols) {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.spacing_mut().item_spacing.x = 8.0;
                         for info in chunk {
                             if is_online && !serial.is_empty() {
                                 app.request_app_icon(&serial, &info.package);
@@ -687,7 +726,7 @@ fn render_expanded_app_drawer(
                             }
                         }
                     });
-                    ui.add_space(10.0);
+                    ui.add_space(8.0);
                 }
             }
         });
@@ -700,9 +739,52 @@ fn render_expanded_app_drawer(
         app.app_context_menu = Some((pos, serial, info));
         app.context_menu_opened_at = Instant::now();
     }
+    if open_manage {
+        app.managing_favorites = true;
+        app.replacing_favorite_slot = None;
+        app.fav_search_filter.clear();
+    }
 }
 
-/// Draws a single phone-style app tile (44x44 rounded icon + truncated Chinese label).
+fn draw_add_tile(ui: &mut egui::Ui, p: &Palette, label: &str, width: f32) -> egui::Response {
+    let (ar, aresp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click());
+    let box_rect = Rect::from_center_size(
+        Pos2::new(ar.center().x, ar.top() + 27.0),
+        Vec2::splat(44.0),
+    );
+    ui.painter().rect(
+        box_rect,
+        CornerRadius::same(13),
+        if aresp.hovered() {
+            p.surface_hover
+        } else {
+            Color32::TRANSPARENT
+        },
+        Stroke::new(1.2_f32, p.border_strong),
+        StrokeKind::Inside,
+    );
+    draw_icon(
+        ui.painter(),
+        Rect::from_center_size(box_rect.center(), Vec2::splat(16.0)),
+        Icon::Plus,
+        p.text_secondary,
+    );
+    ui.painter().text(
+        Pos2::new(ar.center().x, ar.top() + 62.0),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(11.5),
+        p.text_secondary,
+    );
+    if aresp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    aresp
+}
+
+/// Draws a crisp app icon tile:
+/// - 44×44 rounded icon with subtle 1px border + soft shadow (keeps white icons like Grok/Chrome visible!)
+/// - Full 2-line wrapped label using actual pixel width (never cuts `ChatGPT`/`Discord`/`Moonlight`!)
 fn draw_app_tile(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -711,7 +793,7 @@ fn draw_app_tile(
     tex: Option<&egui::TextureHandle>,
     width: f32,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 68.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click());
     if resp.hovered() {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(12), p.surface_hover);
@@ -719,19 +801,38 @@ fn draw_app_tile(
     }
 
     let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.top() + 24.0),
-        Vec2::splat(42.0),
+        Pos2::new(rect.center().x, rect.top() + 27.0),
+        Vec2::splat(44.0),
     );
+
+    // Subtle soft shadow underneath every icon so white icons pop cleanly on Light backgrounds
+    let shadow_col = if p.is_dark {
+        Color32::from_rgba_unmultiplied(0, 0, 0, 75)
+    } else {
+        Color32::from_rgba_unmultiplied(15, 23, 42, 24)
+    };
+    ui.painter().rect_filled(
+        icon_rect.translate(Vec2::new(0.0, 1.5)),
+        CornerRadius::same(13),
+        shadow_col,
+    );
+
     if let Some(t_handle) = tex {
+        // Soft neutral plate behind transparent/white icons
+        ui.painter().rect_filled(
+            icon_rect,
+            CornerRadius::same(13),
+            if p.is_dark { p.surface_subtle } else { Color32::WHITE },
+        );
         ui.painter().image(
             t_handle.id(),
-            icon_rect,
+            icon_rect.shrink(1.0),
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
             Color32::WHITE,
         );
     } else {
         let bg = app_fallback_color(package);
-        ui.painter().rect_filled(icon_rect, CornerRadius::same(12), bg);
+        ui.painter().rect_filled(icon_rect, CornerRadius::same(13), bg);
         let initial = name.chars().next().unwrap_or('A').to_string();
         ui.painter().text(
             icon_rect.center(),
@@ -742,18 +843,32 @@ fn draw_app_tile(
         );
     }
 
-    let short: String = if name.chars().count() > 6 {
-        format!("{}…", name.chars().take(5).collect::<String>())
+    // Subtle 1px border around every icon (makes Grok/Gemini/Chrome crisp in Light & Dark modes)
+    let icon_border = if p.is_dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 32)
     } else {
-        name.to_string()
+        Color32::from_rgba_unmultiplied(15, 23, 42, 28)
     };
-    ui.painter().text(
-        Pos2::new(rect.center().x, rect.top() + 57.0),
-        Align2::CENTER_CENTER,
-        &short,
-        FontId::proportional(11.0),
-        p.text_primary,
+    ui.painter().rect_stroke(
+        icon_rect,
+        CornerRadius::same(13),
+        Stroke::new(1.0_f32, icon_border),
+        StrokeKind::Inside,
     );
+
+    // Wrapped 2-line label using full tile width (no aggressive 6-char truncation!)
+    let mut job = egui::text::LayoutJob::simple(
+        name.to_string(),
+        FontId::proportional(11.5),
+        p.text_primary,
+        (width - 4.0).max(52.0),
+    );
+    job.halign = egui::Align::Center;
+    job.wrap.max_rows = 2;
+    job.wrap.break_anywhere = true;
+    let galley = ui.painter().layout_job(job);
+    ui.painter()
+        .galley(Pos2::new(rect.center().x, rect.top() + 54.0), galley, p.text_primary);
 
     resp.on_hover_text(format!("{}\n{}", name, package))
 }
@@ -775,7 +890,9 @@ fn app_fallback_color(pkg: &str) -> Color32 {
         Color32::from_rgb(0xD9, 0x77, 0x06),
         Color32::from_rgb(0xE1, 0x1D, 0x48),
     ];
-    let hash: usize = pkg.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+    let hash: usize = pkg
+        .bytes()
+        .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
     palette[hash % palette.len()]
 }
 
@@ -886,10 +1003,13 @@ pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
         .fixed_size(Vec2::new(360.0, 320.0))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(t(lang, "默认宽×高", "Width × Height"));
-                ui.add(egui::DragValue::new(&mut ov.width).range(240..=3840));
+                ui.label(t(lang, "分辨率 (宽×高)", "Resolution (W × H)"));
+                ui.add(egui::DragValue::new(&mut ov.width).range(240..=3840).speed(4));
                 ui.label("×");
-                ui.add(egui::DragValue::new(&mut ov.height).range(240..=3840));
+                ui.add(egui::DragValue::new(&mut ov.height).range(240..=3840).speed(4));
+                if ui.small_button(t(lang, "互换", "Swap")).clicked() {
+                    std::mem::swap(&mut ov.width, &mut ov.height);
+                }
             });
             ui.horizontal(|ui| {
                 ui.label("DPI");
@@ -911,8 +1031,15 @@ pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
                     reset = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if studio_button(ui, p, t(lang, "保存", "Save"), Some(Icon::Check), ButtonVariant::Primary, true)
-                        .clicked()
+                    if studio_button(
+                        ui,
+                        p,
+                        t(lang, "保存", "Save"),
+                        Some(Icon::Check),
+                        ButtonVariant::Primary,
+                        true,
+                    )
+                    .clicked()
                     {
                         save = true;
                     }

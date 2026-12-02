@@ -1,15 +1,14 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Stdio};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use crate::adb::{self, make_silent_command, sanitize_filename};
+use crate::adb::{self, make_silent_command};
 use crate::config::{
-    CameraOptions, LaunchMode, MirrorOptions, PerAppOverride, SavedWindowRect,
-    VirtualDisplayOptions,
+    CameraOptions, LaunchMode, MirrorOptions, PerAppOverride, VirtualDisplayOptions,
 };
 use crate::system;
 
@@ -41,7 +40,17 @@ impl ProcessHandle {
         }
     }
 
-    fn kill_and_wait(&mut self) {
+    /// Gracefully sends WM_CLOSE to let scrcpy cleanly release Android audio, then falls back to kill.
+    fn close_gracefully_then_kill(&mut self) {
+        if system::close_process_window_gracefully(self.pid()) {
+            let deadline = Instant::now() + std::time::Duration::from_millis(450);
+            while Instant::now() < deadline {
+                if self.try_wait().is_some() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
         match self {
             Self::Std(c) => {
                 let _ = c.kill();
@@ -68,12 +77,8 @@ pub struct MirrorSession {
     pub serial: String,
     pub device_name: String,
     pub mode: LaunchMode,
-    pub app_package: Option<String>,
     pub has_audio: bool,
-    pub recording_path: Option<PathBuf>,
-    pub started_at: Instant,
     pub last_error: Arc<Mutex<Option<String>>>,
-    pub last_known_rect: Option<SavedWindowRect>,
     proc: ProcessHandle,
 }
 
@@ -81,16 +86,12 @@ pub struct ExitedSession {
     pub serial: String,
     pub device_name: String,
     pub mode: LaunchMode,
-    pub app_package: Option<String>,
-    pub last_known_rect: Option<SavedWindowRect>,
-    pub recording_path: Option<PathBuf>,
     pub success: bool,
     pub code: Option<i32>,
     pub last_error: Option<String>,
 }
 
 pub struct StartSessionResult {
-    pub recording_path: Option<PathBuf>,
     pub cmd_preview: String,
     pub audio_suppressed: bool,
 }
@@ -112,26 +113,10 @@ impl ScrcpyManager {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn running_mode(&self, serial: &str) -> Option<LaunchMode> {
-        self.sessions
-            .values()
-            .find(|s| s.serial == serial)
-            .map(|s| s.mode)
-    }
-
-    #[allow(dead_code)]
-    pub fn is_recording(&self, serial: &str) -> bool {
-        self.sessions
-            .values()
-            .any(|s| s.serial == serial && s.recording_path.is_some())
-    }
-
     pub fn active_count(&self) -> usize {
         self.sessions.len()
     }
 
-    #[allow(dead_code)]
     pub fn active_count_for(&self, serial: &str) -> usize {
         self.sessions.values().filter(|s| s.serial == serial).count()
     }
@@ -140,36 +125,6 @@ impl ScrcpyManager {
         self.sessions
             .values()
             .any(|s| s.serial == serial && s.has_audio)
-    }
-
-    #[allow(dead_code)]
-    pub fn session_duration_secs(&self, serial: &str) -> Option<u64> {
-        self.sessions
-            .values()
-            .find(|s| s.serial == serial)
-            .map(|s| s.started_at.elapsed().as_secs())
-    }
-
-    /// Samples visible window `(x, y, width, height)` for all running Virtual Display sessions
-    /// so any resize or move by the user is remembered for next launch.
-    pub fn poll_window_rects(&mut self) -> Vec<(Option<String>, SavedWindowRect)> {
-        let mut updated = Vec::new();
-        for session in self.sessions.values_mut() {
-            if session.mode != LaunchMode::VirtualDisplay {
-                continue;
-            }
-            // Wait ~1.2s after launch so SDL window finishes initial sizing
-            if session.started_at.elapsed().as_millis() < 1200 {
-                continue;
-            }
-            if let Some(rect) = system::find_process_window_rect(session.proc.pid()) {
-                if rect.is_valid() && session.last_known_rect != Some(rect) {
-                    session.last_known_rect = Some(rect);
-                    updated.push((session.app_package.clone(), rect));
-                }
-            }
-        }
-        updated
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -185,8 +140,6 @@ impl ScrcpyManager {
         camera_options: &CameraOptions,
         app_override: Option<&PerAppOverride>,
         start_app_override: Option<(&str, &str)>,
-        saved_rect: Option<SavedWindowRect>,
-        record_dir: Option<&Path>,
         event_tx: Sender<ScrcpyEvent>,
     ) -> Result<StartSessionResult, String> {
         let session_key = if mode == LaunchMode::Camera {
@@ -219,26 +172,6 @@ impl ScrcpyManager {
             mode != LaunchMode::Camera && wants_audio && self.has_audio_session_for(serial);
         let effective_has_audio = wants_audio && !audio_suppressed;
 
-        let recording_path = if let Some(dir) = record_dir {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("无法创建录屏目录: {}", e))?;
-            let ext = if options.record_format == "mkv" {
-                "mkv"
-            } else {
-                "mp4"
-            };
-            let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
-            let prefix = match mode {
-                LaunchMode::VirtualDisplay => "vdisplay",
-                LaunchMode::Camera => "camera",
-                LaunchMode::Physical => "record",
-            };
-            let file = format!("{}_{}_{}.{}", prefix, sanitize_filename(device_name), ts, ext);
-            Some(dir.join(file))
-        } else {
-            None
-        };
-
         let args = build_scrcpy_args(
             serial,
             device_name,
@@ -248,15 +181,11 @@ impl ScrcpyManager {
             camera_options,
             app_override,
             start_app_override,
-            saved_rect,
-            recording_path.as_deref(),
             audio_suppressed,
         );
         let cmd_preview = format_args_line(scrcpy_path, &args);
         let last_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
-        // On Windows, spawn via hidden ConPTY so scrcpy's un-flushed `fprintf(stdout, "INFO: %u fps\n")`
-        // streams line-by-line in real time instead of sitting in a 4KB C stdio pipe buffer!
         #[cfg(windows)]
         let proc_handle = match conpty::spawn_scrcpy_conpty(
             scrcpy_path,
@@ -293,53 +222,44 @@ impl ScrcpyManager {
                 serial: serial.to_string(),
                 device_name: device_name.to_string(),
                 mode,
-                app_package: start_app_override.map(|(pkg, _)| pkg.to_string()),
                 has_audio: effective_has_audio,
-                recording_path: recording_path.clone(),
-                started_at: Instant::now(),
                 last_error,
-                last_known_rect: saved_rect,
                 proc: proc_handle,
             },
         );
 
         Ok(StartSessionResult {
-            recording_path,
             cmd_preview,
             audio_suppressed,
         })
     }
 
-    /// Stops all sessions associated with `serial`, returning any final captured window rects.
-    pub fn stop_mirror(
-        &mut self,
-        serial: &str,
-    ) -> (
-        Option<(LaunchMode, Option<PathBuf>)>,
-        Vec<(Option<String>, SavedWindowRect)>,
-    ) {
+    /// Stops all sessions for `serial` cleanly: pauses Android media first + sends WM_CLOSE
+    /// so the phone speaker does not emit a brief sound burst upon disconnect!
+    pub fn stop_mirror(&mut self, adb_path: &Path, serial: &str) -> Option<LaunchMode> {
         let matching: Vec<String> = self
             .sessions
             .iter()
             .filter(|(_, s)| s.serial == serial)
             .map(|(k, _)| k.clone())
             .collect();
+        if matching.is_empty() {
+            return None;
+        }
+        let had_audio = self.has_audio_session_for(serial);
+        if had_audio && !serial.is_empty() {
+            let _ = make_silent_command(adb_path)
+                .args(["-s", serial, "shell", "input", "keyevent", "KEYCODE_MEDIA_PAUSE"])
+                .output();
+        }
         let mut last = None;
-        let mut rects = Vec::new();
         for key in matching {
             if let Some(mut session) = self.sessions.remove(&key) {
-                if session.mode == LaunchMode::VirtualDisplay {
-                    if let Some(r) = system::find_process_window_rect(session.proc.pid())
-                        .or(session.last_known_rect)
-                    {
-                        rects.push((session.app_package.clone(), r));
-                    }
-                }
-                session.proc.kill_and_wait();
-                last = Some((session.mode, session.recording_path));
+                session.proc.close_gracefully_then_kill();
+                last = Some(session.mode);
             }
         }
-        (last, rects)
+        last
     }
 
     pub fn is_any_running_for(&self, serial: &str) -> bool {
@@ -350,7 +270,7 @@ impl ScrcpyManager {
         let keys: Vec<String> = self.sessions.keys().cloned().collect();
         for key in keys {
             if let Some(mut session) = self.sessions.remove(&key) {
-                session.proc.kill_and_wait();
+                session.proc.close_gracefully_then_kill();
             }
         }
     }
@@ -367,9 +287,6 @@ impl ScrcpyManager {
                             serial: removed.serial,
                             device_name: removed.device_name,
                             mode: removed.mode,
-                            app_package: removed.app_package,
-                            last_known_rect: removed.last_known_rect,
-                            recording_path: removed.recording_path,
                             success,
                             code,
                             last_error: last_err,
@@ -916,8 +833,6 @@ pub fn build_scrcpy_args(
     camera: &CameraOptions,
     app_override: Option<&PerAppOverride>,
     start_app_override: Option<(&str, &str)>,
-    saved_rect: Option<SavedWindowRect>,
-    record_path: Option<&Path>,
     force_no_audio: bool,
 ) -> Vec<String> {
     let mut args = Vec::new();
@@ -948,6 +863,7 @@ pub fn build_scrcpy_args(
         if !options.render_driver.is_empty() && options.render_driver != "auto" {
             args.push(format!("--render-driver={}", options.render_driver));
         }
+        args.push("--render-fit=letterbox".to_string());
         if camera.enable_mic && !force_no_audio {
             args.push("--audio-source=mic".to_string());
             if !options.audio_codec.is_empty() && options.audio_codec != "opus" {
@@ -969,10 +885,6 @@ pub fn build_scrcpy_args(
             args.push("--window-title".to_string());
             args.push(format!("{} [{}]", device_name, camera.facing_label()));
         }
-        if let Some(rec) = record_path {
-            args.push("--record".to_string());
-            args.push(rec.to_string_lossy().to_string());
-        }
         return args;
     }
 
@@ -992,9 +904,9 @@ pub fn build_scrcpy_args(
 
     if mode == LaunchMode::VirtualDisplay {
         let vd_spec = if let Some(ov) = app_override {
-            ov.vd_spec(saved_rect)
+            ov.vd_spec()
         } else {
-            vd.scrcpy_spec_with_rect(saved_rect)
+            vd.scrcpy_spec()
         };
         if let Some(spec) = vd_spec {
             args.push(format!("--new-display={}", spec));
@@ -1003,16 +915,6 @@ pub fn build_scrcpy_args(
         }
         if eff_flex {
             args.push("--flex-display".to_string());
-        }
-        // Restore remembered window position (and size when not using --flex-display,
-        // since scrcpy CLI forbids --window-width/--window-height together with --flex-display!)
-        if let Some(rect) = saved_rect.filter(|r| r.is_valid()) {
-            args.push(format!("--window-x={}", rect.x));
-            args.push(format!("--window-y={}", rect.y));
-            if !eff_flex {
-                args.push(format!("--window-width={}", rect.width));
-                args.push(format!("--window-height={}", rect.height));
-            }
         }
         if vd.ime_local {
             args.push("--display-ime-policy=local".to_string());
@@ -1027,6 +929,9 @@ pub fn build_scrcpy_args(
             args.push("--keep-active".to_string());
         }
     }
+
+    // Always scale proportionally without stretching (even when --flex-display is active and app rotates to landscape!)
+    args.push("--render-fit=letterbox".to_string());
 
     let start_pkg = start_app_override
         .map(|(pkg, _)| pkg.trim())
@@ -1058,16 +963,9 @@ pub fn build_scrcpy_args(
         if !options.video_codec.is_empty() && options.video_codec != "h264" {
             args.push(format!("--video-codec={}", options.video_codec));
         }
-        if !options.hwdec.is_empty() && options.hwdec != "auto" {
-            args.push(format!("--hwdec={}", options.hwdec));
-        }
         if !options.render_driver.is_empty() && options.render_driver != "auto" {
             args.push(format!("--render-driver={}", options.render_driver));
         }
-        if options.video_buffer_ms > 0 {
-            args.push(format!("--video-buffer={}", options.video_buffer_ms));
-        }
-        // Only apply manual orientation in Physical mode so Virtual Display apps auto-orient cleanly!
         if mode == LaunchMode::Physical
             && !options.orientation.is_empty()
             && options.orientation != "auto"
@@ -1141,11 +1039,6 @@ pub fn build_scrcpy_args(
         args.push(title);
     }
 
-    if let Some(rec) = record_path {
-        args.push("--record".to_string());
-        args.push(rec.to_string_lossy().to_string());
-    }
-
     args
 }
 
@@ -1178,8 +1071,6 @@ pub fn format_command_preview(
         options,
         vd,
         camera,
-        None,
-        None,
         None,
         None,
         false,
@@ -1216,15 +1107,15 @@ List of apps:
     }
 
     #[test]
-    fn vd_uses_460x960_190dpi_and_restores_window_position_without_flex_conflict() {
+    fn vd_uses_460x960_190dpi_letterbox_and_per_app_custom_override() {
         let opts = MirrorOptions::default();
         let vd = VirtualDisplayOptions::default();
         let cam = CameraOptions::default();
-        let saved = SavedWindowRect {
-            x: 300,
-            y: 120,
-            width: 500,
-            height: 1020,
+        let ov = PerAppOverride {
+            width: 540,
+            height: 1080,
+            dpi: 220,
+            ..PerAppOverride::default()
         };
         let args = build_scrcpy_args(
             "DEV1",
@@ -1233,19 +1124,13 @@ List of apps:
             &opts,
             &vd,
             &cam,
-            None,
+            Some(&ov),
             Some(("com.tencent.mm", "微信")),
-            Some(saved),
-            None,
             true,
         );
-        assert!(args.contains(&"--new-display=500x1020/190".to_string()));
+        assert!(args.contains(&"--new-display=540x1080/220".to_string()));
         assert!(args.contains(&"--flex-display".to_string()));
-        assert!(args.contains(&"--window-x=300".to_string()));
-        assert!(args.contains(&"--window-y=120".to_string()));
-        // Must NOT pass --window-width/--window-height when --flex-display is set!
-        assert!(!args.iter().any(|a| a.starts_with("--window-width")));
-        assert!(!args.iter().any(|a| a.starts_with("--window-height")));
+        assert!(args.contains(&"--render-fit=letterbox".to_string()));
         assert!(args.contains(&"--no-audio".to_string()));
         assert!(args.contains(&"--no-vd-system-decorations".to_string()));
         assert!(args.contains(&"--print-fps".to_string()));

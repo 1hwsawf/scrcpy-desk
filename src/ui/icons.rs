@@ -45,6 +45,10 @@ pub enum Icon {
     GridView,
     ListView,
     Mic,
+    ChevronDown,
+    ChevronUp,
+    Search,
+    Bolt,
 }
 
 /// Draws a crisp Lucide-style anti-aliased vector icon scaled cleanly into `rect`.
@@ -357,6 +361,22 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32
             draw_arc(painter, pt(12.0, 11.5), s * 0.27, 0.0, PI, stroke);
             painter.line_segment([pt(12.0, 18.0), pt(12.0, 21.0)], stroke);
             painter.line_segment([pt(8.5, 21.0), pt(15.5, 21.0)], stroke);
+        }
+        Icon::ChevronDown => {
+            painter.add(Shape::line(vec![pt(6.0, 9.0), pt(12.0, 15.0), pt(18.0, 9.0)], stroke));
+        }
+        Icon::ChevronUp => {
+            painter.add(Shape::line(vec![pt(6.0, 15.0), pt(12.0, 9.0), pt(18.0, 15.0)], stroke));
+        }
+        Icon::Search => {
+            painter.circle_stroke(pt(10.8, 10.8), s * 0.27, stroke);
+            painter.line_segment([pt(15.6, 15.6), pt(20.2, 20.2)], stroke);
+        }
+        Icon::Bolt => {
+            painter.add(Shape::line(
+                vec![pt(13.5, 3.0), pt(6.5, 13.0), pt(12.0, 13.0), pt(10.5, 21.0), pt(17.5, 11.0), pt(12.0, 11.0)],
+                stroke,
+            ));
         }
     }
 }

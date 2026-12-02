@@ -181,7 +181,6 @@ pub struct ScrcpyDeskApp {
     pub is_refreshing: bool,
     pub busy_label: Option<String>,
     pub last_refresh: Instant,
-    last_rect_poll: Instant,
     auto_wifi_attempted: HashSet<String>,
 
     // Live 10s screen preview state (with silent black-screen guard)
@@ -329,7 +328,6 @@ impl ScrcpyDeskApp {
             is_refreshing: false,
             busy_label: None,
             last_refresh: now - Duration::from_secs(600),
-            last_rect_poll: now,
             auto_wifi_attempted: HashSet::new(),
             preview_textures: HashMap::new(),
             last_preview_fetch: now - Duration::from_secs(60),
@@ -1386,8 +1384,8 @@ impl ScrcpyDeskApp {
         });
     }
 
-    pub fn start_session(&mut self, serial: &str, mode: LaunchMode, record: bool) {
-        self.start_app_session(serial, mode, None, record);
+    pub fn start_session(&mut self, serial: &str, mode: LaunchMode, _record: bool) {
+        self.start_app_session(serial, mode, None, false);
     }
 
     pub fn start_app_session(
@@ -1395,7 +1393,7 @@ impl ScrcpyDeskApp {
         serial: &str,
         mode: LaunchMode,
         app_target: Option<(&str, &str)>,
-        record: bool,
+        _record: bool,
     ) {
         let Some(dev) = self.devices.iter().find(|d| d.serial == serial).cloned() else {
             return;
@@ -1433,20 +1431,9 @@ impl ScrcpyDeskApp {
 
         let scrcpy_path = self.config.resolved_scrcpy_path();
         let adb_path = self.config.resolved_adb_path();
-        let record_dir = if record {
-            Some(self.config.resolved_capture_dir())
-        } else {
-            None
-        };
         let per_app_ov = app_target
             .and_then(|(pkg, _)| self.config.app_overrides.get(pkg))
             .cloned();
-        let saved_rect = if mode == LaunchMode::VirtualDisplay {
-            self.config
-                .saved_rect_for(app_target.map(|(pkg, _)| pkg))
-        } else {
-            None
-        };
 
         let (ev_tx, ev_rx) = mpsc::channel();
         let bg_tx = self.tx.clone();
@@ -1469,22 +1456,11 @@ impl ScrcpyDeskApp {
             &self.config.camera,
             per_app_ov.as_ref(),
             app_target,
-            saved_rect,
-            record_dir.as_deref(),
             ev_tx,
         ) {
             Ok(started) => {
                 self.push_log(LogLevel::Info, "命令", started.cmd_preview);
-                let mut msg = if let Some(p) = started.recording_path {
-                    format!(
-                        "已启动 {} {}并录屏 → {}",
-                        name,
-                        mode_label,
-                        p.file_name().unwrap_or_default().to_string_lossy()
-                    )
-                } else {
-                    format!("已启动 {} {}", name, mode_label)
-                };
+                let mut msg = format!("已启动 {} {}", name, mode_label);
                 if started.audio_suppressed {
                     msg.push_str("（已自动静音副窗防重音）");
                 }
@@ -1505,7 +1481,6 @@ impl ScrcpyDeskApp {
         let dev_name = self.device_display_name(&dev);
         let scrcpy_path = self.config.resolved_scrcpy_path();
         let per_app_ov = self.config.app_overrides.get(&app_info.package);
-        let saved_rect = self.config.saved_rect_for(Some(&app_info.package));
         let args = scrcpy::build_scrcpy_args(
             &dev.serial,
             &dev_name,
@@ -1515,8 +1490,6 @@ impl ScrcpyDeskApp {
             &self.config.camera,
             per_app_ov,
             Some((&app_info.package, &app_info.name)),
-            saved_rect,
-            None,
             false,
         );
         let shortcut_title = format!("{} (虚拟屏)", app_info.name);
@@ -1544,34 +1517,16 @@ impl ScrcpyDeskApp {
             return;
         }
 
-        let (stopped, captured_rects) = self.scrcpy.stop_mirror(serial);
-        if !captured_rects.is_empty() {
-            for (pkg, rect) in captured_rects {
-                self.config.save_rect_for(pkg.as_deref(), rect);
-            }
-            self.save_config();
-        }
-
-        if let Some((mode, rec_path)) = stopped {
+        let adb_path = self.config.resolved_adb_path();
+        if let Some(mode) = self.scrcpy.stop_mirror(&adb_path, serial) {
             let label = match mode {
                 LaunchMode::VirtualDisplay => "虚拟显示器",
                 LaunchMode::Camera => "摄像头",
                 LaunchMode::Physical => "投屏",
             };
-            if let Some(p) = rec_path {
-                let dir = p.parent().map(|d| d.to_path_buf());
-                let msg = format!(
-                    "已停止{}并保存录屏：{}",
-                    label,
-                    p.file_name().unwrap_or_default().to_string_lossy()
-                );
-                self.push_log(LogLevel::Success, "录屏", &msg);
-                self.push_toast(LogLevel::Success, msg, dir);
-            } else {
-                let msg = format!("已停止 {}", label);
-                self.push_log(LogLevel::Info, label, &msg);
-                self.push_toast(LogLevel::Info, msg, None);
-            }
+            let msg = format!("已停止 {}", label);
+            self.push_log(LogLevel::Info, label, &msg);
+            self.push_toast(LogLevel::Info, msg, None);
         }
     }
 
@@ -2361,15 +2316,7 @@ impl ScrcpyDeskApp {
             }
         }
 
-        let mut saved_any_rect = false;
         for exited in self.scrcpy.poll_exited() {
-            if exited.mode == LaunchMode::VirtualDisplay {
-                if let Some(rect) = exited.last_known_rect {
-                    self.config
-                        .save_rect_for(exited.app_package.as_deref(), rect);
-                    saved_any_rect = true;
-                }
-            }
             if self.scrcpy.active_count_for(&exited.serial) == 0 {
                 self.live_fps.remove(&exited.serial);
             }
@@ -2379,22 +2326,11 @@ impl ScrcpyDeskApp {
                 LaunchMode::Physical => "投屏",
             };
             if exited.success {
-                if let Some(p) = exited.recording_path {
-                    let dir = p.parent().map(|d| d.to_path_buf());
-                    let msg = format!(
-                        "{} 录屏已保存：{}",
-                        exited.device_name,
-                        p.file_name().unwrap_or_default().to_string_lossy()
-                    );
-                    self.push_log(LogLevel::Success, "录屏", &msg);
-                    self.push_toast(LogLevel::Success, msg, dir);
-                } else {
-                    self.push_log(
-                        LogLevel::Info,
-                        mode_label,
-                        format!("{} {}窗口已关闭", exited.device_name, mode_label),
-                    );
-                }
+                self.push_log(
+                    LogLevel::Info,
+                    mode_label,
+                    format!("{} {}窗口已关闭", exited.device_name, mode_label),
+                );
             } else {
                 let detail = exited
                     .last_error
@@ -2403,9 +2339,6 @@ impl ScrcpyDeskApp {
                 self.push_log(LogLevel::Error, mode_label, &msg);
                 self.push_toast(LogLevel::Error, msg, None);
             }
-        }
-        if saved_any_rect {
-            self.save_config();
         }
     }
 
@@ -2541,18 +2474,6 @@ impl eframe::App for ScrcpyDeskApp {
             self.app_drawer_anim += diff * (1.0 - (-dt * 16.0).exp());
             if (target_anim - self.app_drawer_anim).abs() <= 0.002 {
                 self.app_drawer_anim = target_anim;
-            }
-        }
-
-        // Periodically sample & remember every active Virtual Display window's size & position
-        if self.scrcpy.active_count() > 0 && self.last_rect_poll.elapsed() >= Duration::from_millis(1200) {
-            self.last_rect_poll = Instant::now();
-            let updated_rects = self.scrcpy.poll_window_rects();
-            if !updated_rects.is_empty() {
-                for (pkg, rect) in updated_rects {
-                    self.config.save_rect_for(pkg.as_deref(), rect);
-                }
-                self.save_config();
             }
         }
 

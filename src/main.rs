@@ -112,7 +112,6 @@ fn handle_launch_uri_and_exit(uri: &str) {
     adb::ensure_screen_awake(&adb_path, &serial);
 
     let app_ov = cfg.app_overrides.get(&pkg);
-    let saved_rect = cfg.saved_rect_for(Some(&pkg));
     let dev_name = cfg
         .device_aliases
         .get(&serial)
@@ -134,8 +133,6 @@ fn handle_launch_uri_and_exit(uri: &str) {
         &cfg.camera,
         app_ov,
         Some((&pkg, &app_name)),
-        saved_rect,
-        None,
         false,
     );
 

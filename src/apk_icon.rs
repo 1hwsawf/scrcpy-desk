@@ -66,8 +66,9 @@ pub fn extract_and_cache_app_icon(
         return Err("无法读取 APK 索引".to_string());
     }
 
-    // ─── TIER 1: Exact AndroidManifest.xml (AXML) + resources.arsc resolution ────
-    // Works even for AndResGuard/R8 obfuscated APKs (`r/a/x.png`, `res/7u.webp`, etc.)!
+    // ─── TIER 1: Exact AndroidManifest.xml (AXML) + ALL Split APKs' resources.arsc ────
+    // Handles Google Play App Bundles (Chrome, DeepL, Gboard, Gemini) where raster icons live
+    // in `split_config.xxhdpi.apk/resources.arsc` as well as AndResGuard/R8 obfuscated APKs!
     if let Some((base_apk, base_entries)) = indexed_apks
         .iter()
         .find(|(p, _)| p.ends_with("base.apk"))
@@ -77,71 +78,85 @@ pub fn extract_and_cache_app_icon(
             if let Ok(axml_bytes) = read_remote_zip_entry(adb_path, serial, base_apk, manifest_entry) {
                 let icon_ids = parse_axml_icon_res_ids(&axml_bytes);
                 if !icon_ids.is_empty() {
-                    if let Some(arsc_entry) = base_entries
-                        .iter()
-                        .find(|e| e.name == "resources.arsc" && e.comp_size <= 10 * 1024 * 1024)
-                    {
-                        if let Ok(arsc_bytes) =
-                            read_remote_zip_entry(adb_path, serial, base_apk, arsc_entry)
+                    // Load resources.arsc from density splits FIRST (small & hold high-dpi rasters),
+                    // then base.apk (up to 32MB for large Google apps like Chrome).
+                    let mut arsc_blobs: Vec<Vec<u8>> = Vec::new();
+                    for (apk_p, entries) in &indexed_apks {
+                        if let Some(arsc_entry) = entries
+                            .iter()
+                            .find(|e| e.name == "resources.arsc" && e.comp_size <= 32 * 1024 * 1024)
                         {
-                            let mut candidate_paths = Vec::new();
-                            for id in &icon_ids {
-                                candidate_paths.extend(resolve_arsc_res_paths(&arsc_bytes, *id));
+                            if let Ok(bytes) = read_remote_zip_entry(adb_path, serial, apk_p, arsc_entry) {
+                                arsc_blobs.push(bytes);
                             }
+                        }
+                    }
 
-                            // If any resolved path is an Adaptive Icon XML, resolve its foreground/drawable IDs too!
-                            let xml_paths: Vec<String> = candidate_paths
-                                .iter()
-                                .filter(|p| p.to_ascii_lowercase().ends_with(".xml"))
-                                .cloned()
-                                .collect();
-                            for xml_p in xml_paths.iter().take(2) {
-                                if let Some((apk_p, ent)) = find_entry_across(&indexed_apks, xml_p) {
-                                    if ent.comp_size <= 64 * 1024 {
-                                        if let Ok(xml_raw) =
-                                            read_remote_zip_entry(adb_path, serial, apk_p, ent)
-                                        {
-                                            for sub_id in parse_adaptive_icon_drawable_ids(&xml_raw) {
-                                                candidate_paths
-                                                    .extend(resolve_arsc_res_paths(&arsc_bytes, sub_id));
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                    let mut candidate_paths = Vec::new();
+                    for arsc_bytes in &arsc_blobs {
+                        for id in &icon_ids {
+                            candidate_paths.extend(resolve_arsc_res_paths(arsc_bytes, *id));
+                        }
+                    }
 
-                            // Rank raster candidates (prefer highest density / largest compressed size)
-                            let mut raster_matches: Vec<(i32, &str, &RemoteZipEntry)> = Vec::new();
-                            for cpath in &candidate_paths {
-                                let lower = cpath.to_ascii_lowercase();
-                                if !(lower.ends_with(".png")
-                                    || lower.ends_with(".webp")
-                                    || lower.ends_with(".jpg"))
-                                    || lower.ends_with(".9.png")
+                    // If any resolved path is an Adaptive Icon XML, resolve its foreground/drawable IDs across all splits too!
+                    let xml_paths: Vec<String> = candidate_paths
+                        .iter()
+                        .filter(|p| p.to_ascii_lowercase().ends_with(".xml"))
+                        .cloned()
+                        .collect();
+                    for xml_p in xml_paths.iter().take(4) {
+                        if let Some((apk_p, ent)) = find_entry_across(&indexed_apks, xml_p) {
+                            if ent.comp_size <= 64 * 1024 {
+                                if let Ok(xml_raw) =
+                                    read_remote_zip_entry(adb_path, serial, apk_p, ent)
                                 {
-                                    continue;
-                                }
-                                if let Some((apk_p, ent)) = find_entry_across(&indexed_apks, cpath) {
-                                    let mut score = density_score(&lower) * 10;
-                                    if lower.contains("round") {
-                                        score += 15;
-                                    }
-                                    if lower.contains("foreground") {
-                                        score -= 10;
-                                    }
-                                    score += (ent.uncomp_size.min(200_000) / 1000) as i32;
-                                    raster_matches.push((score, apk_p, ent));
-                                }
-                            }
-                            raster_matches.sort_by(|a, b| b.0.cmp(&a.0));
-
-                            for (_, apk_p, ent) in raster_matches.into_iter().take(4) {
-                                if let Ok(raw) = read_remote_zip_entry(adb_path, serial, apk_p, ent) {
-                                    if let Ok(img) = image::load_from_memory(&raw) {
-                                        if img.width() >= 32 && img.height() >= 32 {
-                                            return save_resized_icon(&img, &cache_path);
+                                    for sub_id in parse_adaptive_icon_drawable_ids(&xml_raw) {
+                                        for arsc_bytes in &arsc_blobs {
+                                            candidate_paths
+                                                .extend(resolve_arsc_res_paths(arsc_bytes, sub_id));
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Rank raster candidates (prefer highest density / largest size)
+                    let mut raster_matches: Vec<(i32, &str, &RemoteZipEntry)> = Vec::new();
+                    for cpath in &candidate_paths {
+                        let lower = cpath.to_ascii_lowercase();
+                        if !(lower.ends_with(".png")
+                            || lower.ends_with(".webp")
+                            || lower.ends_with(".jpg"))
+                            || lower.ends_with(".9.png")
+                        {
+                            continue;
+                        }
+                        if let Some((apk_p, ent)) = find_entry_across(&indexed_apks, cpath) {
+                            let mut score = density_score(&lower) * 10;
+                            if apk_p.to_ascii_lowercase().contains("xxxhdpi") {
+                                score += 60;
+                            } else if apk_p.to_ascii_lowercase().contains("xxhdpi") {
+                                score += 45;
+                            }
+                            if lower.contains("round") {
+                                score += 15;
+                            }
+                            if lower.contains("foreground") {
+                                score -= 5;
+                            }
+                            score += (ent.uncomp_size.min(200_000) / 1000) as i32;
+                            raster_matches.push((score, apk_p, ent));
+                        }
+                    }
+                    raster_matches.sort_by(|a, b| b.0.cmp(&a.0));
+
+                    for (_, apk_p, ent) in raster_matches.into_iter().take(6) {
+                        if let Ok(raw) = read_remote_zip_entry(adb_path, serial, apk_p, ent) {
+                            if let Ok(img) = image::load_from_memory(&raw) {
+                                if img.width() >= 32 && img.height() >= 32 {
+                                    return save_resized_icon(&img, &cache_path);
                                 }
                             }
                         }
@@ -175,22 +190,26 @@ pub fn extract_and_cache_app_icon(
         }
     }
 
-    // ─── TIER 3: Fallback for heavily obfuscated APKs (`res/mipmap-*` any square image) ──
+    // ─── TIER 3: Fallback for heavily obfuscated / aapt2-shortened APKs ─────────
     let mut fallback: Vec<(i32, &str, &RemoteZipEntry)> = Vec::new();
     for (apk_p, entries) in &indexed_apks {
+        let is_dpi_split = apk_p.to_ascii_lowercase().contains("dpi");
         for ent in entries {
             let lower = ent.name.to_ascii_lowercase();
             if !(lower.ends_with(".png") || lower.ends_with(".webp")) || lower.ends_with(".9.png") {
                 continue;
             }
-            if lower.contains("mipmap") && ent.comp_size >= 1500 && ent.comp_size <= 250_000 {
+            if (lower.contains("mipmap") || (is_dpi_split && lower.starts_with("res/")))
+                && ent.comp_size >= 1500
+                && ent.comp_size <= 250_000
+            {
                 let sc = density_score(&lower) * 10 + (ent.comp_size / 1024) as i32;
                 fallback.push((sc, apk_p.as_str(), ent));
             }
         }
     }
     fallback.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, apk_p, ent) in fallback.into_iter().take(4) {
+    for (_, apk_p, ent) in fallback.into_iter().take(6) {
         if let Ok(raw) = read_remote_zip_entry(adb_path, serial, apk_p, ent) {
             if let Ok(img) = image::load_from_memory(&raw) {
                 let (w, h) = (img.width(), img.height());

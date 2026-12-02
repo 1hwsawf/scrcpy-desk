@@ -49,64 +49,45 @@ pub fn set_prevent_sleep(prevent: bool) {
     }
 }
 
-/// Captures the visible top-level window position `(x, y)` and client size `(width, height)` for a running child PID.
-/// Used to remember every Virtual Display and per-app scrcpy window's exact size & position.
-pub fn find_process_window_rect(pid: u32) -> Option<crate::config::SavedWindowRect> {
+/// Gracefully closes a running child process's visible top-level window via `WM_CLOSE`
+/// so `scrcpy` cleanly releases Android audio & video streams (preventing the brief speaker sound burst).
+pub fn close_process_window_gracefully(pid: u32) -> bool {
     #[cfg(windows)]
     {
-        use crate::config::SavedWindowRect;
-        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            EnumWindows, GetClientRect, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-            IsWindowVisible,
+            EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
         };
 
-        struct SearchState {
+        struct CloseState {
             target_pid: u32,
-            found: Option<SavedWindowRect>,
+            sent: bool,
         }
 
         unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
-            let state = &mut *(lparam as *mut SearchState);
+            let state = &mut *(lparam as *mut CloseState);
             let mut win_pid: u32 = 0;
             GetWindowThreadProcessId(hwnd, &mut win_pid);
-            if win_pid != state.target_pid {
-                return 1;
-            }
-            if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
-                return 1;
-            }
-            let mut wr: RECT = std::mem::zeroed();
-            let mut cr: RECT = std::mem::zeroed();
-            if GetWindowRect(hwnd, &mut wr) != 0 && GetClientRect(hwnd, &mut cr) != 0 {
-                let cw = (cr.right - cr.left).max(0) as u32;
-                let ch = (cr.bottom - cr.top).max(0) as u32;
-                if cw >= 200 && ch >= 200 {
-                    state.found = Some(SavedWindowRect {
-                        x: wr.left,
-                        y: wr.top,
-                        width: cw,
-                        height: ch,
-                    });
-                    return 0; // Stop enumeration
-                }
+            if win_pid == state.target_pid && IsWindowVisible(hwnd) != 0 {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                state.sent = true;
             }
             1
         }
 
-        let mut state = SearchState {
+        let mut state = CloseState {
             target_pid: pid,
-            found: None,
+            sent: false,
         };
         unsafe {
-            EnumWindows(Some(enum_proc), &mut state as *mut SearchState as LPARAM);
+            EnumWindows(Some(enum_proc), &mut state as *mut CloseState as LPARAM);
         }
-        state.found
+        state.sent
     }
     #[cfg(not(windows))]
     {
         let _ = pid;
-        None
+        false
     }
 }
 

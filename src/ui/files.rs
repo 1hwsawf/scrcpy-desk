@@ -401,6 +401,26 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                             }
                         });
 
+                    // C6: Live transfer / APK install progress bar
+                    if let Some(busy) = &app.busy_label {
+                        ui.add_space(4.0);
+                        Frame::new()
+                            .fill(p.surface)
+                            .stroke(Stroke::new(1.0_f32, p.border))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(
+                                        RichText::new(busy)
+                                            .size(11.5)
+                                            .color(p.text_primary),
+                                    );
+                                });
+                            });
+                    }
+
                     ui.add_space(6.0);
 
                     // 6. Bottom Action Bar

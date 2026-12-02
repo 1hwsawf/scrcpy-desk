@@ -12,6 +12,7 @@ impl Default for Language {
     }
 }
 
+#[allow(dead_code)]
 impl Language {
     pub fn toggle(self) -> Self {
         match self {

@@ -43,28 +43,6 @@ impl Default for CloseAction {
     }
 }
 
-/// Remembered window position and client size for Virtual Display or a specific Android app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedWindowRect {
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-}
-
-impl SavedWindowRect {
-    pub fn is_valid(&self) -> bool {
-        self.width >= 200
-            && self.width <= 4096
-            && self.height >= 200
-            && self.height <= 4096
-            && self.x > -10000
-            && self.x < 10000
-            && self.y > -10000
-            && self.y < 10000
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VirtualDisplayOptions {
@@ -76,10 +54,6 @@ pub struct VirtualDisplayOptions {
     pub default_dpi: u32,
     /// Follow window size dynamically (`--flex-display`), default TRUE.
     pub flex_display: bool,
-    /// Remember each app's window size & position individually by package name.
-    pub remember_app_windows: bool,
-    /// Remember general virtual display window size & position.
-    pub remember_vd_window: bool,
     pub ime_local: bool,
     pub keep_content_on_close: bool,
     /// Hide virtual display system decorations (`--no-vd-system-decorations`), default TRUE.
@@ -97,8 +71,6 @@ impl Default for VirtualDisplayOptions {
             default_height: 960,
             default_dpi: 190,
             flex_display: true,
-            remember_app_windows: true,
-            remember_vd_window: true,
             ime_local: true,
             keep_content_on_close: false,
             no_system_decorations: true,
@@ -110,24 +82,18 @@ impl Default for VirtualDisplayOptions {
 }
 
 impl VirtualDisplayOptions {
-    /// Builds the `--new-display=...` spec using `saved` window dimensions if present,
-    /// falling back to configured `default_width x default_height / default_dpi`.
-    pub fn scrcpy_spec_with_rect(&self, saved: Option<SavedWindowRect>) -> Option<String> {
-        let (raw_w, raw_h) = match saved.filter(|r| r.is_valid()) {
-            Some(r) => (r.width, r.height),
-            None => (self.default_width, self.default_height),
-        };
+    /// Builds the `--new-display=...` spec using configured `default_width x default_height / default_dpi`.
+    pub fn scrcpy_spec(&self) -> Option<String> {
         let dpi = if self.default_dpi > 0 {
             Some(self.default_dpi.clamp(80, 640))
         } else {
             None
         };
-        if raw_w == 0 || raw_h == 0 {
+        if self.default_width == 0 || self.default_height == 0 {
             return dpi.map(|d| format!("/{}", d));
         }
-        // Align to even numbers for Android MediaCodec H.264/H.265 encoder compatibility
-        let w = (raw_w.clamp(240, 4096) / 2) * 2;
-        let h = (raw_h.clamp(240, 4096) / 2) * 2;
+        let w = (self.default_width.clamp(240, 4096) / 2) * 2;
+        let h = (self.default_height.clamp(240, 4096) / 2) * 2;
         if let Some(d) = dpi {
             Some(format!("{}x{}/{}", w, h, d))
         } else {
@@ -172,18 +138,9 @@ impl CameraOptions {
             _ => "后置摄像头",
         }
     }
-
-    #[allow(dead_code)]
-    pub fn size_label(&self) -> &str {
-        if self.size.is_empty() {
-            "默认最高"
-        } else {
-            &self.size
-        }
-    }
 }
 
-/// Optional per-app override configured via right-click context menu on any app icon.
+/// Per-app custom display parameters configured via right-click context menu on any app icon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PerAppOverride {
@@ -214,20 +171,16 @@ impl Default for PerAppOverride {
 }
 
 impl PerAppOverride {
-    pub fn vd_spec(&self, saved: Option<SavedWindowRect>) -> Option<String> {
-        let (raw_w, raw_h) = match saved.filter(|r| r.is_valid()) {
-            Some(r) => (r.width, r.height),
-            None => (self.width, self.height),
-        };
-        if raw_w == 0 || raw_h == 0 {
+    pub fn vd_spec(&self) -> Option<String> {
+        if self.width == 0 || self.height == 0 {
             return if self.dpi > 0 {
                 Some(format!("/{}", self.dpi.clamp(80, 640)))
             } else {
                 None
             };
         }
-        let w = (raw_w.clamp(240, 4096) / 2) * 2;
-        let h = (raw_h.clamp(240, 4096) / 2) * 2;
+        let w = (self.width.clamp(240, 4096) / 2) * 2;
+        let h = (self.height.clamp(240, 4096) / 2) * 2;
         if self.dpi > 0 {
             Some(format!("{}x{}/{}", w, h, self.dpi.clamp(80, 640)))
         } else {
@@ -248,48 +201,9 @@ pub struct FileBookmark {
     pub path: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MirrorPreset {
-    Balanced,
-    HighQuality,
-    LowLatency,
-    AudioOnly,
-    Custom,
-}
-
-impl Default for MirrorPreset {
-    fn default() -> Self {
-        Self::HighQuality
-    }
-}
-
-impl MirrorPreset {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Balanced => "均衡推荐",
-            Self::HighQuality => "原画高刷",
-            Self::LowLatency => "低延迟省流",
-            Self::AudioOnly => "仅传输音频",
-            Self::Custom => "自定义",
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::Balanced => "1280p · 8M · 不限帧率",
-            Self::HighQuality => "原始 · 16M · 不限帧率",
-            Self::LowLatency => "960p · 4M · 0ms缓冲",
-            Self::AudioOnly => "关闭视频 · 仅音频",
-            Self::Custom => "按详细参数启动",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MirrorOptions {
-    pub preset: MirrorPreset,
     /// 0 means native / unlimited resolution
     pub max_size: u32,
     /// Video bitrate in Mbps (e.g. 16 => "16M")
@@ -298,12 +212,8 @@ pub struct MirrorOptions {
     pub max_fps: u32,
     /// "h264", "h265", "av1"
     pub video_codec: String,
-    /// "auto", "d3d11va", "dxva2", "none"
-    pub hwdec: String,
     /// "auto", "direct3d12", "direct3d11", "vulkan", "opengl"
     pub render_driver: String,
-    /// Video buffering in ms (0 = lowest latency)
-    pub video_buffer_ms: u32,
     /// "auto", "0", "90", "180", "270"
     pub orientation: String,
     pub no_video: bool,
@@ -328,22 +238,16 @@ pub struct MirrorOptions {
     pub prevent_pc_sleep: bool,
     pub no_control: bool,
     pub custom_window_title: String,
-
-    /// "mp4" or "mkv"
-    pub record_format: String,
 }
 
 impl Default for MirrorOptions {
     fn default() -> Self {
         Self {
-            preset: MirrorPreset::HighQuality,
             max_size: 0,
             video_bit_rate_mbps: 16,
             max_fps: 0,
             video_codec: "h264".to_string(),
-            hwdec: "auto".to_string(),
             render_driver: "direct3d12".to_string(),
-            video_buffer_ms: 0,
             orientation: "auto".to_string(),
             no_video: false,
             enable_audio: true,
@@ -361,55 +265,6 @@ impl Default for MirrorOptions {
             prevent_pc_sleep: true,
             no_control: false,
             custom_window_title: String::new(),
-            record_format: "mp4".to_string(),
-        }
-    }
-}
-
-impl MirrorOptions {
-    pub fn apply_preset(&mut self, preset: MirrorPreset) {
-        self.preset = preset;
-        match preset {
-            MirrorPreset::Balanced => {
-                self.no_video = false;
-                self.max_size = 1280;
-                self.video_bit_rate_mbps = 8;
-                self.max_fps = 0;
-                self.video_codec = "h264".to_string();
-                self.video_buffer_ms = 0;
-                self.enable_audio = true;
-                self.audio_codec = "opus".to_string();
-                self.audio_bit_rate_kbps = 128;
-            }
-            MirrorPreset::HighQuality => {
-                self.no_video = false;
-                self.max_size = 0;
-                self.video_bit_rate_mbps = 16;
-                self.max_fps = 0;
-                self.video_codec = "h265".to_string();
-                self.video_buffer_ms = 0;
-                self.enable_audio = true;
-                self.audio_codec = "opus".to_string();
-                self.audio_bit_rate_kbps = 192;
-            }
-            MirrorPreset::LowLatency => {
-                self.no_video = false;
-                self.max_size = 960;
-                self.video_bit_rate_mbps = 4;
-                self.max_fps = 0;
-                self.video_codec = "h264".to_string();
-                self.video_buffer_ms = 0;
-                self.enable_audio = true;
-                self.audio_codec = "opus".to_string();
-                self.audio_bit_rate_kbps = 128;
-            }
-            MirrorPreset::AudioOnly => {
-                self.no_video = true;
-                self.enable_audio = true;
-                self.audio_codec = "opus".to_string();
-                self.audio_bit_rate_kbps = 192;
-            }
-            MirrorPreset::Custom => {}
         }
     }
 }
@@ -431,9 +286,7 @@ pub struct AppConfig {
     pub mirror: MirrorOptions,
     pub virtual_display: VirtualDisplayOptions,
     pub camera: CameraOptions,
-    /// Scheme 1 defaults to List View (false); toggleable to Grid View (true) in header.
     pub fm_grid_view: bool,
-    /// When a USB Android device connects, automatically enable tcpip:5555 and connect wirelessly.
     pub auto_wifi_on_usb: bool,
     pub custom_scrcpy_path: String,
     pub custom_adb_path: String,
@@ -443,15 +296,10 @@ pub struct AppConfig {
     pub notifications_enabled: bool,
     pub device_aliases: BTreeMap<String, String>,
     pub wireless_history: Vec<WirelessHistoryEntry>,
+    /// Per-app custom resolution/DPI/bitrate/audio overrides.
     pub app_overrides: BTreeMap<String, PerAppOverride>,
-    /// Remembered window position & size for the general Virtual Display.
-    pub vd_window_rect: Option<SavedWindowRect>,
-    /// Remembered window position & size per Android package name.
-    pub app_window_rects: BTreeMap<String, SavedWindowRect>,
     pub pinned_tray_apps: Vec<PinnedTrayApp>,
-    /// Recently launched apps (shown when clicking the App Drawer search box).
     pub recent_apps: Vec<PinnedTrayApp>,
-    /// Recent search terms in the App Drawer.
     pub search_history: Vec<String>,
     pub file_bookmarks: Vec<FileBookmark>,
 }
@@ -477,8 +325,6 @@ impl Default for AppConfig {
             device_aliases: BTreeMap::new(),
             wireless_history: Vec::new(),
             app_overrides: BTreeMap::new(),
-            vd_window_rect: None,
-            app_window_rects: BTreeMap::new(),
             pinned_tray_apps: vec![
                 PinnedTrayApp {
                     package: "com.tencent.mm".to_string(),
@@ -491,6 +337,7 @@ impl Default for AppConfig {
             ],
             recent_apps: Vec::new(),
             search_history: Vec::new(),
+            // B4: 5 clean bookmarks fitting cleanly in one row
             file_bookmarks: vec![
                 FileBookmark {
                     name: "下载".to_string(),
@@ -511,10 +358,6 @@ impl Default for AppConfig {
                 FileBookmark {
                     name: "内部存储".to_string(),
                     path: "/sdcard".to_string(),
-                },
-                FileBookmark {
-                    name: "文档".to_string(),
-                    path: "/sdcard/Documents".to_string(),
                 },
             ],
         }
@@ -598,33 +441,6 @@ impl AppConfig {
         self.search_history.truncate(8);
     }
 
-    pub fn saved_rect_for(&self, pkg: Option<&str>) -> Option<SavedWindowRect> {
-        match pkg {
-            Some(p) if self.virtual_display.remember_app_windows => {
-                self.app_window_rects.get(p).copied().filter(|r| r.is_valid())
-            }
-            None if self.virtual_display.remember_vd_window => {
-                self.vd_window_rect.filter(|r| r.is_valid())
-            }
-            _ => None,
-        }
-    }
-
-    pub fn save_rect_for(&mut self, pkg: Option<&str>, rect: SavedWindowRect) {
-        if !rect.is_valid() {
-            return;
-        }
-        match pkg {
-            Some(p) if self.virtual_display.remember_app_windows => {
-                self.app_window_rects.insert(p.to_string(), rect);
-            }
-            None if self.virtual_display.remember_vd_window => {
-                self.vd_window_rect = Some(rect);
-            }
-            _ => {}
-        }
-    }
-
     pub fn toggle_pinned_tray_app(&mut self, package: &str, name: &str) -> bool {
         if let Some(idx) = self.pinned_tray_apps.iter().position(|a| a.package == package) {
             self.pinned_tray_apps.remove(idx);
@@ -666,6 +482,7 @@ impl AppConfig {
         paths::resolve_binary(&self.custom_adb_path, paths::ADB_BIN_NAME)
     }
 
+    #[allow(dead_code)]
     pub fn resolved_capture_dir(&self) -> PathBuf {
         let trimmed = self.capture_dir.trim();
         if trimmed.is_empty() {
@@ -692,31 +509,30 @@ mod tests {
         assert!(vd.no_system_decorations);
         assert!(vd.show_live_fps);
         assert!(vd.flex_display);
-        assert!(vd.remember_app_windows);
-        assert_eq!(vd.scrcpy_spec_with_rect(None).as_deref(), Some("460x960/190"));
+        assert_eq!(vd.scrcpy_spec().as_deref(), Some("460x960/190"));
     }
 
     #[test]
-    fn saved_window_rect_overrides_default_vd_dimensions() {
+    fn per_app_custom_override_persists() {
         let mut cfg = AppConfig::default();
-        let rect = SavedWindowRect {
-            x: 120,
-            y: 80,
-            width: 540,
-            height: 1120,
-        };
-        cfg.save_rect_for(Some("com.tencent.mm"), rect);
-        assert_eq!(cfg.saved_rect_for(Some("com.tencent.mm")), Some(rect));
-        assert_eq!(
-            cfg.virtual_display.scrcpy_spec_with_rect(Some(rect)).as_deref(),
-            Some("540x1120/190")
+        cfg.app_overrides.insert(
+            "com.tencent.mm".to_string(),
+            PerAppOverride {
+                width: 540,
+                height: 1120,
+                dpi: 220,
+                ..PerAppOverride::default()
+            },
         );
-
-        let tmp = std::env::temp_dir().join("scrcpy_desk_test_config_v6.json");
+        let tmp = std::env::temp_dir().join("scrcpy_desk_test_config_v7.json");
         cfg.save_to(&tmp).unwrap();
         let loaded = AppConfig::load_from(&tmp);
         let _ = std::fs::remove_file(&tmp);
-        assert_eq!(loaded.saved_rect_for(Some("com.tencent.mm")), Some(rect));
+        assert_eq!(
+            loaded.app_overrides["com.tencent.mm"].vd_spec().as_deref(),
+            Some("540x1120/220")
+        );
+        assert_eq!(loaded.file_bookmarks.len(), 5);
     }
 
     #[test]

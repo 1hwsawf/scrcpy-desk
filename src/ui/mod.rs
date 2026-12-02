@@ -7,6 +7,7 @@ pub mod widgets;
 pub mod wireless;
 
 use std::f32::consts::TAU;
+use std::time::Duration;
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Mesh, Order, Pos2, Rect, RichText,
@@ -25,16 +26,15 @@ use crate::ui::widgets::{
 };
 
 pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
-    // 1. Standalone Pop-Out Settings Window (Native OS Window!)
+    // 1. Standalone Pop-Out Settings Window (Native OS Window)
     if app.settings_window_open {
         let lang = app.config.language;
         let win_title = t(lang, "参数设置 - Scrcpy Desk", "Settings - Scrcpy Desk");
         let vp_id = ViewportId::from_hash_of("scrcpy_desk_settings_window");
         let builder = ViewportBuilder::default()
             .with_title(win_title)
-            .with_inner_size([780.0, 640.0])
-            .with_min_inner_size([640.0, 500.0]);
-        let palette = *p;
+            .with_inner_size([760.0, 620.0])
+            .with_min_inner_size([620.0, 480.0]);
         ctx.show_viewport_immediate(vp_id, builder, |sctx, _class| {
             let sp = theme::apply_theme(sctx, app.config.theme);
             if sctx.input(|i| i.viewport().close_requested()) {
@@ -42,11 +42,10 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
                 return;
             }
             preferences::render_settings_window(app, sctx, &sp);
-            let _ = palette;
         });
     }
 
-    // 2. Full-bleed Portrait Canvas (Phone Wallpaper / Live 10s Screenshot Background)
+    // 2. Full-bleed Portrait Canvas (Smooth GPU Gradient + Proportional Live Screenshot)
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.canvas).inner_margin(Margin::ZERO))
         .show(ctx, |ui| {
@@ -54,26 +53,25 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
             draw_immersive_background(app, ui, full, p);
             render_top_glass_bar(app, ui, full, p);
 
-            // Drag-and-drop files/APK overlay hint
             let is_hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
             if is_hovering_files {
                 draw_drop_overlay(app, ui, full, p);
             }
         });
 
-    // 3. Active Sheet Overlay (Immersive Deck / App Drawer / File Manager / Wireless QR)
+    // 3. Active Sheet Overlay
     match app.active_tab {
         ActiveTab::Deck => deck::render_immersive_deck(app, ctx, p),
         ActiveTab::Files => files::render_files_sheet(app, ctx, p),
         ActiveTab::Wireless => wireless::render_wireless_sheet(app, ctx, p),
     }
 
-    // 4. Device Dropdown Popover (if open)
+    // 4. Device Dropdown Popover
     if app.device_dropdown_open {
         render_device_dropdown(app, ctx, p);
     }
 
-    // 5. Animated Right-Click Context Menus
+    // 5. Redesigned Animated Right-Click Context Menus (with 160ms self-dismiss guard + smart flip)
     render_context_menus(app, ctx, p);
 
     // 6. Modals
@@ -90,7 +88,7 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
         render_close_choice_dialog(app, ctx, p);
     }
 
-    // 7. Toasts & Circular Theme Reveal
+    // 7. Toasts & Fixed 1:1 Circular Theme Reveal
     render_toasts(app, ctx, p);
     if let Some(ThemeRevealState::Animating {
         origin,
@@ -98,13 +96,37 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
         old_tex,
     }) = app.theme_reveal.clone()
     {
-        render_true_circular_reveal(ctx, origin, started_at, &old_tex, p);
+        render_true_circular_reveal(ctx, origin, started_at, &old_tex);
     }
 }
 
-/// Renders the full-bleed phone screenshot preview (aspect-cover) or an ambient gradient wallpaper.
+/// Renders a band-free GPU vertex-color gradient backdrop + proportional live screenshot.
+/// Landscape screenshots (`width > height`) are rendered Aspect-Fit centered (never stretched or clipped!).
 fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: &Palette) {
     let painter = ui.painter();
+
+    // C1: Smooth GPU vertex-interpolated gradient Mesh (ZERO horizontal banding!)
+    let top_c = if p.is_dark {
+        Color32::from_rgb(0x3B, 0x4F, 0x7A)
+    } else {
+        Color32::from_rgb(0x47, 0x5E, 0x8F)
+    };
+    let mid_c = Color32::from_rgb(0x6C, 0x5B, 0x8F);
+    let bot_c = Color32::from_rgb(0xC9, 0x8A, 0x7A);
+    let mid_y = rect.top() + rect.height() * 0.5;
+
+    let mut grad = Mesh::default();
+    grad.colored_vertex(rect.left_top(), top_c);
+    grad.colored_vertex(rect.right_top(), top_c);
+    grad.colored_vertex(Pos2::new(rect.left(), mid_y), mid_c);
+    grad.colored_vertex(Pos2::new(rect.right(), mid_y), mid_c);
+    grad.colored_vertex(rect.left_bottom(), bot_c);
+    grad.colored_vertex(rect.right_bottom(), bot_c);
+    grad.add_triangle(0, 1, 2);
+    grad.add_triangle(1, 3, 2);
+    grad.add_triangle(2, 3, 4);
+    grad.add_triangle(3, 5, 4);
+    painter.add(Shape::mesh(grad));
 
     let preview_tex = app
         .selected_serial
@@ -114,42 +136,43 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
     if let Some(tex) = preview_tex {
         let ts = tex.size_vec2();
         if ts.x > 1.0 && ts.y > 1.0 {
-            let scale = (rect.width() / ts.x).max(rect.height() / ts.y);
-            let draw_w = ts.x * scale;
-            let draw_h = ts.y * scale;
-            let uv_w = (rect.width() / draw_w).clamp(0.0, 1.0);
-            let uv_h = (rect.height() / draw_h).clamp(0.0, 1.0);
-            let uv = Rect::from_min_max(
-                Pos2::new((1.0 - uv_w) * 0.5, (1.0 - uv_h) * 0.5),
-                Pos2::new(1.0 - (1.0 - uv_w) * 0.5, 1.0 - (1.0 - uv_h) * 0.5),
-            );
-            painter.image(tex.id(), rect, uv, Color32::WHITE);
+            if ts.x > ts.y {
+                // A1: Landscape phone screenshot -> strict Aspect-Fit centered in upper visible stage!
+                let stage = Rect::from_min_max(
+                    Pos2::new(rect.left() + 14.0, rect.top() + 62.0),
+                    Pos2::new(rect.right() - 14.0, (rect.bottom() - 256.0).max(rect.top() + 200.0)),
+                );
+                let scale = (stage.width() / ts.x).min(stage.height() / ts.y);
+                let draw_size = Vec2::new(ts.x * scale, ts.y * scale);
+                let draw_rect = Rect::from_center_size(stage.center(), draw_size);
+                painter.rect(
+                    draw_rect.expand(2.0),
+                    CornerRadius::same(14),
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 90),
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 45)),
+                    StrokeKind::Outside,
+                );
+                painter.image(
+                    tex.id(),
+                    draw_rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            } else {
+                // Portrait phone screenshot -> proportional cover without stretching
+                let scale = (rect.width() / ts.x).max(rect.height() / ts.y);
+                let draw_w = ts.x * scale;
+                let draw_h = ts.y * scale;
+                let uv_w = (rect.width() / draw_w).clamp(0.0, 1.0);
+                let uv_h = (rect.height() / draw_h).clamp(0.0, 1.0);
+                let uv = Rect::from_min_max(
+                    Pos2::new((1.0 - uv_w) * 0.5, (1.0 - uv_h) * 0.5),
+                    Pos2::new(1.0 - (1.0 - uv_w) * 0.5, 1.0 - (1.0 - uv_h) * 0.5),
+                );
+                painter.image(tex.id(), rect, uv, Color32::WHITE);
+            }
         }
     } else {
-        // Ambient multi-stop vertical gradient wallpaper (matches approved Scheme 1 mockup)
-        let steps = 32;
-        let top_c = if p.is_dark {
-            Color32::from_rgb(0x3B, 0x4F, 0x7A)
-        } else {
-            Color32::from_rgb(0x47, 0x5E, 0x8F)
-        };
-        let mid_c = Color32::from_rgb(0x6C, 0x5B, 0x8F);
-        let bot_c = Color32::from_rgb(0xC9, 0x8A, 0x7A);
-        let sh = rect.height() / steps as f32;
-        for i in 0..steps {
-            let t0 = i as f32 / (steps - 1) as f32;
-            let col = if t0 < 0.5 {
-                lerp_color(top_c, mid_c, t0 * 2.0)
-            } else {
-                lerp_color(mid_c, bot_c, (t0 - 0.5) * 2.0)
-            };
-            let band = Rect::from_min_max(
-                Pos2::new(rect.left(), rect.top() + i as f32 * sh),
-                Pos2::new(rect.right(), rect.top() + (i + 1) as f32 * sh + 1.0),
-            );
-            painter.rect_filled(band, CornerRadius::ZERO, col);
-        }
-
         // Subtle live clock & date centered in upper wallpaper area
         let now = chrono::Local::now();
         let time_str = now.format("%H:%M").to_string();
@@ -174,24 +197,23 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
         );
     }
 
-    // Top scrim so glass header buttons stay crisp over bright wallpapers/screenshots
-    let scrim_steps = 12;
-    let scrim_h = 92.0 / scrim_steps as f32;
-    for i in 0..scrim_steps {
-        let alpha = ((1.0 - i as f32 / scrim_steps as f32) * 105.0) as u8;
-        let band = Rect::from_min_max(
-            Pos2::new(rect.left(), rect.top() + i as f32 * scrim_h),
-            Pos2::new(rect.right(), rect.top() + (i + 1) as f32 * scrim_h + 0.5),
-        );
-        painter.rect_filled(
-            band,
-            CornerRadius::ZERO,
-            Color32::from_rgba_unmultiplied(10, 12, 18, alpha),
-        );
-    }
+    // Smooth GPU top scrim so glass header buttons stay legible over bright screenshots
+    let mut scrim = Mesh::default();
+    let scrim_bot = rect.top() + 92.0;
+    let sc_top = Color32::from_rgba_unmultiplied(10, 12, 18, 105);
+    let sc_bot = Color32::from_rgba_unmultiplied(10, 12, 18, 0);
+    scrim.colored_vertex(rect.left_top(), sc_top);
+    scrim.colored_vertex(rect.right_top(), sc_top);
+    scrim.colored_vertex(Pos2::new(rect.left(), scrim_bot), sc_bot);
+    scrim.colored_vertex(Pos2::new(rect.right(), scrim_bot), sc_bot);
+    scrim.add_triangle(0, 1, 2);
+    scrim.add_triangle(1, 3, 2);
+    painter.add(Shape::mesh(scrim));
 }
 
-/// Top floating glass bar: Left = Device Switcher Pill; Right = Apple-style Battery + CN/EN + Day/Night.
+/// Top floating glass bar:
+/// Left = Device Switcher Pill (with crisp vector ChevronDown — ZERO tofu □!)
+/// Right = [Day/Night Toggle] then [iOS Battery Pill] (no CN/EN button — language moved to Settings!)
 fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, p: &Palette) {
     let lang = app.config.language;
     let bar_rect = Rect::from_min_max(
@@ -204,20 +226,19 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
     let glass_border = Color32::from_rgba_unmultiplied(255, 255, 255, 42);
 
     let mut trigger_theme: Option<Pos2> = None;
-    let mut toggle_lang = false;
     let mut toggle_dev_menu = false;
 
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect), |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
 
-            // Left: Device Selector Pill
+            // Left: Device Selector Pill (vector ChevronDown — zero tofu!)
             let selected = app.selected_device().cloned();
             let (dev_label, dot_color) = match &selected {
                 Some(dev) => {
                     let name = app.device_display_name(dev);
-                    let short: String = if name.chars().count() > 14 {
-                        format!("{}…", name.chars().take(13).collect::<String>())
+                    let short: String = if name.chars().count() > 16 {
+                        format!("{}…", name.chars().take(15).collect::<String>())
                     } else {
                         name
                     };
@@ -238,13 +259,12 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
                 ),
             };
 
-            let pill_text = format!("{}  ▾", dev_label);
             let galley = ui.painter().layout_no_wrap(
-                pill_text.clone(),
+                dev_label.clone(),
                 FontId::proportional(12.5),
                 Color32::WHITE,
             );
-            let pill_w = (galley.size().x + 34.0).clamp(112.0, bar_rect.width() - 160.0);
+            let pill_w = (galley.size().x + 48.0).clamp(112.0, (bar_rect.width() - 120.0).max(112.0));
             let (pr, presp) = ui.allocate_exact_size(Vec2::new(pill_w, 34.0), Sense::click());
             let pbg = if presp.hovered() || app.device_dropdown_open {
                 glass_hover
@@ -263,9 +283,15 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
             ui.painter().text(
                 Pos2::new(pr.left() + 24.0, pr.center().y),
                 Align2::LEFT_CENTER,
-                &pill_text,
+                &dev_label,
                 FontId::proportional(12.5),
                 Color32::WHITE,
+            );
+            draw_icon(
+                ui.painter(),
+                Rect::from_center_size(Pos2::new(pr.right() - 14.0, pr.center().y), Vec2::splat(13.0)),
+                Icon::ChevronDown,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 200),
             );
             if presp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -274,63 +300,11 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
                 toggle_dev_menu = true;
             }
 
-            // Right side: Battery Pill + CN/EN + Day/Night
+            // Right side (right_to_left): Battery on FAR RIGHT, Day/Night to its LEFT!
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
 
-                // 1. Day/Night toggle (rightmost)
-                let (tr, tresp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                ui.painter().rect(
-                    tr,
-                    CornerRadius::same(10),
-                    if tresp.hovered() { glass_hover } else { glass_bg },
-                    Stroke::new(1.0_f32, glass_border),
-                    StrokeKind::Inside,
-                );
-                let theme_icon = if p.is_dark { Icon::Moon } else { Icon::Sun };
-                draw_icon(
-                    ui.painter(),
-                    Rect::from_center_size(tr.center(), Vec2::splat(16.5)),
-                    theme_icon,
-                    Color32::WHITE,
-                );
-                if tresp.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if tresp
-                    .on_hover_text(t(lang, "切换日/夜主题", "Toggle Light/Dark theme"))
-                    .clicked()
-                {
-                    trigger_theme = Some(tr.center());
-                }
-
-                // 2. CN / EN Language toggle
-                let (lr, lresp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                ui.painter().rect(
-                    lr,
-                    CornerRadius::same(10),
-                    if lresp.hovered() { glass_hover } else { glass_bg },
-                    Stroke::new(1.0_f32, glass_border),
-                    StrokeKind::Inside,
-                );
-                ui.painter().text(
-                    lr.center(),
-                    Align2::CENTER_CENTER,
-                    lang.badge(),
-                    FontId::proportional(12.5),
-                    Color32::WHITE,
-                );
-                if lresp.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if lresp
-                    .on_hover_text(t(lang, "切换为英文 (EN)", "Switch to Chinese (中文)"))
-                    .clicked()
-                {
-                    toggle_lang = true;
-                }
-
-                // 3. Apple iOS-style Battery Pill (percentage rendered INSIDE the battery body!)
+                // 1. Apple iOS-style Battery Pill (far right)
                 if let Some(dev) = &selected {
                     if let Some(lvl) = dev.battery_level {
                         let (br, bresp) = ui.allocate_exact_size(Vec2::new(56.0, 34.0), Sense::hover());
@@ -355,6 +329,32 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
                         bresp.on_hover_text(tip);
                     }
                 }
+
+                // 2. Day/Night Theme Toggle (left of Battery)
+                let (tr, tresp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+                ui.painter().rect(
+                    tr,
+                    CornerRadius::same(10),
+                    if tresp.hovered() { glass_hover } else { glass_bg },
+                    Stroke::new(1.0_f32, glass_border),
+                    StrokeKind::Inside,
+                );
+                let theme_icon = if p.is_dark { Icon::Moon } else { Icon::Sun };
+                draw_icon(
+                    ui.painter(),
+                    Rect::from_center_size(tr.center(), Vec2::splat(16.5)),
+                    theme_icon,
+                    Color32::WHITE,
+                );
+                if tresp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if tresp
+                    .on_hover_text(t(lang, "切换日/夜主题", "Toggle Light/Dark theme"))
+                    .clicked()
+                {
+                    trigger_theme = Some(tr.center());
+                }
             });
         });
     });
@@ -362,29 +362,23 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
     if let Some(pos) = trigger_theme {
         app.trigger_theme_toggle(pos);
     }
-    if toggle_lang {
-        app.config.language = app.config.language.toggle();
-        app.save_config();
-    }
     if toggle_dev_menu {
         app.device_dropdown_open = !app.device_dropdown_open;
     }
 }
 
-/// Draws an Apple iOS-style horizontal battery pill with the percentage integer inside.
+/// Apple iOS-style horizontal battery pill with crisp shadowed percentage text inside (C3).
 fn draw_ios_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: bool) {
-    let body = Rect::from_center_size(Pos2::new(center.x - 1.5, center.y), Vec2::new(34.0, 17.0));
-    let outline = Color32::from_rgba_unmultiplied(255, 255, 255, 210);
+    let body = Rect::from_center_size(Pos2::new(center.x - 1.5, center.y), Vec2::new(36.0, 17.0));
+    let outline = Color32::from_rgba_unmultiplied(255, 255, 255, 220);
     painter.rect_stroke(body, CornerRadius::same(5), Stroke::new(1.4_f32, outline), StrokeKind::Inside);
 
-    // Positive battery cap
     let cap = Rect::from_min_size(
         Pos2::new(body.right() + 1.5, center.y - 3.0),
         Vec2::new(2.5, 6.0),
     );
     painter.rect_filled(cap, CornerRadius::same(1), outline);
 
-    // Inner fill bar proportional to battery %
     let fill_color = if charging {
         Color32::from_rgb(0x4A, 0xDE, 0x80)
     } else if level <= 20 {
@@ -392,7 +386,7 @@ fn draw_ios_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: 
     } else if level <= 35 {
         Color32::from_rgb(0xFD, 0xD6, 0x63)
     } else {
-        Color32::from_rgb(0x81, 0xC9, 0x95)
+        Color32::from_rgb(0x6C, 0xD4, 0x9B)
     };
     let inner_max_w = (body.width() - 4.0).max(1.0);
     let fill_w = (inner_max_w * (level.min(100) as f32 / 100.0)).max(2.0);
@@ -402,14 +396,29 @@ fn draw_ios_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: 
     );
     painter.rect_filled(fill_rect, CornerRadius::same(3), fill_color);
 
-    // Crisp percentage number inside battery
-    let label = if charging {
-        format!("⚡{}", level)
+    let label = format!("{}", level);
+    let text_pos = if charging {
+        draw_icon(
+            painter,
+            Rect::from_center_size(Pos2::new(body.left() + 8.5, body.center().y), Vec2::splat(9.5)),
+            Icon::Bolt,
+            Color32::WHITE,
+        );
+        Pos2::new(body.center().x + 4.0, body.center().y)
     } else {
-        format!("{}", level)
+        body.center()
     };
+
+    // Subtle dark drop shadow behind digits for 100% legibility on light yellow/green fill
     painter.text(
-        body.center(),
+        text_pos + Vec2::new(0.0, 0.8),
+        Align2::CENTER_CENTER,
+        &label,
+        FontId::proportional(10.0),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 175),
+    );
+    painter.text(
+        text_pos,
         Align2::CENTER_CENTER,
         &label,
         FontId::proportional(10.0),
@@ -453,7 +462,6 @@ fn draw_drop_overlay(app: &ScrcpyDeskApp, ui: &egui::Ui, full: Rect, p: &Palette
     );
 }
 
-/// Floating Device Switcher Dropdown (opened by clicking the top-left device pill).
 fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     let lang = app.config.language;
     let mut close = false;
@@ -483,13 +491,10 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                     for dev in &devices {
                         let name = app.device_display_name(dev);
                         let is_sel = app.selected_serial.as_deref() == Some(dev.serial.as_str());
-                        let label = format!(
-                            "{} {} ({})",
-                            if is_sel { "●" } else { "○" },
-                            name,
-                            dev.connection.label()
-                        );
-                        if fluent_menu_item(ui, p, mw, Some(Icon::Smartphone), &label, "", false, true).clicked() {
+                        let hint = if is_sel { "当前" } else { dev.connection.label() };
+                        if fluent_menu_item(ui, p, mw, Some(Icon::Smartphone), &name, hint, false, true)
+                            .clicked()
+                        {
                             select_serial = Some(dev.serial.clone());
                             close = true;
                         }
@@ -568,7 +573,7 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
 
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         close = true;
-    } else if ctx.input(|i| i.pointer.any_click()) {
+    } else if ctx.input(|i| i.pointer.primary_clicked() || i.pointer.secondary_clicked()) {
         if let Some(pos) = ctx.pointer_interact_pos() {
             let top_pill = Rect::from_min_max(Pos2::new(10.0, 8.0), Pos2::new(260.0, 52.0));
             if !area_resp.response.rect.contains(pos) && !top_pill.contains(pos) {
@@ -598,36 +603,62 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
     }
 }
 
-/// Animated right-click context menus (150ms cubic ease-out slide-up + fade-in).
+/// Computes smart menu position that flips upward/leftward near screen edges (C5).
+fn smart_menu_pos(cursor: Pos2, menu_w: f32, menu_h: f32, screen: Rect, slide_y: f32) -> Pos2 {
+    let x = if cursor.x + menu_w > screen.right() - 10.0 {
+        (cursor.x - menu_w).max(screen.left() + 10.0)
+    } else {
+        cursor.x.max(screen.left() + 10.0)
+    };
+    let base_y = if cursor.y + menu_h > screen.bottom() - 10.0 {
+        (cursor.y - menu_h).max(screen.top() + 10.0)
+    } else {
+        cursor.y.max(screen.top() + 10.0)
+    };
+    Pos2::new(x, base_y + slide_y)
+}
+
+/// Redesigned Fluent right-click context menus with 160ms self-dismiss guard so right-clicking NEVER fails!
 fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     let lang = app.config.language;
     let screen = ctx.screen_rect();
-    let elapsed = app.context_menu_opened_at.elapsed().as_secs_f32();
-    let anim_t = (elapsed / 0.15).clamp(0.0, 1.0);
+    let elapsed_dur = app.context_menu_opened_at.elapsed();
+    let can_dismiss_outside = elapsed_dur >= Duration::from_millis(160);
+    let anim_t = (elapsed_dur.as_secs_f32() / 0.14).clamp(0.0, 1.0);
     let ease = 1.0 - (1.0 - anim_t).powi(3);
-    let slide_y = (1.0 - ease) * 10.0;
-    let mw = 204.0_f32;
+    let slide_y = (1.0 - ease) * 8.0;
+    let mw = 216.0_f32;
 
     // 1. App Icon Context Menu
     if let Some((pos, serial, app_info)) = app.app_context_menu.clone() {
-        let clamped = Pos2::new(
-            pos.x.min(screen.right() - 216.0).max(10.0),
-            (pos.y + slide_y).min(screen.bottom() - 230.0).max(10.0),
-        );
+        let clamped = smart_menu_pos(pos, mw + 16.0, 198.0, screen, slide_y);
         let mut close = false;
         let is_pinned = app
             .config
             .pinned_tray_apps
             .iter()
             .any(|a| a.package == app_info.package);
+        let has_custom = app.config.app_overrides.contains_key(&app_info.package);
 
-        let area_resp = egui::Area::new(egui::Id::new("app_icon_ctx_menu_v6"))
+        let area_resp = egui::Area::new(egui::Id::new("app_icon_ctx_menu_v7"))
             .order(Order::Foreground)
             .fixed_pos(clamped)
             .show(ctx, |ui| {
-                ui.multiply_opacity(ease.max(0.05));
+                ui.multiply_opacity(ease.max(0.08));
                 fluent_menu_frame(p).show(ui, |ui| {
                     ui.set_min_width(mw);
+                    // Clean menu header with app name
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new(&app_info.name)
+                                .size(11.5)
+                                .strong()
+                                .color(p.text_muted),
+                        );
+                    });
+                    fluent_menu_separator(ui, p, mw);
+
                     if fluent_menu_item(
                         ui,
                         p,
@@ -654,7 +685,7 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                         mw,
                         Some(Icon::Sliders),
                         t(lang, "自定义画面参数", "Customize display params"),
-                        "",
+                        if has_custom { "已自定" } else { "" },
                         false,
                         true,
                     )
@@ -691,7 +722,9 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                     } else {
                         t(lang, "添加到常用应用", "Pin to favorites")
                     };
-                    if fluent_menu_item(ui, p, mw, Some(Icon::Bookmark), pin_label, "", false, true).clicked() {
+                    if fluent_menu_item(ui, p, mw, Some(Icon::Bookmark), pin_label, "", false, true)
+                        .clicked()
+                    {
                         let added = app
                             .config
                             .toggle_pinned_tray_app(&app_info.package, &app_info.name);
@@ -712,7 +745,9 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             close = true;
-        } else if ctx.input(|i| i.pointer.any_click()) {
+        } else if can_dismiss_outside
+            && ctx.input(|i| i.pointer.primary_clicked() || i.pointer.secondary_clicked())
+        {
             if let Some(p_click) = ctx.pointer_interact_pos() {
                 if !area_resp.response.rect.contains(p_click) {
                     close = true;
@@ -724,22 +759,31 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
         }
     }
 
-    // 2. File Manager Entry Context Menu (with direct APK install!)
+    // 2. File Manager Entry Context Menu
     if let Some((pos, entry)) = app.file_context_menu.clone() {
-        let clamped = Pos2::new(
-            pos.x.min(screen.right() - 216.0).max(10.0),
-            (pos.y + slide_y).min(screen.bottom() - 250.0).max(10.0),
-        );
-        let mut close = false;
         let is_apk = !entry.is_dir && entry.name.to_ascii_lowercase().ends_with(".apk");
+        let est_h = if is_apk { 248.0 } else { 206.0 };
+        let clamped = smart_menu_pos(pos, mw + 16.0, est_h, screen, slide_y);
+        let mut close = false;
 
-        let area_resp = egui::Area::new(egui::Id::new("file_ctx_menu_v6"))
+        let area_resp = egui::Area::new(egui::Id::new("file_ctx_menu_v7"))
             .order(Order::Foreground)
             .fixed_pos(clamped)
             .show(ctx, |ui| {
-                ui.multiply_opacity(ease.max(0.05));
+                ui.multiply_opacity(ease.max(0.08));
                 fluent_menu_frame(p).show(ui, |ui| {
                     ui.set_min_width(mw);
+                    let short_n: String = if entry.name.chars().count() > 22 {
+                        format!("{}…", entry.name.chars().take(21).collect::<String>())
+                    } else {
+                        entry.name.clone()
+                    };
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(short_n).size(11.5).strong().color(p.text_muted));
+                    });
+                    fluent_menu_separator(ui, p, mw);
+
                     if is_apk {
                         if fluent_menu_item(
                             ui,
@@ -747,7 +791,7 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                             mw,
                             Some(Icon::Package),
                             t(lang, "安装到手机 (APK)", "Install APK to phone"),
-                            "",
+                            "Enter",
                             false,
                             true,
                         )
@@ -841,7 +885,9 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             close = true;
-        } else if ctx.input(|i| i.pointer.any_click()) {
+        } else if can_dismiss_outside
+            && ctx.input(|i| i.pointer.primary_clicked() || i.pointer.secondary_clicked())
+        {
             if let Some(p_click) = ctx.pointer_interact_pos() {
                 if !area_resp.response.rect.contains(p_click) {
                     close = true;
@@ -877,8 +923,7 @@ fn render_alias_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette)
             );
             ui.add_space(6.0);
             let te = ui.add(
-                egui::TextEdit::singleline(&mut app.alias_draft)
-                    .desired_width(f32::INFINITY),
+                egui::TextEdit::singleline(&mut app.alias_draft).desired_width(f32::INFINITY),
             );
             if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 save = true;
@@ -891,8 +936,15 @@ fn render_alias_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette)
                     clear = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if studio_button(ui, p, t(lang, "保存", "Save"), Some(Icon::Check), ButtonVariant::Primary, true)
-                        .clicked()
+                    if studio_button(
+                        ui,
+                        p,
+                        t(lang, "保存", "Save"),
+                        Some(Icon::Check),
+                        ButtonVariant::Primary,
+                        true,
+                    )
+                    .clicked()
                     {
                         save = true;
                     }
@@ -1000,7 +1052,7 @@ fn render_toasts(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     let mut open_folder_req: Option<std::path::PathBuf> = None;
     let mut launch_vd_req: Option<(String, String, String)> = None;
 
-    egui::Area::new(egui::Id::new("toast_stack_v6"))
+    egui::Area::new(egui::Id::new("toast_stack_v7"))
         .order(Order::Foreground)
         .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 56.0))
         .show(ctx, |ui| {
@@ -1051,17 +1103,19 @@ fn render_toasts(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     }
 }
 
-/// True circular clip-path theme reveal (Telegram / View Transitions style).
+/// Fixed 1:1 circular clip-path theme reveal (unclamped linear UVs + screen clip rect => ZERO warping!).
 fn render_true_circular_reveal(
     ctx: &egui::Context,
     origin: Pos2,
     started_at: std::time::Instant,
     old_tex: &egui::TextureHandle,
-    _p: &Palette,
 ) {
     let screen = ctx.screen_rect();
+    if screen.width() <= 1.0 || screen.height() <= 1.0 {
+        return;
+    }
     let elapsed = started_at.elapsed().as_secs_f32();
-    let progress = (elapsed / 0.44).clamp(0.0, 1.0);
+    let progress = (elapsed / 0.42).clamp(0.0, 1.0);
     let eased = 1.0 - (1.0 - progress).powi(3);
 
     let corners = [
@@ -1074,16 +1128,18 @@ fn render_true_circular_reveal(
         .iter()
         .map(|c| origin.distance(*c))
         .fold(0.0_f32, f32::max)
-        + 40.0;
+        + 16.0;
     let inner_r = (eased * max_r).max(1.0);
-    let outer_r = max_r + 80.0;
+    let outer_r = max_r + 32.0;
 
     let segments = 96usize;
     let mut mesh = Mesh::with_texture(old_tex.id());
+    // IMPORTANT: Do NOT clamp UVs! Unclamped linear UVs + GPU clip_rect(screen) ensures
+    // every visible pixel of old_tex stays 1:1 pixel-accurate with ZERO stretching/warping!
     let uv_for = |pt: Pos2| {
         Pos2::new(
-            ((pt.x - screen.left()) / screen.width().max(1.0)).clamp(0.0, 1.0),
-            ((pt.y - screen.top()) / screen.height().max(1.0)).clamp(0.0, 1.0),
+            (pt.x - screen.left()) / screen.width(),
+            (pt.y - screen.top()) / screen.height(),
         )
     };
 
@@ -1109,18 +1165,11 @@ fn render_true_circular_reveal(
         mesh.add_triangle(b + 1, b + 3, b + 2);
     }
 
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        Order::Tooltip,
-        egui::Id::new("theme_reveal_layer"),
-    ));
+    let painter = ctx
+        .layer_painter(egui::LayerId::new(
+            Order::Tooltip,
+            egui::Id::new("theme_reveal_layer"),
+        ))
+        .with_clip_rect(screen);
     painter.add(Shape::mesh(mesh));
-}
-
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    Color32::from_rgb(
-        (a.r() as f32 + (b.r() as f32 - a.r() as f32) * t) as u8,
-        (a.g() as f32 + (b.g() as f32 - a.g() as f32) * t) as u8,
-        (a.b() as f32 + (b.b() as f32 - a.b() as f32) * t) as u8,
-    )
 }

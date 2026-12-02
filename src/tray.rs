@@ -366,7 +366,6 @@ mod imp {
             adb::ensure_screen_awake(&s.adb_path, &serial);
             let pkg_ref = app.as_ref().map(|(p, n)| (p.as_str(), n.as_str()));
             let app_ov = app.as_ref().and_then(|(p, _)| s.config.app_overrides.get(p));
-            let saved_rect = s.config.saved_rect_for(app.as_ref().map(|(p, _)| p.as_str()));
             let args = scrcpy::build_scrcpy_args(
                 &serial,
                 &s.device_name,
@@ -376,8 +375,6 @@ mod imp {
                 &s.config.camera,
                 app_ov,
                 pkg_ref,
-                saved_rect,
-                None,
                 false,
             );
             let mut cmd = adb::make_silent_command(&s.scrcpy_path);

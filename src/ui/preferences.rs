@@ -4,7 +4,7 @@ use eframe::egui::{
 };
 
 use crate::app::{LogLevel, ScrcpyDeskApp, GITHUB_REPO_URL};
-use crate::config::{CloseAction, LaunchMode, MirrorPreset, ThemeMode};
+use crate::config::{CloseAction, LaunchMode, ThemeMode};
 use crate::i18n::{t, Language};
 use crate::paths;
 use crate::scrcpy;
@@ -287,38 +287,15 @@ fn render_video_audio_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette)
     let mut changed = false;
 
     section_title(ui, p, t(lang, "画质与帧率", "Video & Frame Rate"));
-    setting_row(ui, p, t(lang, "画质预设", "Quality Preset"), None, |ui| {
-        let mut preset = app.config.mirror.preset;
-        egui::ComboBox::from_id_salt("set_preset_cb")
-            .selected_text(preset.label())
-            .show_ui(ui, |ui| {
-                for cand in [
-                    MirrorPreset::HighQuality,
-                    MirrorPreset::Balanced,
-                    MirrorPreset::LowLatency,
-                    MirrorPreset::AudioOnly,
-                    MirrorPreset::Custom,
-                ] {
-                    if ui.selectable_value(&mut preset, cand, cand.label()).changed() {
-                        app.config.mirror.apply_preset(cand);
-                        changed = true;
-                    }
-                }
-            });
-    });
     setting_row(
         ui,
         p,
         t(lang, "视频码率 (Mbps)", "Video Bitrate (Mbps)"),
         None,
         |ui| {
-            if ui
+            changed |= ui
                 .add(egui::Slider::new(&mut app.config.mirror.video_bit_rate_mbps, 2..=40))
-                .changed()
-            {
-                app.config.mirror.preset = MirrorPreset::Custom;
-                changed = true;
-            }
+                .changed();
         },
     );
     setting_row(
@@ -358,17 +335,6 @@ fn render_video_audio_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette)
                 }
             });
     });
-    setting_row(ui, p, t(lang, "渲染后端", "Render Driver"), None, |ui| {
-        egui::ComboBox::from_id_salt("set_render_cb")
-            .selected_text(&app.config.mirror.render_driver)
-            .show_ui(ui, |ui| {
-                for r in ["direct3d12", "direct3d11", "vulkan", "opengl", "auto"] {
-                    changed |= ui
-                        .selectable_value(&mut app.config.mirror.render_driver, r.to_string(), r)
-                        .changed();
-                }
-            });
-    });
 
     section_title(ui, p, t(lang, "音频与窗口", "Audio & Window"));
     setting_row(
@@ -399,7 +365,7 @@ fn render_vd_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bool 
         ui,
         p,
         t(lang, "跟随窗口动态缩放", "Follow window size (--flex-display)"),
-        Some(t(lang, "拖动窗口边缘自动调整分辨率与横竖屏比例", "Dynamically adapts resolution & orientation to window size")),
+        Some(t(lang, "横竖屏始终按比例缩放（Letterbox），不拉伸画面", "Always scales proportionally without stretching")),
         |ui| {
             changed |= studio_toggle(ui, p, &mut app.config.virtual_display.flex_display).changed();
         },
@@ -462,58 +428,32 @@ fn render_vd_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bool 
         },
     );
 
-    section_title(ui, p, t(lang, "窗口大小与位置记忆", "Window Position & Size Memory"));
-    setting_row(
-        ui,
-        p,
-        t(lang, "记住每个应用的窗口大小和位置", "Remember per-app window size & position"),
-        Some(t(lang, "按应用包名分别保存，下次打开自动还原", "Saved per package name and restored on next launch")),
-        |ui| {
-            changed |=
-                studio_toggle(ui, p, &mut app.config.virtual_display.remember_app_windows)
-                    .changed();
-        },
-    );
-    setting_row(
-        ui,
-        p,
-        t(lang, "记住通用虚拟屏窗口大小和位置", "Remember default VD window"),
-        None,
-        |ui| {
-            changed |= studio_toggle(ui, p, &mut app.config.virtual_display.remember_vd_window)
-                .changed();
-        },
-    );
-
-    // Destructive maintenance isolated at bottom
-    section_title(ui, p, t(lang, "维护", "Maintenance"));
-    let saved_count = app.config.app_window_rects.len()
-        + usize::from(app.config.vd_window_rect.is_some());
+    section_title(ui, p, t(lang, "应用专属画面参数", "Per-App Custom Overrides"));
+    let custom_count = app.config.app_overrides.len();
     setting_row(
         ui,
         p,
         &format!(
             "{} {} {}",
-            t(lang, "已保存", "Saved"),
-            saved_count,
-            t(lang, "条窗口位置记录", "window layout records")
+            t(lang, "已为", "Customized"),
+            custom_count,
+            t(lang, "个应用配置专属参数", "apps with custom display params")
         ),
-        None,
+        Some(t(lang, "在应用列表右键任意图标 →「自定义画面参数」可单独设置分辨率与 DPI", "Right-click any app icon → Customize display params")),
         |ui| {
             if studio_button(
                 ui,
                 p,
-                t(lang, "清除窗口记录", "Clear Saved Rects"),
+                t(lang, "清除专属配置", "Clear Overrides"),
                 Some(Icon::Trash),
                 ButtonVariant::Danger,
-                saved_count > 0,
+                custom_count > 0,
             )
             .clicked()
             {
-                app.config.app_window_rects.clear();
-                app.config.vd_window_rect = None;
+                app.config.app_overrides.clear();
                 changed = true;
-                app.push_toast(LogLevel::Info, "已清除全部窗口大小与位置记录", None);
+                app.push_toast(LogLevel::Info, "已清除全部应用专属画面参数", None);
             }
         },
     );
@@ -669,7 +609,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
 
 fn render_about_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
     let lang = app.config.language;
-    section_title(ui, p, "Scrcpy Desk v0.0.6");
+    section_title(ui, p, "Scrcpy Desk v0.0.7");
     ui.label(
         RichText::new(t(
             lang,
