@@ -1,0 +1,122 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod adb;
+mod app;
+mod config;
+mod paths;
+mod scrcpy;
+mod ui;
+
+use app::{ActiveTab, ScrcpyDeskApp};
+use config::ThemeMode;
+use eframe::egui;
+
+fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let demo_mode = args.iter().any(|a| a == "--demo");
+    let initial_theme = if args.iter().any(|a| a == "--dark") {
+        Some(ThemeMode::Dark)
+    } else if args.iter().any(|a| a == "--light") {
+        Some(ThemeMode::Light)
+    } else {
+        None
+    };
+    let initial_tab = if args.iter().any(|a| a == "--tab-wireless") {
+        Some(ActiveTab::Wireless)
+    } else if args.iter().any(|a| a == "--tab-prefs") {
+        Some(ActiveTab::Preferences)
+    } else if args.iter().any(|a| a == "--tab-logs") {
+        Some(ActiveTab::Logs)
+    } else {
+        None
+    };
+
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("Scrcpy Desk")
+        .with_inner_size([1120.0, 740.0])
+        .with_min_inner_size([920.0, 620.0])
+        .with_icon(build_window_icon());
+
+    let native_options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Scrcpy Desk",
+        native_options,
+        Box::new(move |cc| {
+            Ok(Box::new(ScrcpyDeskApp::new(
+                cc,
+                demo_mode,
+                initial_theme,
+                initial_tab,
+            )))
+        }),
+    )
+}
+
+/// Generates a crisp 64x64 RGBA window/taskbar icon matching the brand emblem directly in code
+/// (zero external image decoding crate required).
+fn build_window_icon() -> egui::IconData {
+    let size = 64u32;
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+
+    for y in 0..size {
+        for x in 0..size {
+            let idx = ((y * size + x) * 4) as usize;
+            let fx = x as f32 + 0.5;
+            let fy = y as f32 + 0.5;
+
+            // Squircle background (radius 15)
+            let dx = (fx - 32.0).abs() - 17.0;
+            let dy = (fy - 32.0).abs() - 17.0;
+            let dist = (dx.max(0.0).hypot(dy.max(0.0))) + dx.max(dy).min(0.0) - 15.0;
+
+            if dist <= 0.5 {
+                let alpha = ((0.5 - dist).clamp(0.0, 1.0) * 255.0) as u8;
+                // Forest Teal #0F766E
+                let (mut r, mut g, mut b) = (0x0Fu8, 0x76u8, 0x6Eu8);
+
+                // Subtle top-left highlight
+                let grad = ((64.0 - fy) / 64.0) * 14.0;
+                r = (r as f32 + grad * 0.4).min(255.0) as u8;
+                g = (g as f32 + grad).min(255.0) as u8;
+                b = (b as f32 + grad * 0.9).min(255.0) as u8;
+
+                // Left outlined phone/display frame
+                let in_outer = (12.0..=40.0).contains(&fx) && (14.0..=50.0).contains(&fy);
+                let in_inner = (16.5..=35.5).contains(&fx) && (18.5..=45.5).contains(&fy);
+                if in_outer && !in_inner {
+                    r = 255;
+                    g = 255;
+                    b = 255;
+                }
+
+                // Right floating mirrored card
+                let in_mirror = (30.0..=52.0).contains(&fx) && (20.0..=46.0).contains(&fy);
+                let in_mirror_border = (28.0..=54.0).contains(&fx) && (18.0..=48.0).contains(&fy);
+                if in_mirror {
+                    r = 225;
+                    g = 247;
+                    b = 244;
+                } else if in_mirror_border {
+                    r = 0x0F;
+                    g = 0x76;
+                    b = 0x6E;
+                }
+
+                rgba[idx] = r;
+                rgba[idx + 1] = g;
+                rgba[idx + 2] = b;
+                rgba[idx + 3] = alpha;
+            }
+        }
+    }
+
+    egui::IconData {
+        rgba,
+        width: size,
+        height: size,
+    }
+}

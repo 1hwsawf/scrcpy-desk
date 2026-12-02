@@ -1,0 +1,8 @@
+/target
+/dist
+*.log
+*.png
+!assets/icon.png
+!assets/screenshots/*.png
+.DS_Store
+Thumbs.db
