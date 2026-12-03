@@ -53,6 +53,7 @@ pub struct Toast {
 }
 
 /// True circular clip-path theme reveal (Telegram / View Transitions style):
+#[allow(dead_code)]
 #[derive(Clone)]
 pub enum ThemeRevealState {
     Capturing {
@@ -612,6 +613,7 @@ impl ScrcpyDeskApp {
         );
     }
 
+    #[allow(dead_code)]
     pub fn trigger_theme_toggle(&mut self, button_center: Pos2) {
         let target_theme = match self.config.theme {
             ThemeMode::Light => ThemeMode::Dark,

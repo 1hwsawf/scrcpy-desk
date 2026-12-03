@@ -183,13 +183,21 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
 
 /// Top floating Material You bar:
 /// Left = Device Switcher Pill (`Redmi 23049RAD8C` + green dot + chevron)
-/// Right = [Day/Night Toggle] then [Battery Pill]
+/// Right = Battery Pill (Day/Night toggle moved into Settings)
 fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, p: &Palette) {
     let lang = app.config.language;
-    let bar_rect = Rect::from_min_max(
-        Pos2::new(full.left() + 14.0, full.top() + 14.0),
-        Pos2::new(full.right() - 14.0, full.top() + 54.0),
-    );
+    let is_wide_deck = full.width() >= 680.0 && app.active_tab == ActiveTab::Deck && !app.settings_open;
+    let bar_rect = if is_wide_deck {
+        Rect::from_min_max(
+            Pos2::new(full.left() + 30.0, full.top() + 30.0),
+            Pos2::new(full.left() + 358.0, full.top() + 70.0),
+        )
+    } else {
+        Rect::from_min_max(
+            Pos2::new(full.left() + 14.0, full.top() + 14.0),
+            Pos2::new(full.right() - 14.0, full.top() + 54.0),
+        )
+    };
 
     let (glass_bg, glass_hover, glass_ink, glass_muted, glass_border) = if p.is_dark {
         (
@@ -201,15 +209,14 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
         )
     } else {
         (
-            Color32::from_rgba_unmultiplied(255, 255, 255, 232),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 226),
             Color32::from_rgba_unmultiplied(243, 243, 250, 245),
-            Color32::from_rgb(0x19, 0x1C, 0x20),
-            Color32::from_rgb(0x42, 0x47, 0x51),
-            Color32::from_rgba_unmultiplied(25, 28, 32, 20),
+            Color32::from_rgb(0x0F, 0x17, 0x2A),
+            Color32::from_rgb(0x47, 0x55, 0x69),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 210),
         )
     };
 
-    let mut trigger_theme: Option<Pos2> = None;
     let mut toggle_dev_menu = false;
 
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect), |ui| {
@@ -248,7 +255,7 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
                 FontId::proportional(13.0),
                 glass_ink,
             );
-            let pill_w = (galley.size().x + 52.0).clamp(118.0, (bar_rect.width() - 124.0).max(118.0));
+            let pill_w = (galley.size().x + 52.0).clamp(118.0, (bar_rect.width() - 80.0).max(118.0));
             let (pr, presp) = ui.allocate_exact_size(Vec2::new(pill_w, 38.0), Sense::click());
             let pbg = if presp.hovered() || app.device_dropdown_open {
                 glass_hover
@@ -284,11 +291,10 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
                 toggle_dev_menu = true;
             }
 
-            // Right side (right_to_left): Battery pill on FAR RIGHT, Day/Night circle to its LEFT
+            // Right side (right_to_left): Battery pill only (Day/Night moved to Settings)
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
 
-                // 1. Material You Battery Pill (far right)
                 if let Some(dev) = &selected {
                     if let Some(lvl) = dev.battery_level {
                         let (br, bresp) = ui.allocate_exact_size(Vec2::new(62.0, 38.0), Sense::hover());
@@ -313,39 +319,10 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
                         bresp.on_hover_text(tip);
                     }
                 }
-
-                // 2. Day/Night Theme Toggle (circular frosted button)
-                let (tr, tresp) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
-                ui.painter().rect(
-                    tr,
-                    CornerRadius::same(19),
-                    if tresp.hovered() { glass_hover } else { glass_bg },
-                    Stroke::new(1.0_f32, glass_border),
-                    StrokeKind::Inside,
-                );
-                let theme_icon = if p.is_dark { Icon::Moon } else { Icon::Sun };
-                draw_icon(
-                    ui.painter(),
-                    Rect::from_center_size(tr.center(), Vec2::splat(17.5)),
-                    theme_icon,
-                    glass_ink,
-                );
-                if tresp.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if tresp
-                    .on_hover_text(t(lang, "切换日/夜主题", "Toggle Light/Dark theme"))
-                    .clicked()
-                {
-                    trigger_theme = Some(tr.center());
-                }
             });
         });
     });
 
-    if let Some(pos) = trigger_theme {
-        app.trigger_theme_toggle(pos);
-    }
     if toggle_dev_menu {
         app.device_dropdown_open = !app.device_dropdown_open;
     }
