@@ -169,7 +169,7 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                         .corner_radius(CornerRadius::same(25))
                         .inner_margin(Margin::symmetric(16, 12))
                         .show(ui, |ui| {
-                            ui.horizontal_centered(|ui| {
+                            ui.horizontal(|ui| {
                                 let (ic_r, _) =
                                     ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
                                 draw_icon(ui.painter(), ic_r, Icon::Search, p.text_secondary);

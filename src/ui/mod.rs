@@ -142,36 +142,33 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
             let stage = if rect.width() >= 680.0 {
                 // Wide mode: center inside 328px Left Control Column above controls
                 Rect::from_min_max(
-                    Pos2::new(rect.left() + 24.0, rect.top() + 66.0),
-                    Pos2::new(rect.left() + 336.0, (rect.bottom() - 256.0).max(rect.top() + 190.0)),
+                    Pos2::new(rect.left() + 24.0, rect.top() + 72.0),
+                    Pos2::new(rect.left() + 336.0, (rect.bottom() - 260.0).max(rect.top() + 190.0)),
                 )
             } else {
-                // Portrait mode: center strictly between top bar and bottom sheet
+                // Portrait mode: center strictly between top bar and bottom sheet with clean breathing room
                 Rect::from_min_max(
-                    Pos2::new(rect.left() + 20.0, rect.top() + 64.0),
-                    Pos2::new(rect.right() - 20.0, (rect.bottom() - 276.0).max(rect.top() + 200.0)),
+                    Pos2::new(rect.left() + 20.0, rect.top() + 70.0),
+                    Pos2::new(rect.right() - 20.0, (rect.bottom() - 282.0).max(rect.top() + 200.0)),
                 )
             };
             let scale = (stage.width() / ts.x).min(stage.height() / ts.y);
             let draw_size = Vec2::new(ts.x * scale, ts.y * scale);
             let draw_rect = Rect::from_center_size(stage.center(), draw_size);
 
-            // Soft elevation shadow + subtle rounded frame around centered live screenshot
+            // Soft elevation shadow + true rounded live phone screenshot (zero square corner bleed!)
             painter.rect_filled(
                 draw_rect.translate(Vec2::new(0.0, 4.0)).expand(2.0),
                 CornerRadius::same(18),
                 Color32::from_rgba_unmultiplied(15, 23, 42, 42),
             );
-            painter.image(
-                tex.id(),
-                draw_rect,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
-            );
+            egui::Image::from_texture((tex.id(), draw_size))
+                .corner_radius(CornerRadius::same(18))
+                .paint_at(ui, draw_rect);
             painter.rect_stroke(
                 draw_rect,
                 CornerRadius::same(18),
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 110)),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
                 StrokeKind::Inside,
             );
         }

@@ -401,17 +401,17 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32
         // Native Android Material 6-tooth Settings Gear (solid Material style)
         Icon::AndroidGear => {
             let c = pt(12.0, 12.0);
-            let outer_r = s * 0.34;
-            let tooth_len = s * 0.10;
-            let tooth_w = (s * 0.16).max(2.4);
-            // 6 evenly spaced teeth (classic Android Material Settings gear)
+            let outer_r = s * 0.36;
+            let tooth_len = s * 0.16;
+            let tooth_w = (s * 0.14).max(2.2);
+            // 6 distinct evenly spaced teeth (classic Android Material Settings gear)
             for i in 0..6 {
                 let a = (i as f32) * PI / 3.0;
-                let p1 = Pos2::new(c.x + a.cos() * (outer_r - tooth_len * 0.6), c.y + a.sin() * (outer_r - tooth_len * 0.6));
-                let p2 = Pos2::new(c.x + a.cos() * (outer_r + tooth_len * 0.6), c.y + a.sin() * (outer_r + tooth_len * 0.6));
+                let p1 = Pos2::new(c.x + a.cos() * (outer_r - tooth_len * 0.5), c.y + a.sin() * (outer_r - tooth_len * 0.5));
+                let p2 = Pos2::new(c.x + a.cos() * (outer_r + tooth_len * 0.55), c.y + a.sin() * (outer_r + tooth_len * 0.55));
                 painter.line_segment([p1, p2], Stroke::new(tooth_w, color));
             }
-            painter.circle_stroke(c, s * 0.25, Stroke::new((s * 0.14).max(2.2), color));
+            painter.circle_stroke(c, s * 0.24, Stroke::new((s * 0.13).max(2.0), color));
         }
         // Native Android Material Cast / Virtual Display icon (screen + bottom-left broadcast waves)
         Icon::AndroidCast => {

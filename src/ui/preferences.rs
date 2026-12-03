@@ -163,7 +163,7 @@ fn render_android_root_page(
                 .inner_margin(Margin::symmetric(18, 16))
                 .show(ui, |ui| {
                     ui.set_min_height(24.0);
-                    ui.horizontal_centered(|ui| {
+                    ui.horizontal(|ui| {
                         let (ic_r, _) =
                             ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
                         draw_icon(ui.painter(), ic_r, Icon::Search, p.text_secondary);
@@ -304,7 +304,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.1.3",
+                        "{} · v0.1.4",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -1439,7 +1439,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
                             .inner_margin(Margin::symmetric(8, 2))
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new("v0.1.3")
+                                    RichText::new("v0.1.4")
                                         .size(11.5)
                                         .strong()
                                         .color(p.accent_text),
