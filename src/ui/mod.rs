@@ -22,8 +22,8 @@ use crate::paths;
 use crate::ui::icons::{draw_icon, Icon};
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
-    fluent_menu_frame, fluent_menu_item, fluent_menu_item_tinted, fluent_menu_separator,
-    studio_button, studio_checkbox, ButtonVariant,
+    fluent_menu_frame, fluent_menu_item, fluent_menu_separator, studio_button, studio_checkbox,
+    ButtonVariant,
 };
 
 pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
