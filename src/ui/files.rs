@@ -50,11 +50,7 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
     let mut batch_download = false;
     let mut batch_delete = false;
 
-    let full_bg = if p.is_dark {
-        Color32::from_rgb(0x11, 0x13, 0x18)
-    } else {
-        Color32::from_rgb(0xF3, 0xF3, 0xFA)
-    };
+    let full_bg = p.canvas;
 
     egui::Area::new(egui::Id::new("files_sheet_v6"))
         .order(Order::Foreground)
@@ -70,20 +66,24 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                 .inner_margin(Margin {
                     left: 16,
                     right: 16,
-                    top: 10,
-                    bottom: 26,
+                    top: 12,
+                    bottom: 20,
                 })
                 .show(ui, |ui| {
-                    let inner = sheet_rect.size() - Vec2::new(32.0, 36.0);
+                    let inner = sheet_rect.size() - Vec2::new(32.0, 32.0);
                     ui.set_min_size(inner);
                     ui.set_max_size(inner);
 
-                    // 1. Full-Window Top App Bar: [←] 文件管理   [⊞/≡] [↻]
+                    // 1. Files by Google Top App Bar: [←] 文件极客   [⊞/≡] [↻]
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
                         let (br, bresp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
+                        ui.painter().circle_filled(
+                            br.center(),
+                            20.0,
+                            if bresp.hovered() { p.surface_hover } else { p.surface_subtle },
+                        );
                         if bresp.hovered() {
-                            ui.painter()
-                                .circle_filled(br.center(), 20.0, p.surface_hover);
                             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                         draw_icon(
@@ -93,10 +93,12 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                             p.text_primary,
                         );
                         if bresp.clicked() {
-                            close_sheet = true;
+                            if app.fm_current_dir != "/sdcard" && app.fm_current_dir != "/" {
+                                nav_dir = Some(adb::parent_remote_path(&app.fm_current_dir));
+                            } else {
+                                close_sheet = true;
+                            }
                         }
-
-                        ui.add_space(4.0);
 
                         if app.fm_multi_select {
                             ui.label(
@@ -105,14 +107,14 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                                     t(lang, "已选择", "Selected"),
                                     app.fm_selected_paths.len()
                                 ))
-                                .size(20.0)
+                                .size(22.0)
                                 .strong()
                                 .color(p.text_primary),
                             );
                         } else {
                             ui.label(
-                                RichText::new(t(lang, "文件管理", "File Manager"))
-                                    .size(20.0)
+                                RichText::new(t(lang, "文件极客", "Files"))
+                                    .size(22.0)
                                     .strong()
                                     .color(p.text_primary),
                             );
@@ -121,12 +123,10 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
 
-                            // Refresh button
                             if small_icon_btn(ui, p, Icon::Refresh, t(lang, "刷新目录", "Refresh")).clicked() {
                                 nav_dir = Some(app.fm_current_dir.clone());
                             }
 
-                            // Grid / List toggle
                             let view_icon = if app.config.fm_grid_view {
                                 Icon::ListView
                             } else {
@@ -144,28 +144,154 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                         });
                     });
 
-                    ui.add_space(6.0);
+                    ui.add_space(12.0);
 
-                    // 3. Horizontal Bookmark Chips
-                    let bookmarks = app.config.file_bookmarks.clone();
-                    egui::ScrollArea::horizontal()
-                        .id_salt("fm_bm_scroll_v6")
+                    // 2. Files by Google Full-Pill Search Bar (50dp)
+                    let search_stroke = if p.is_dark {
+                        Stroke::NONE
+                    } else {
+                        Stroke::new(1.0_f32, p.border)
+                    };
+                    Frame::new()
+                        .fill(if p.is_dark { p.surface_subtle } else { Color32::WHITE })
+                        .stroke(search_stroke)
+                        .corner_radius(CornerRadius::same(25))
+                        .inner_margin(Margin::symmetric(16, 12))
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                for bm in &bookmarks {
-                                    let active = app.fm_current_dir == bm.path;
-                                    let resp = bookmark_chip(ui, p, &bm.name, active);
-                                    if resp.clicked() {
-                                        nav_dir = Some(bm.path.clone());
+                            ui.horizontal_centered(|ui| {
+                                let (ic_r, _) =
+                                    ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                                draw_icon(ui.painter(), ic_r, Icon::Search, p.text_secondary);
+                                ui.add_space(8.0);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut app.fm_search)
+                                        .frame(false)
+                                        .font(FontId::proportional(15.0))
+                                        .desired_width((ui.available_width() - 26.0).max(120.0))
+                                        .hint_text(
+                                            RichText::new(t(lang, "搜索手机文件...", "Search files..."))
+                                                .size(15.0)
+                                                .color(p.text_muted),
+                                        ),
+                                );
+                                if !app.fm_search.is_empty() {
+                                    let (cr, cresp) =
+                                        ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                                    draw_icon(ui.painter(), cr, Icon::Close, p.text_muted);
+                                    if cresp.clicked() {
+                                        app.fm_search.clear();
                                     }
                                 }
                             });
                         });
 
-                    ui.add_space(6.0);
+                    ui.add_space(12.0);
 
-                    // 4. Breadcrumb + Parent Up + Quick Search
+                    // 3. Files by Google 2x3 Category Cards Grid (shown on /sdcard root when not searching)
+                    if app.fm_current_dir == "/sdcard" && app.fm_search.trim().is_empty() {
+                        ui.label(
+                            RichText::new(t(lang, "类别", "Categories"))
+                                .size(13.0)
+                                .strong()
+                                .color(p.text_secondary),
+                        );
+                        ui.add_space(8.0);
+
+                        let tonal = |lb: Color32, lf: Color32, db: Color32, df: Color32| {
+                            if p.is_dark { (db, df) } else { (lb, lf) }
+                        };
+                        let cats: [(&str, &str, Icon, (Color32, Color32)); 6] = [
+                            (
+                                t(lang, "下载", "Downloads"),
+                                "/sdcard/Download",
+                                Icon::Download,
+                                tonal(Color32::from_rgb(0xD3, 0xE3, 0xFD), Color32::from_rgb(0x0B, 0x57, 0xD0), Color32::from_rgb(0x1E, 0x3A, 0x68), Color32::from_rgb(0xA8, 0xC7, 0xFA)),
+                            ),
+                            (
+                                t(lang, "图片", "Images"),
+                                "/sdcard/DCIM",
+                                Icon::Camera,
+                                tonal(Color32::from_rgb(0xCE, 0xEA, 0xD6), Color32::from_rgb(0x13, 0x73, 0x33), Color32::from_rgb(0x18, 0x3A, 0x26), Color32::from_rgb(0x81, 0xC9, 0x95)),
+                            ),
+                            (
+                                t(lang, "视频", "Videos"),
+                                "/sdcard/Movies",
+                                Icon::Play,
+                                tonal(Color32::from_rgb(0xFA, 0xD2, 0xCF), Color32::from_rgb(0xC5, 0x22, 0x1F), Color32::from_rgb(0x4E, 0x20, 0x20), Color32::from_rgb(0xF6, 0xAE, 0xA9)),
+                            ),
+                            (
+                                t(lang, "音频", "Audio"),
+                                "/sdcard/Music",
+                                Icon::AndroidVolume,
+                                tonal(Color32::from_rgb(0xFE, 0xE2, 0xB3), Color32::from_rgb(0xB0, 0x60, 0x00), Color32::from_rgb(0x47, 0x2F, 0x16), Color32::from_rgb(0xFD, 0xD6, 0x63)),
+                            ),
+                            (
+                                t(lang, "文档", "Documents"),
+                                "/sdcard/Documents",
+                                Icon::File,
+                                tonal(Color32::from_rgb(0xE8, 0xDD, 0xFC), Color32::from_rgb(0x65, 0x1F, 0xFF), Color32::from_rgb(0x36, 0x26, 0x56), Color32::from_rgb(0xD3, 0xB8, 0xFF)),
+                            ),
+                            (
+                                t(lang, "安装包", "Apps / APKs"),
+                                "/sdcard/Download",
+                                Icon::Package,
+                                tonal(Color32::from_rgb(0xCB, 0xF0, 0xF8), Color32::from_rgb(0x00, 0x7B, 0x83), Color32::from_rgb(0x16, 0x3B, 0x42), Color32::from_rgb(0x78, 0xD9, 0xEC)),
+                            ),
+                        ];
+
+                        let gap = 8.0_f32;
+                        let card_w = ((ui.available_width() - gap) * 0.5).max(120.0);
+                        for row_cats in cats.chunks(2) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                for (lbl, path, ic, (cbg, cfg)) in row_cats {
+                                    let (cr, cresp) = ui.allocate_exact_size(
+                                        Vec2::new(card_w, 54.0),
+                                        Sense::click(),
+                                    );
+                                    let hov = ui.ctx().animate_bool_responsive(
+                                        cresp.id.with("fg_cat"),
+                                        cresp.hovered(),
+                                    );
+                                    let fill = if hov > 0.01 {
+                                        egui::lerp(
+                                            egui::Rgba::from(p.surface)..=egui::Rgba::from(p.surface_subtle),
+                                            hov,
+                                        )
+                                        .into()
+                                    } else {
+                                        p.surface
+                                    };
+                                    ui.painter().rect_filled(cr, CornerRadius::same(16), fill);
+                                    let ic_c = Pos2::new(cr.left() + 26.0, cr.center().y);
+                                    ui.painter().circle_filled(ic_c, 16.0, *cbg);
+                                    draw_icon(
+                                        ui.painter(),
+                                        Rect::from_center_size(ic_c, Vec2::splat(16.0)),
+                                        *ic,
+                                        *cfg,
+                                    );
+                                    ui.painter().text(
+                                        Pos2::new(cr.left() + 50.0, cr.center().y),
+                                        Align2::LEFT_CENTER,
+                                        *lbl,
+                                        FontId::proportional(14.0),
+                                        p.text_primary,
+                                    );
+                                    if cresp.hovered() {
+                                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    if cresp.clicked() {
+                                        nav_dir = Some((*path).to_string());
+                                    }
+                                }
+                            });
+                            ui.add_space(6.0);
+                        }
+                        ui.add_space(6.0);
+                    }
+
+                    // 4. Internal Storage Breadcrumb + Sort Control
                     ui.horizontal(|ui| {
                         if app.fm_current_dir != "/sdcard" && app.fm_current_dir != "/" {
                             if ui.small_button("↑").on_hover_text(t(lang, "上级目录", "Parent")).clicked() {
@@ -178,24 +304,18 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                             .map(|r| format!("内部存储 › {}", r.replace('/', " › ")))
                             .unwrap_or_else(|| {
                                 if app.fm_current_dir == "/sdcard" {
-                                    t(lang, "内部存储", "Internal Storage").to_string()
+                                    t(lang, "内部存储空间", "Internal Storage").to_string()
                                 } else {
                                     app.fm_current_dir.clone()
                                 }
                             });
                         ui.label(
                             RichText::new(crumb_short)
-                                .size(11.5)
+                                .size(13.0)
                                 .strong()
                                 .color(p.text_secondary),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut app.fm_search)
-                                    .desired_width(92.0)
-                                    .hint_text(t(lang, "筛选...", "Filter...")),
-                            );
-                            // Audit #10: Compact Sort Toggle (Name / Modified / Size, click to cycle or flip order)
                             let sort_lbl = match app.fm_sort_by {
                                 FileSortBy::Name => t(lang, "名称", "Name"),
                                 FileSortBy::Modified => t(lang, "时间", "Time"),
@@ -657,6 +777,7 @@ fn small_icon_btn(ui: &mut egui::Ui, p: &Palette, icon: Icon, tip: &str) -> egui
     resp.on_hover_text(tip)
 }
 
+#[allow(dead_code)]
 fn bookmark_chip(ui: &mut egui::Ui, p: &Palette, label: &str, active: bool) -> egui::Response {
     let galley = ui
         .painter()

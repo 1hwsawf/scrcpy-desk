@@ -175,9 +175,12 @@ pub struct ScrcpyDeskApp {
     pub settings_open: bool,
     pub settings_anim: f32,
     pub settings_subpage: Option<usize>,
+    pub settings_last_subpage: Option<usize>,
     pub settings_direct_subpage: bool,
     pub settings_subpage_anim: f32,
     pub settings_search: String,
+    /// 0 = All, 1 = Error, 2 = Warn
+    pub settings_log_filter: u8,
     pub device_dropdown_open: bool,
 
     // Long-press & Drag App Icon to Pin to Favorites (mobile launcher interaction)
@@ -218,8 +221,11 @@ pub struct ScrcpyDeskApp {
     pub live_fps: HashMap<String, u32>,
 
     // Customizable & Replaceable Favorite Apps (`常用应用`) Manager Modal
+    #[allow(dead_code)]
     pub managing_favorites: bool,
+    #[allow(dead_code)]
     pub replacing_favorite_slot: Option<usize>,
+    #[allow(dead_code)]
     pub fav_search_filter: String,
 
     // Chinese App List + Real Extracted & Disk-Cached App Icons
@@ -352,9 +358,11 @@ impl ScrcpyDeskApp {
             settings_open: false,
             settings_anim: 0.0,
             settings_subpage: None,
+            settings_last_subpage: None,
             settings_direct_subpage: false,
             settings_subpage_anim: 0.0,
             settings_search: String::new(),
+            settings_log_filter: 0,
             device_dropdown_open: false,
             drag_hold_candidate: None,
             dragging_fav_app: None,
@@ -2633,10 +2641,12 @@ impl ScrcpyDeskApp {
                 CloseAction::MinimizeToTray => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     self.minimize_to_tray_now(ctx);
+                    ctx.request_repaint();
                 }
                 CloseAction::Ask => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     self.show_close_dialog = true;
+                    ctx.request_repaint();
                 }
             }
         }
@@ -2661,12 +2671,12 @@ impl eframe::App for ScrcpyDeskApp {
 
         // Smooth bottom-sheet App Drawer slide animation (0.0 <-> 1.0)
         let target_anim = if self.app_drawer_open { 1.0_f32 } else { 0.0_f32 };
-        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.033);
         let diff = target_anim - self.app_drawer_anim;
-        let drawer_animating = diff.abs() > 0.002;
+        let drawer_animating = diff.abs() > 0.0015;
         if drawer_animating {
-            self.app_drawer_anim += diff * (1.0 - (-dt * 16.0).exp());
-            if (target_anim - self.app_drawer_anim).abs() <= 0.002 {
+            self.app_drawer_anim += diff * (1.0 - (-dt * 15.0).exp());
+            if (target_anim - self.app_drawer_anim).abs() <= 0.0015 {
                 self.app_drawer_anim = target_anim;
             }
         }
@@ -2674,23 +2684,29 @@ impl eframe::App for ScrcpyDeskApp {
         // Smooth native Android open/close animation for Full-Window `投屏设置` (0.0 <-> 1.0)
         let target_set = if self.settings_open { 1.0_f32 } else { 0.0_f32 };
         let diff_set = target_set - self.settings_anim;
-        let settings_animating = diff_set.abs() > 0.002;
+        let settings_animating = diff_set.abs() > 0.0015;
         if settings_animating {
-            self.settings_anim += diff_set * (1.0 - (-dt * 18.0).exp());
-            if (target_set - self.settings_anim).abs() <= 0.002 {
+            self.settings_anim += diff_set * (1.0 - (-dt * 14.5).exp());
+            if (target_set - self.settings_anim).abs() <= 0.0015 {
                 self.settings_anim = target_set;
             }
         }
 
-        // Smooth native Android Activity slide animation for Settings subpages (0.0 <-> 1.0)
+        // Smooth Shared-Axis X animation for Settings subpages (both enter 0->1 and exit 1->0)
+        if let Some(sub) = self.settings_subpage {
+            self.settings_last_subpage = Some(sub);
+        }
         let target_sub = if self.settings_subpage.is_some() { 1.0_f32 } else { 0.0_f32 };
         let diff_sub = target_sub - self.settings_subpage_anim;
-        let subpage_animating = diff_sub.abs() > 0.002;
+        let subpage_animating = diff_sub.abs() > 0.0015;
         if subpage_animating {
-            self.settings_subpage_anim += diff_sub * (1.0 - (-dt * 19.0).exp());
-            if (target_sub - self.settings_subpage_anim).abs() <= 0.002 {
+            self.settings_subpage_anim += diff_sub * (1.0 - (-dt * 14.5).exp());
+            if (target_sub - self.settings_subpage_anim).abs() <= 0.0015 {
                 self.settings_subpage_anim = target_sub;
             }
+        }
+        if self.settings_subpage.is_none() && self.settings_subpage_anim <= 0.002 {
+            self.settings_last_subpage = None;
         }
 
         let should_prevent_sleep = self.config.mirror.prevent_pc_sleep

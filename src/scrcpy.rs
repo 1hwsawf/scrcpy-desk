@@ -937,6 +937,12 @@ pub fn build_scrcpy_args(
         if !camera.size.trim().is_empty() {
             args.push(format!("--camera-size={}", camera.size.trim()));
         }
+        if !camera.aspect_ratio.trim().is_empty() {
+            args.push(format!("--camera-ar={}", camera.aspect_ratio.trim()));
+        }
+        if !camera.orientation.is_empty() && camera.orientation != "auto" {
+            args.push(format!("--capture-orientation={}", camera.orientation));
+        }
         if camera.fps > 0 {
             args.push(format!("--camera-fps={}", camera.fps));
         }
@@ -1062,6 +1068,9 @@ pub fn build_scrcpy_args(
         {
             args.push(format!("--orientation={}", options.orientation));
         }
+        if options.video_buffer_ms > 0 {
+            args.push(format!("--video-buffer={}", options.video_buffer_ms));
+        }
     }
 
     if !eff_audio {
@@ -1075,6 +1084,9 @@ pub fn build_scrcpy_args(
         }
         if options.audio_bit_rate_kbps > 0 && options.audio_bit_rate_kbps != 128 {
             args.push(format!("--audio-bit-rate={}K", options.audio_bit_rate_kbps));
+        }
+        if options.audio_buffer_ms > 0 && options.audio_buffer_ms != 50 {
+            args.push(format!("--audio-buffer={}", options.audio_buffer_ms));
         }
     }
 
@@ -1109,6 +1121,15 @@ pub fn build_scrcpy_args(
     }
     if options.no_control {
         args.push("--no-control".to_string());
+    }
+    if options.no_clipboard_autosync {
+        args.push("--no-clipboard-autosync".to_string());
+    }
+    if !options.keyboard_mode.is_empty() && options.keyboard_mode != "sdk" {
+        args.push(format!("--keyboard={}", options.keyboard_mode));
+    }
+    if !options.mouse_mode.is_empty() && options.mouse_mode != "sdk" {
+        args.push(format!("--mouse={}", options.mouse_mode));
     }
 
     let title = if let Some((_, app_name)) = start_app_override {

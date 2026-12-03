@@ -163,17 +163,18 @@ pub fn create_desktop_shortcut(
     #[cfg(windows)]
     {
         let lnk_path = desktop.join(format!("{}.lnk", file_stem));
-        let target_str = scrcpy_path.to_string_lossy().replace('\'', "''");
+        let self_exe = std::env::current_exe().unwrap_or_else(|_| scrcpy_path.to_path_buf());
+        let target_str = self_exe.to_string_lossy().replace('\'', "''");
         let work_dir = scrcpy_path
             .parent()
             .map(|p| p.to_string_lossy().replace('\'', "''"))
             .unwrap_or_default();
         let lnk_str = lnk_path.to_string_lossy().replace('\'', "''");
-        let icon_str = std::env::current_exe()
-            .map(|p| p.to_string_lossy().replace('\'', "''"))
-            .unwrap_or_else(|_| target_str.clone());
+        let icon_str = target_str.clone();
 
-        let joined_args = args
+        let mut full_args = vec!["--launch-scrcpy".to_string()];
+        full_args.extend(args.iter().cloned());
+        let joined_args = full_args
             .iter()
             .map(|a| {
                 if a.contains(' ') {
@@ -186,7 +187,7 @@ pub fn create_desktop_shortcut(
             .join(" ")
             .replace('\'', "''");
 
-        // WindowStyle 7 = Minimized console so no flashing terminal appears when double-clicking shortcut
+        // Target ScrcpyDesk.exe (GUI subsystem: zero flashing terminal) with WindowStyle = 1 (Normal foreground)
         let ps_script = format!(
             "$ws = New-Object -ComObject WScript.Shell; \
              $s = $ws.CreateShortcut('{lnk}'); \
@@ -194,7 +195,7 @@ pub fn create_desktop_shortcut(
              $s.Arguments = '{args}'; \
              $s.WorkingDirectory = '{wd}'; \
              $s.IconLocation = '{icon},0'; \
-             $s.WindowStyle = 7; \
+             $s.WindowStyle = 1; \
              $s.Save()",
             lnk = lnk_str,
             target = target_str,

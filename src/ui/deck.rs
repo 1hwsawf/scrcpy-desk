@@ -573,16 +573,15 @@ fn render_favorites_only_row(
     is_online: bool,
     cell_w: f32,
 ) {
-    let lang = app.config.language;
+    let _ = app.config.language;
     let favs = app.config.pinned_tray_apps.clone();
     let mut launch_app: Option<(String, String)> = None;
     let mut open_ctx: Option<(Pos2, AndroidAppInfo)> = None;
-    let mut open_manage = false;
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
 
-        for fav in favs.iter().take(3) {
+        for fav in favs.iter().take(4) {
             if is_online && !serial.is_empty() {
                 app.request_app_icon(serial, &fav.package);
             }
@@ -612,10 +611,6 @@ fn render_favorites_only_row(
                 ));
             }
         }
-
-        if draw_add_tile(ui, p, t(lang, "添加", "Add"), cell_w).clicked() {
-            open_manage = true;
-        }
     });
 
     if let Some((pkg, name)) = launch_app {
@@ -625,11 +620,6 @@ fn render_favorites_only_row(
         app.close_all_context_menus();
         app.app_context_menu = Some((pos, serial.to_string(), info));
         app.context_menu_opened_at = Instant::now();
-    }
-    if open_manage {
-        app.managing_favorites = true;
-        app.replacing_favorite_slot = None;
-        app.fav_search_filter.clear();
     }
 }
 
@@ -745,7 +735,6 @@ fn render_expanded_app_drawer(
 
     let mut launch_app: Option<(String, String)> = None;
     let mut open_ctx: Option<(Pos2, AndroidAppInfo)> = None;
-    let mut open_manage = false;
     let mut open_settings_app = false;
     let mut open_files_app = false;
     let mut fav_drop_rect: Option<Rect> = None;
@@ -786,22 +775,6 @@ fn render_expanded_app_drawer(
                             .strong()
                             .color(if is_dragging_fav { p.accent_text } else { p.text_secondary }),
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let mresp = ui.add(
-                            egui::Label::new(
-                                RichText::new(t(lang, "管理", "Manage"))
-                                    .size(11.5)
-                                    .color(p.accent_text),
-                            )
-                            .sense(Sense::click()),
-                        );
-                        if mresp.hovered() {
-                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        if mresp.clicked() {
-                            open_manage = true;
-                        }
-                    });
                 });
                 ui.add_space(6.0);
 
@@ -832,7 +805,7 @@ fn render_expanded_app_drawer(
                         let mut slots_used = 0usize;
 
                         let max_favs = if recents.is_empty() || cols <= 4 {
-                            cols.saturating_sub(1).max(1)
+                            cols.max(1)
                         } else {
                             (cols / 2).max(1)
                         };
@@ -865,13 +838,6 @@ fn render_expanded_app_drawer(
                                         is_system: false,
                                     },
                                 ));
-                            }
-                            slots_used += 1;
-                        }
-
-                        if slots_used < cols {
-                            if draw_add_tile(ui, p, t(lang, "添加", "Add"), cell_w).clicked() {
-                                open_manage = true;
                             }
                             slots_used += 1;
                         }
@@ -1007,7 +973,7 @@ fn render_expanded_app_drawer(
                 ui.add_space(8.0);
             }
 
-            // All Apps header + hint for long-press drag-to-favorite
+            // All Apps header
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!(
@@ -1019,13 +985,6 @@ fn render_expanded_app_drawer(
                     .strong()
                     .color(p.text_secondary),
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(t(lang, "长按拖动可添加到常用", "Hold & drag to pin"))
-                            .size(10.5)
-                            .color(p.text_muted),
-                    );
-                });
             });
             ui.add_space(8.0);
 
@@ -1200,11 +1159,6 @@ fn render_expanded_app_drawer(
         app.app_context_menu = Some((pos, serial, info));
         app.context_menu_opened_at = Instant::now();
     }
-    if open_manage {
-        app.managing_favorites = true;
-        app.replacing_favorite_slot = None;
-        app.fav_search_filter.clear();
-    }
 }
 
 /// Draws the built-in `文件管理` (File Manager) app icon tile to the left of `投屏设置`.
@@ -1326,50 +1280,6 @@ fn draw_settings_app_tile(
     resp.on_hover_text(label)
 }
 
-fn draw_add_tile(ui: &mut egui::Ui, p: &Palette, label: &str, width: f32) -> egui::Response {
-    let (ar, aresp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click());
-    let box_rect = Rect::from_center_size(
-        Pos2::new(ar.center().x, ar.top() + 27.0),
-        Vec2::splat(44.0),
-    );
-    ui.painter().rect(
-        box_rect,
-        CornerRadius::same(13),
-        if aresp.hovered() {
-            if p.is_dark {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 18)
-            } else {
-                Color32::from_rgba_unmultiplied(15, 23, 42, 12)
-            }
-        } else {
-            Color32::TRANSPARENT
-        },
-        Stroke::new(1.2_f32, p.border_strong),
-        StrokeKind::Inside,
-    );
-    draw_icon(
-        ui.painter(),
-        Rect::from_center_size(box_rect.center(), Vec2::splat(16.0)),
-        Icon::Plus,
-        p.text_secondary,
-    );
-    ui.painter().text(
-        Pos2::new(ar.center().x, ar.top() + 62.0),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(11.5),
-        p.text_secondary,
-    );
-    if aresp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    aresp
-}
-
-/// Draws a crisp app icon tile:
-/// - 44×44 rounded icon with subtle 1px border + soft shadow (keeps white icons like Grok/Chrome visible!)
-/// - Audit #11: Subtle accent dot badge at top-right when `has_override` is true
-/// - Full 2-line wrapped label using actual pixel width
 fn draw_app_tile(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -1494,230 +1404,6 @@ fn app_fallback_color(pkg: &str) -> Color32 {
         .bytes()
         .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
     palette[hash % palette.len()]
-}
-
-pub fn render_manage_favorites_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
-    let lang = app.config.language;
-    let screen = ctx.screen_rect();
-    let mut open = app.managing_favorites;
-    let serial = app.selected_serial.clone().unwrap_or_default();
-    let apps = app.device_apps.get(&serial).cloned().unwrap_or_default();
-
-    let mut remove_idx: Option<usize> = None;
-    let mut add_or_replace: Option<(String, String)> = None;
-
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        open = false;
-    }
-
-    // Soft scrim
-    egui::Area::new(egui::Id::new("manage_favs_scrim"))
-        .order(Order::Foreground)
-        .fixed_pos(screen.min)
-        .show(ctx, |ui| {
-            let (sr, sresp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            let scrim = if p.is_dark {
-                Color32::from_rgba_unmultiplied(0, 0, 0, 140)
-            } else {
-                Color32::from_rgba_unmultiplied(15, 23, 42, 68)
-            };
-            ui.painter().rect_filled(sr, CornerRadius::ZERO, scrim);
-            if sresp.clicked() {
-                open = false;
-            }
-        });
-
-    let modal_w = (screen.width() - 32.0).clamp(300.0, 380.0);
-    egui::Area::new(egui::Id::new("manage_favs_card_v13"))
-        .order(Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-        .show(ctx, |ui| {
-            Frame::new()
-                .fill(p.surface)
-                .stroke(Stroke::new(1.0_f32, p.border))
-                .corner_radius(CornerRadius::same(20))
-                .shadow(p.toast_shadow)
-                .inner_margin(Margin::same(16))
-                .show(ui, |ui| {
-                    ui.set_width(modal_w - 32.0);
-                    let inner_w = modal_w - 32.0;
-
-                    // Header row
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(t(lang, "管理常用应用", "Manage Favorite Apps"))
-                                .size(17.0)
-                                .strong()
-                                .color(p.text_primary),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let (cr, cresp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
-                            if cresp.hovered() {
-                                ui.painter().circle_filled(cr.center(), 15.0, p.surface_hover);
-                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                            }
-                            draw_icon(
-                                ui.painter(),
-                                Rect::from_center_size(cr.center(), Vec2::splat(14.0)),
-                                Icon::Close,
-                                p.text_secondary,
-                            );
-                            if cresp.clicked() {
-                                open = false;
-                            }
-                        });
-                    });
-
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(t(lang, "已添加的常用应用", "Pinned Favorites"))
-                            .size(12.0)
-                            .strong()
-                            .color(p.text_secondary),
-                    );
-                    ui.add_space(4.0);
-
-                    let pinned = app.config.pinned_tray_apps.clone();
-                    if pinned.is_empty() {
-                        ui.label(
-                            RichText::new(t(lang, "暂无常用应用", "No pinned apps"))
-                                .size(12.0)
-                                .color(p.text_muted),
-                        );
-                    } else {
-                        for (idx, fav) in pinned.iter().enumerate() {
-                            Frame::new()
-                                .fill(p.surface_subtle)
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::symmetric(10, 6))
-                                .show(ui, |ui| {
-                                    ui.set_width((inner_w - 20.0).max(120.0));
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            RichText::new(&fav.name)
-                                                .size(13.0)
-                                                .color(p.text_primary),
-                                        );
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                if studio_button(
-                                                    ui,
-                                                    p,
-                                                    t(lang, "移除", "Remove"),
-                                                    None,
-                                                    ButtonVariant::Danger,
-                                                    true,
-                                                )
-                                                .clicked()
-                                                {
-                                                    remove_idx = Some(idx);
-                                                }
-                                                if studio_button(
-                                                    ui,
-                                                    p,
-                                                    t(lang, "替换", "Replace"),
-                                                    None,
-                                                    ButtonVariant::Secondary,
-                                                    true,
-                                                )
-                                                .clicked()
-                                                {
-                                                    app.replacing_favorite_slot = Some(idx);
-                                                }
-                                            },
-                                        );
-                                    });
-                                });
-                            ui.add_space(4.0);
-                        }
-                    }
-
-                    ui.add_space(6.0);
-                    let prompt = match app.replacing_favorite_slot {
-                        Some(slot) => format!("选择应用替换第 {} 个位置：", slot + 1),
-                        None => t(lang, "搜索并添加手机应用", "Search & add app").to_string(),
-                    };
-                    ui.label(RichText::new(prompt).size(12.0).strong().color(p.accent_text));
-                    ui.add_space(4.0);
-
-                    Frame::new()
-                        .fill(p.surface_subtle)
-                        .stroke(Stroke::new(1.0_f32, p.border))
-                        .corner_radius(CornerRadius::same(12))
-                        .inner_margin(Margin::symmetric(12, 8))
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut app.fav_search_filter)
-                                    .frame(false)
-                                    .desired_width((inner_w - 24.0).max(120.0))
-                                    .hint_text(t(lang, "输入应用名或包名...", "App name or package...")),
-                            );
-                        });
-                    ui.add_space(8.0);
-
-                    let q = app.fav_search_filter.trim().to_lowercase();
-                    egui::ScrollArea::vertical()
-                        .id_salt("manage_favs_scroll_v13")
-                        .max_height(210.0)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.set_width(inner_w);
-                            for a in apps
-                                .iter()
-                                .filter(|a| {
-                                    q.is_empty()
-                                        || a.name.to_lowercase().contains(&q)
-                                        || a.package.to_lowercase().contains(&q)
-                                })
-                                .take(60)
-                            {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(&a.name)
-                                            .size(13.0)
-                                            .color(p.text_primary),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if studio_button(
-                                                ui,
-                                                p,
-                                                "+",
-                                                None,
-                                                ButtonVariant::Subtle,
-                                                true,
-                                            )
-                                            .clicked()
-                                            {
-                                                add_or_replace =
-                                                    Some((a.package.clone(), a.name.clone()));
-                                            }
-                                        },
-                                    );
-                                });
-                                ui.add_space(2.0);
-                            }
-                        });
-                });
-        });
-
-    if let Some(idx) = remove_idx {
-        if idx < app.config.pinned_tray_apps.len() {
-            app.config.pinned_tray_apps.remove(idx);
-            app.save_config();
-        }
-    }
-    if let Some((pkg, name)) = add_or_replace {
-        if let Some(slot) = app.replacing_favorite_slot.take() {
-            app.config.replace_pinned_tray_app(slot, &pkg, &name);
-        } else {
-            app.config.toggle_pinned_tray_app(&pkg, &name);
-        }
-        app.save_config();
-    }
-    app.managing_favorites = open;
 }
 
 pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {

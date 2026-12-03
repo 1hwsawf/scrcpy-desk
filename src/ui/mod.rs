@@ -66,9 +66,6 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     if app.editing_alias_serial.is_some() {
         render_alias_modal(app, ctx, p);
     }
-    if app.managing_favorites {
-        deck::render_manage_favorites_modal(app, ctx, p);
-    }
     if app.editing_app_override.is_some() {
         deck::render_app_override_modal(app, ctx, p);
     }
@@ -181,169 +178,172 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
     }
 }
 
-/// Top floating Material You bar:
-/// Left = Device Switcher Pill (`Redmi 23049RAD8C` + green dot + chevron)
-/// Right = Battery Pill (Day/Night toggle moved into Settings)
+/// Top floating unified Material You capsule (图一):
+/// Single full-width white pill containing Left = green status dot + device name, Right = Android 17 battery pill.
 fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, p: &Palette) {
     let lang = app.config.language;
     let is_wide_deck = full.width() >= 680.0 && app.active_tab == ActiveTab::Deck && !app.settings_open;
     let bar_rect = if is_wide_deck {
         Rect::from_min_max(
             Pos2::new(full.left() + 16.0, full.top() + 16.0),
-            Pos2::new(full.left() + 344.0, full.top() + 54.0),
+            Pos2::new(full.left() + 344.0, full.top() + 60.0),
         )
     } else {
         Rect::from_min_max(
             Pos2::new(full.left() + 14.0, full.top() + 14.0),
-            Pos2::new(full.right() - 14.0, full.top() + 54.0),
+            Pos2::new(full.right() - 14.0, full.top() + 58.0),
         )
     };
 
-    let (glass_bg, glass_hover, glass_ink, glass_muted, glass_border) = if p.is_dark {
+    let (pill_bg, pill_hover, pill_ink, pill_border) = if p.is_dark {
         (
-            Color32::from_rgba_unmultiplied(0x1E, 0x21, 0x28, 235),
-            Color32::from_rgba_unmultiplied(0x28, 0x2C, 0x36, 245),
+            Color32::from_rgba_unmultiplied(0x1E, 0x21, 0x28, 240),
+            Color32::from_rgba_unmultiplied(0x28, 0x2C, 0x36, 248),
             Color32::from_rgb(0xE3, 0xE2, 0xE9),
-            Color32::from_rgb(0xC4, 0xC6, 0xD0),
             Color32::from_rgba_unmultiplied(255, 255, 255, 18),
         )
     } else {
         (
-            Color32::from_rgba_unmultiplied(255, 255, 255, 245),
-            Color32::from_rgba_unmultiplied(0xEC, 0xF1, 0xFA, 252),
-            Color32::from_rgb(0x18, 0x1C, 0x24),
-            Color32::from_rgb(0x44, 0x47, 0x4E),
-            Color32::from_rgba_unmultiplied(25, 36, 58, 16),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 248),
+            Color32::from_rgba_unmultiplied(0xF5, 0xF4, 0xFA, 252),
+            Color32::from_rgb(0x1B, 0x1B, 0x1F),
+            Color32::from_rgba_unmultiplied(27, 27, 31, 14),
         )
     };
 
-    let mut toggle_dev_menu = false;
-
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect), |ui| {
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-
-            // Left: Device Selector AssistChip Pill
-            let selected = app.selected_device().cloned();
-            let (dev_label, dot_color) = match &selected {
-                Some(dev) => {
-                    let name = app.device_display_name(dev);
-                    let short: String = if name.chars().count() > 16 {
-                        format!("{}…", name.chars().take(15).collect::<String>())
-                    } else {
-                        name
-                    };
-                    let dot = if app.is_device_mirroring(&dev.serial) {
-                        p.accent
-                    } else {
-                        match dev.state {
-                            DeviceState::Online => p.success,
-                            DeviceState::Unauthorized => Color32::from_rgb(0xE3, 0x74, 0x00),
-                            _ => p.danger,
-                        }
-                    };
-                    (short, dot)
-                }
-                None => (
-                    t(lang, "未连接设备", "No Device").to_string(),
-                    p.text_muted,
-                ),
-            };
-
-            let galley = ui.painter().layout_no_wrap(
-                dev_label.clone(),
-                FontId::proportional(13.0),
-                glass_ink,
-            );
-            let pill_w = (galley.size().x + 52.0).clamp(118.0, (bar_rect.width() - 80.0).max(118.0));
-            let (pr, presp) = ui.allocate_exact_size(Vec2::new(pill_w, 38.0), Sense::click());
-            let pbg = if presp.hovered() || app.device_dropdown_open {
-                glass_hover
+    let selected = app.selected_device().cloned();
+    let (dev_label, dot_color) = match &selected {
+        Some(dev) => {
+            let name = app.device_display_name(dev);
+            let short: String = if name.chars().count() > 20 {
+                format!("{}…", name.chars().take(19).collect::<String>())
             } else {
-                glass_bg
+                name
             };
-            ui.painter().rect(
-                pr,
-                CornerRadius::same(19),
-                pbg,
-                Stroke::new(1.0_f32, glass_border),
-                StrokeKind::Inside,
-            );
-            ui.painter()
-                .circle_filled(Pos2::new(pr.left() + 16.0, pr.center().y), 4.0, dot_color);
-            ui.painter().text(
-                Pos2::new(pr.left() + 27.0, pr.center().y),
-                Align2::LEFT_CENTER,
-                &dev_label,
-                FontId::proportional(13.0),
-                glass_ink,
-            );
-            draw_icon(
-                ui.painter(),
-                Rect::from_center_size(Pos2::new(pr.right() - 15.0, pr.center().y), Vec2::splat(14.0)),
-                Icon::ChevronDown,
-                glass_muted,
-            );
-            if presp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if presp.clicked() {
-                toggle_dev_menu = true;
-            }
-
-            // Right side (right_to_left): Battery pill only (Day/Night moved to Settings)
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-
-                if let Some(dev) = &selected {
-                    if let Some(lvl) = dev.battery_level {
-                        let w = if dev.is_charging { 56.0 } else { 48.0 };
-                        let (br, bresp) = ui.allocate_exact_size(Vec2::new(w, 28.0), Sense::hover());
-                        draw_android17_battery(ui.painter(), br.center(), lvl, dev.is_charging, p.is_dark);
-                        let tip = if dev.is_charging {
-                            format!(
-                                "{} · {}% ({})",
-                                app.device_display_name(dev),
-                                lvl,
-                                t(lang, "充电中", "Charging")
-                            )
-                        } else {
-                            format!("{} · {}%", app.device_display_name(dev), lvl)
-                        };
-                        bresp.on_hover_text(tip);
-                    }
+            let dot = if app.is_device_mirroring(&dev.serial) {
+                p.accent
+            } else {
+                match dev.state {
+                    DeviceState::Online => p.success,
+                    DeviceState::Unauthorized => Color32::from_rgb(0xE3, 0x74, 0x00),
+                    _ => p.danger,
                 }
-            });
-        });
-    });
+            };
+            (short, dot)
+        }
+        None => (
+            t(lang, "未连接设备", "No Device").to_string(),
+            p.text_muted,
+        ),
+    };
+
+    let mut toggle_dev_menu = false;
+    let resp = ui.interact(bar_rect, ui.id().with("unified_top_device_pill"), Sense::click());
+    let bg = if resp.hovered() || app.device_dropdown_open {
+        pill_hover
+    } else {
+        pill_bg
+    };
+
+    // Soft elevation shadow underneath unified white capsule (图一)
+    if !p.is_dark {
+        ui.painter().rect_filled(
+            bar_rect.translate(Vec2::new(0.0, 2.0)),
+            CornerRadius::same(22),
+            Color32::from_rgba_unmultiplied(27, 27, 31, 14),
+        );
+    }
+    ui.painter().rect(
+        bar_rect,
+        CornerRadius::same(22),
+        bg,
+        Stroke::new(1.0_f32, pill_border),
+        StrokeKind::Inside,
+    );
+
+    // Left: Green status dot + Device name
+    ui.painter().circle_filled(
+        Pos2::new(bar_rect.left() + 18.0, bar_rect.center().y),
+        4.5,
+        dot_color,
+    );
+    ui.painter().text(
+        Pos2::new(bar_rect.left() + 31.0, bar_rect.center().y),
+        Align2::LEFT_CENTER,
+        &dev_label,
+        FontId::proportional(14.0),
+        pill_ink,
+    );
+
+    // Right: Android 17 horizontal battery pill inside the same unified capsule
+    if let Some(dev) = &selected {
+        if let Some(lvl) = dev.battery_level {
+            let bat_w = if dev.is_charging { 56.0 } else { 48.0 };
+            let bat_center = Pos2::new(bar_rect.right() - 14.0 - bat_w * 0.5, bar_rect.center().y);
+            draw_android17_battery(ui.painter(), bat_center, lvl, dev.is_charging, p.is_dark);
+        }
+    }
+
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() {
+        toggle_dev_menu = true;
+    }
 
     if toggle_dev_menu {
         app.device_dropdown_open = !app.device_dropdown_open;
     }
 }
 
-/// Exact Android 17 frameless battery icon matching reference:
-/// - Normal: #5C5F66 track, straight-cut #0B0C0E black fill, bold white text, right terminal nub
-/// - Charging: #8E9299 track, straight-cut #22C55E green fill, bold #111318 text, external white+outline bolt
+/// Android 17 horizontal capsule battery icon with crisp Light & Dark mode contrast (fixes 图三):
+/// - Light normal: dark fill `#1B1B1F` on `#C5C6D0` track, bold white text
+/// - Dark normal: bright fill `#E8EAED` on `#4A4D56` track, bold dark `#111318` text (never black-on-dark!)
+/// - Charging: `#34C759` green fill + bold dark text + lightning bolt
+/// - Low (<=20%): `#DC2626` red fill + bold white text
 fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: bool, is_dark: bool) {
     let body_x = if charging { center.x - 5.0 } else { center.x - 1.5 };
     let body = Rect::from_center_size(Pos2::new(body_x, center.y), Vec2::new(42.0, 20.0));
 
     let track_bg = if charging {
-        Color32::from_rgb(0x8E, 0x92, 0x99)
+        if is_dark {
+            Color32::from_rgb(0x2A, 0x4A, 0x34)
+        } else {
+            Color32::from_rgb(0xB8, 0xE6, 0xC6)
+        }
+    } else if is_dark {
+        Color32::from_rgb(0x4A, 0x4D, 0x56)
     } else {
-        Color32::from_rgb(0x5C, 0x5F, 0x66)
+        Color32::from_rgb(0x76, 0x79, 0x82)
     };
 
     // Rounded capsule track
     painter.rect_filled(body, CornerRadius::same(6), track_bg);
 
-    let (fill_color, text_color) = if charging {
-        (Color32::from_rgb(0x22, 0xC5, 0x5E), Color32::from_rgb(0x11, 0x13, 0x18))
+    let (fill_color, text_on_fill, text_on_track) = if charging {
+        (
+            Color32::from_rgb(0x34, 0xC7, 0x59),
+            Color32::from_rgb(0x0E, 0x1A, 0x12),
+            if is_dark { Color32::from_rgb(0xE8, 0xEA, 0xED) } else { Color32::from_rgb(0x0E, 0x1A, 0x12) },
+        )
     } else if level <= 20 {
-        (Color32::from_rgb(0xDC, 0x26, 0x26), Color32::WHITE)
+        (
+            Color32::from_rgb(0xDC, 0x26, 0x26),
+            Color32::WHITE,
+            Color32::WHITE,
+        )
+    } else if is_dark {
+        (
+            Color32::from_rgb(0xE8, 0xEA, 0xED),
+            Color32::from_rgb(0x11, 0x13, 0x18),
+            Color32::from_rgb(0xE8, 0xEA, 0xED),
+        )
     } else {
-        (Color32::from_rgb(0x0B, 0x0C, 0x0E), Color32::WHITE)
+        (
+            Color32::from_rgb(0x1B, 0x1B, 0x1F),
+            Color32::WHITE,
+            Color32::WHITE,
+        )
     };
 
     // Rounded left corners + straight vertical cut on right (rounded right only when >= 96%)
@@ -360,14 +360,6 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
         },
         fill_color,
     );
-    if is_dark && !charging {
-        painter.rect_stroke(
-            body,
-            CornerRadius::same(6),
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 56)),
-            StrokeKind::Inside,
-        );
-    }
 
     if charging {
         // External white lightning bolt with crisp dark outline on the right
@@ -388,7 +380,7 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
         ));
     } else {
         let cap_col = if is_dark {
-            Color32::from_rgb(0x9C, 0xA3, 0xAF)
+            Color32::from_rgb(0xB0, 0xB4, 0xBE)
         } else {
             Color32::from_rgb(0x5C, 0x5F, 0x66)
         };
@@ -399,14 +391,29 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
         painter.rect_filled(cap, CornerRadius::same(1), cap_col);
     }
 
+    // Crisp split-clipped percentage text so every digit has maximum contrast on both filled & unfilled sides
     let label = format!("{}", level);
-    painter.text(
+    let font = FontId::proportional(12.5);
+    painter.with_clip_rect(fill_rect).text(
         body.center(),
         Align2::CENTER_CENTER,
         &label,
-        FontId::proportional(12.5),
-        text_color,
+        font.clone(),
+        text_on_fill,
     );
+    let unfilled_rect = Rect::from_min_max(
+        Pos2::new(fill_rect.right(), body.top()),
+        body.max,
+    );
+    if unfilled_rect.width() > 0.5 {
+        painter.with_clip_rect(unfilled_rect).text(
+            body.center(),
+            Align2::CENTER_CENTER,
+            &label,
+            font,
+            text_on_track,
+        );
+    }
 }
 
 fn draw_drop_overlay(app: &ScrcpyDeskApp, ui: &egui::Ui, full: Rect, p: &Palette) {
@@ -1280,7 +1287,7 @@ fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
     // Subtle modal scrim
     let screen = ctx.screen_rect();
     egui::Area::new(egui::Id::new("close_prompt_scrim"))
-        .order(Order::Middle)
+        .order(Order::Tooltip)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
@@ -1298,12 +1305,12 @@ fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
-        .order(Order::Foreground)
+        .order(Order::Tooltip)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .frame(
             Frame::new()
                 .fill(p.surface)
-                .stroke(Stroke::new(1.0_f32, p.border))
+                .stroke(Stroke::NONE)
                 .corner_radius(CornerRadius::same(28))
                 .shadow(p.toast_shadow)
                 .inner_margin(Margin::same(22)),

@@ -13,17 +13,17 @@ use crate::ui::icons::{draw_icon, Icon};
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{studio_button, studio_slider, studio_toggle, ButtonVariant};
 
-/// Full-window native Android 15 `投屏设置` (Desk Settings) app — Scheme 1 (Pixel Material You).
-/// Opens edge-to-edge inside the portrait window with native Android open/close & subpage slide animations.
+/// Full-window native Android `投屏设置` (Desk Settings) — matching 图二 & 图四.
+/// Smooth Shared-Axis X transitions between Root ↔ Subpage and smooth Activity open/close.
 pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
-    let anim = app.settings_anim;
+    let anim = app.settings_anim.clamp(0.0, 1.0);
     if !app.settings_open && anim <= 0.002 {
         app.settings_subpage = None;
+        app.settings_last_subpage = None;
         app.settings_direct_subpage = false;
         return;
     }
 
-    let lang = app.config.language;
     let screen = ctx.screen_rect();
 
     // Handle Escape / mouse right-click back gesture cleanly
@@ -38,16 +38,10 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
         }
     }
 
-    // Native Android Activity open/close curve (smooth ease-out cubic: subtle rise + fade)
-    let ease = 1.0 - (1.0 - anim.clamp(0.0, 1.0)).powi(3);
-    let y_offset = (1.0 - ease) * 42.0;
-    let alpha = (ease * 255.0).round() as u8;
-
-    let bg = if p.is_dark {
-        Color32::from_rgba_unmultiplied(0x11, 0x13, 0x18, alpha)
-    } else {
-        Color32::from_rgba_unmultiplied(0xF3, 0xF3, 0xFA, alpha)
-    };
+    // Smooth single-stage exponential open/close curve (no double-easing!)
+    let y_offset = (1.0 - anim) * 28.0;
+    let alpha = (anim * 255.0).round() as u8;
+    let bg = Color32::from_rgba_unmultiplied(p.canvas.r(), p.canvas.g(), p.canvas.b(), alpha);
 
     let area_rect = Rect::from_min_size(
         Pos2::new(screen.left(), screen.top() + y_offset),
@@ -68,23 +62,55 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
                 .show(ui, |ui| {
                     ui.set_min_size(screen.size());
                     ui.set_max_size(screen.size());
-                    ui.multiply_opacity(ease);
+                    ui.multiply_opacity(anim);
 
-                    let sub_ease = 1.0 - (1.0 - app.settings_subpage_anim.clamp(0.0, 1.0)).powi(3);
+                    let sub_t = app.settings_subpage_anim.clamp(0.0, 1.0);
+                    let active_sub = app.settings_subpage.or(app.settings_last_subpage);
 
-                    if let Some(sub_idx) = app.settings_subpage {
-                        let slide_x = ((1.0 - sub_ease) * (screen.width() * 0.24)).max(0.0);
-                        let sub_rect = Rect::from_min_max(
-                            Pos2::new(area_rect.left() + slide_x, area_rect.top() + 4.0),
-                            Pos2::new(area_rect.right(), (area_rect.bottom() - 8.0).max(area_rect.top() + 120.0)),
+                    // 1. Render Root Page whenever it is visible (fully open OR during Shared-Axis X transition)
+                    if active_sub.is_none() || (!app.settings_direct_subpage && sub_t < 0.995) {
+                        let root_dx = -sub_t * (screen.width() * 0.16);
+                        let root_rect = Rect::from_min_size(
+                            Pos2::new(area_rect.left() + root_dx, area_rect.top()),
+                            screen.size(),
                         );
-                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(sub_rect), |ui| {
-                            ui.set_min_size(sub_rect.size());
-                            ui.set_max_size(sub_rect.size());
-                            changed |= render_android_subpage(app, ui, p, sub_idx, sub_rect.height());
+                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(root_rect), |ui| {
+                            ui.set_min_size(root_rect.size());
+                            ui.set_max_size(root_rect.size());
+                            ui.multiply_opacity((1.0 - sub_t * 0.45).clamp(0.0, 1.0));
+                            if app.settings_subpage.is_none() {
+                                changed |= render_android_root_page(app, ui, p, screen.height());
+                            } else {
+                                ui.add_enabled_ui(false, |ui| {
+                                    let _ = render_android_root_page(app, ui, p, screen.height());
+                                });
+                            }
                         });
-                    } else {
-                        changed |= render_android_root_page(app, ui, p, screen.height());
+                    }
+
+                    // 2. Render Subpage layer sliding smoothly in from right (0->1) and out to right (1->0)
+                    if let Some(sub_idx) = active_sub {
+                        if sub_t > 0.003 || app.settings_direct_subpage {
+                            let eff_t = if app.settings_direct_subpage { 1.0 } else { sub_t };
+                            let slide_x = (1.0 - eff_t) * (screen.width() * 0.28);
+                            let sub_rect = Rect::from_min_size(
+                                Pos2::new(area_rect.left() + slide_x, area_rect.top()),
+                                screen.size(),
+                            );
+                            let sub_bg = Color32::from_rgba_unmultiplied(
+                                p.canvas.r(),
+                                p.canvas.g(),
+                                p.canvas.b(),
+                                (eff_t * 255.0).round() as u8,
+                            );
+                            ui.painter().rect_filled(sub_rect, CornerRadius::ZERO, sub_bg);
+                            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(sub_rect), |ui| {
+                                ui.set_min_size(sub_rect.size());
+                                ui.set_max_size(sub_rect.size());
+                                ui.multiply_opacity(eff_t);
+                                changed |= render_android_subpage(app, ui, p, sub_idx, sub_rect.height());
+                            });
+                        }
                     }
                 });
         });
@@ -92,10 +118,9 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
     if changed {
         app.save_config();
     }
-    let _ = lang;
 }
 
-/// M3 Expressive Grouped Tonal Cards Settings Root Screen (`设置方案二`).
+/// Native Android Settings Root Screen matching 图四 (no back arrow on first page, large 56dp pill search bar, Expressive segmented cards).
 fn render_android_root_page(
     app: &mut ScrcpyDeskApp,
     ui: &mut Ui,
@@ -109,63 +134,46 @@ fn render_android_root_page(
         .inner_margin(Margin {
             left: 16,
             right: 16,
-            top: 10,
-            bottom: 30,
+            top: 16,
+            bottom: 24,
         })
         .show(ui, |ui| {
-            // Single-row M3 Expressive Top App Bar: [←] [投屏设置]
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let (back_r, back_resp) =
-                    ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
-                if back_resp.hovered() {
-                    ui.painter()
-                        .circle_filled(back_r.center(), 20.0, p.surface_hover);
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                draw_icon(
-                    ui.painter(),
-                    Rect::from_center_size(back_r.center(), Vec2::splat(20.0)),
-                    Icon::ArrowBack,
-                    p.text_primary,
-                );
-                if back_resp.clicked() {
-                    app.close_settings();
-                }
-
-                ui.label(
-                    RichText::new(t(lang, "投屏设置", "Desk Settings"))
-                        .size(22.0)
-                        .strong()
-                        .color(p.text_primary),
-                );
-            });
-
-            ui.add_space(10.0);
-
-            // Pure white borderless full-pill Search Bar (`搜索投屏设置...`)
+            // Large 56dp full-pill Search Bar matching 图四 (no back arrow on first page; right-click or Esc exits)
+            let search_stroke = if p.is_dark {
+                Stroke::NONE
+            } else {
+                Stroke::new(1.0_f32, p.border)
+            };
             Frame::new()
-                .fill(p.surface)
-                .stroke(Stroke::NONE)
-                .corner_radius(CornerRadius::same(26))
-                .shadow(p.card_shadow)
-                .inner_margin(Margin::symmetric(16, 12))
+                .fill(if p.is_dark { p.surface_subtle } else { Color32::WHITE })
+                .stroke(search_stroke)
+                .corner_radius(CornerRadius::same(28))
+                .inner_margin(Margin::symmetric(18, 16))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.set_min_height(24.0);
+                    ui.horizontal_centered(|ui| {
                         let (ic_r, _) =
-                            ui.allocate_exact_size(Vec2::splat(17.0), Sense::hover());
+                            ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
                         draw_icon(ui.painter(), ic_r, Icon::Search, p.text_secondary);
-                        ui.add_space(8.0);
+                        ui.add_space(10.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut app.settings_search)
                                 .frame(false)
+                                .font(FontId::proportional(16.0))
                                 .desired_width((ui.available_width() - 28.0).max(120.0))
-                                .hint_text(t(lang, "搜索投屏设置...", "Search desk settings...")),
+                                .hint_text(
+                                    RichText::new(t(lang, "搜索设置", "Search settings"))
+                                        .size(16.0)
+                                        .color(p.text_muted),
+                                ),
                         );
                         if !app.settings_search.is_empty() {
                             let (clr_r, clr_resp) =
-                                ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                                ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
                             draw_icon(ui.painter(), clr_r, Icon::Close, p.text_muted);
+                            if clr_resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
                             if clr_resp.clicked() {
                                 app.settings_search.clear();
                             }
@@ -173,7 +181,7 @@ fn render_android_root_page(
                     });
                 });
 
-            ui.add_space(14.0);
+            ui.add_space(16.0);
 
             // Live dynamic summaries for each category
             let vd_sub = format!(
@@ -194,9 +202,14 @@ fn render_android_root_page(
                 app.config.mirror.video_codec.to_uppercase()
             );
             let audio_sub = if app.config.mirror.enable_audio {
-                t(lang, "音频转发已开启、防休眠与窗口置顶", "Audio on, anti-sleep & window controls")
+                format!(
+                    "{} · {} Kbps · {}",
+                    app.config.mirror.audio_codec.to_uppercase(),
+                    app.config.mirror.audio_bit_rate_kbps,
+                    t(lang, "触控与键鼠", "Audio & Input")
+                )
             } else {
-                t(lang, "音频已静音、防休眠与窗口置顶", "Audio muted, anti-sleep & window controls")
+                t(lang, "音频已静音 · 触控与键鼠控制", "Audio muted · Input & Controls").to_string()
             };
             let cam_sub = format!(
                 "{} · {} · {} FPS",
@@ -209,16 +222,16 @@ fn render_android_root_page(
                 app.config.camera.fps
             );
 
-            // Restrained Android 17 Material 3 tonal icon badges (avoids clashing high-saturation colors)
+            // Authentic Pixel Settings pastel circular icon badges (matching 图四)
             let tonal = |light_bg: Color32, light_fg: Color32, dark_bg: Color32, dark_fg: Color32| -> (Color32, Color32) {
                 if p.is_dark { (dark_bg, dark_fg) } else { (light_bg, light_fg) }
             };
-            let (c0_bg, c0_fg) = tonal(Color32::from_rgb(0xD3, 0xE3, 0xFD), Color32::from_rgb(0x08, 0x42, 0xA0), Color32::from_rgb(0x1E, 0x3A, 0x68), Color32::from_rgb(0xA8, 0xC7, 0xFA));
-            let (c1_bg, c1_fg) = tonal(Color32::from_rgb(0xE3, 0xE1, 0xF9), Color32::from_rgb(0x3F, 0x3A, 0x8A), Color32::from_rgb(0x2D, 0x2B, 0x52), Color32::from_rgb(0xC5, 0xC0, 0xFF));
-            let (c2_bg, c2_fg) = tonal(Color32::from_rgb(0xD4, 0xEF, 0xEA), Color32::from_rgb(0x11, 0x5E, 0x59), Color32::from_rgb(0x18, 0x3B, 0x38), Color32::from_rgb(0x88, 0xD4, 0xC8));
-            let (c3_bg, c3_fg) = tonal(Color32::from_rgb(0xFB, 0xE8, 0xD3), Color32::from_rgb(0x8C, 0x4A, 0x08), Color32::from_rgb(0x47, 0x2F, 0x16), Color32::from_rgb(0xF6, 0xC3, 0x8E));
-            let (c4_bg, c4_fg) = tonal(Color32::from_rgb(0xEC, 0xE3, 0xFC), Color32::from_rgb(0x5B, 0x35, 0x9C), Color32::from_rgb(0x36, 0x26, 0x56), Color32::from_rgb(0xD3, 0xB8, 0xFF));
-            let (c5_bg, c5_fg) = tonal(Color32::from_rgb(0xE4, 0xEA, 0xF4), Color32::from_rgb(0x44, 0x47, 0x4F), Color32::from_rgb(0x2B, 0x30, 0x3B), Color32::from_rgb(0xC4, 0xC7, 0xD0));
+            let (c0_bg, c0_fg) = tonal(Color32::from_rgb(0xC2, 0xE7, 0xFF), Color32::from_rgb(0x00, 0x4A, 0x77), Color32::from_rgb(0x16, 0x3B, 0x52), Color32::from_rgb(0x9C, 0xD7, 0xFF));
+            let (c1_bg, c1_fg) = tonal(Color32::from_rgb(0xD3, 0xE3, 0xFD), Color32::from_rgb(0x08, 0x42, 0xA0), Color32::from_rgb(0x1E, 0x3A, 0x68), Color32::from_rgb(0xA8, 0xC7, 0xFA));
+            let (c2_bg, c2_fg) = tonal(Color32::from_rgb(0xF8, 0xD8, 0xEC), Color32::from_rgb(0x8C, 0x1D, 0x5A), Color32::from_rgb(0x4E, 0x22, 0x3B), Color32::from_rgb(0xFA, 0xB8, 0xDF));
+            let (c3_bg, c3_fg) = tonal(Color32::from_rgb(0xFC, 0xE0, 0xC6), Color32::from_rgb(0x8A, 0x43, 0x00), Color32::from_rgb(0x47, 0x2F, 0x16), Color32::from_rgb(0xF6, 0xC3, 0x8E));
+            let (c4_bg, c4_fg) = tonal(Color32::from_rgb(0xE8, 0xDD, 0xFC), Color32::from_rgb(0x52, 0x2E, 0x91), Color32::from_rgb(0x36, 0x26, 0x56), Color32::from_rgb(0xD3, 0xB8, 0xFF));
+            let (c5_bg, c5_fg) = tonal(Color32::from_rgb(0xDC, 0xE8, 0xDE), Color32::from_rgb(0x1B, 0x5E, 0x32), Color32::from_rgb(0x1D, 0x3A, 0x27), Color32::from_rgb(0xA6, 0xDE, 0xB8));
 
             let categories: [(usize, usize, Color32, Color32, Icon, &str, String, &str); 6] = [
                 (
@@ -239,7 +252,7 @@ fn render_android_root_page(
                     Icon::AndroidCast,
                     t(lang, "虚拟显示器", "Virtual Display"),
                     vd_sub,
-                    "virtual display resolution dpi flex letterbox override 虚拟 分辨率 缩放 专属",
+                    "virtual display resolution dpi flex letterbox override ime 虚拟 分辨率 缩放 专属 输入法",
                 ),
                 (
                     1,
@@ -247,9 +260,9 @@ fn render_android_root_page(
                     c2_bg,
                     c2_fg,
                     Icon::AndroidTune,
-                    t(lang, "画质与帧率", "Video & Frame Rate"),
+                    t(lang, "画质与帧率", "Video & Display"),
                     video_sub,
-                    "video bitrate fps codec h264 h265 av1 画质 码率 帧率 编码",
+                    "video bitrate fps codec h264 h265 av1 max size orientation buffer fullscreen borderless screen off 画质 码率 帧率 编码 分辨率 旋转 熄屏 全屏",
                 ),
                 (
                     1,
@@ -258,8 +271,8 @@ fn render_android_root_page(
                     c3_fg,
                     Icon::AndroidVolume,
                     t(lang, "声音与控制", "Sound & Controls"),
-                    audio_sub.to_string(),
-                    "audio sound top fps sleep 音频 声音 置顶 休眠 帧率",
+                    audio_sub,
+                    "audio sound top fps sleep codec bitrate source keyboard mouse uhid touch clipboard 音频 声音 置顶 休眠 键鼠 触摸 剪贴板",
                 ),
                 (
                     1,
@@ -269,7 +282,7 @@ fn render_android_root_page(
                     Icon::Camera,
                     t(lang, "摄像头投屏", "Camera Streaming"),
                     cam_sub,
-                    "camera front back mic 摄像头 镜头 麦克风",
+                    "camera front back mic ratio orientation mirror 摄像头 镜头 麦克风 比例 镜像",
                 ),
                 (
                     2,
@@ -279,7 +292,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.1.1",
+                        "{} · v0.1.2",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -287,7 +300,7 @@ fn render_android_root_page(
             ];
 
             let q = app.settings_search.trim().to_ascii_lowercase();
-            let scroll_max_h = (viewport_h - 154.0).max(240.0);
+            let scroll_max_h = (viewport_h - 104.0).max(240.0);
 
             egui::ScrollArea::vertical()
                 .id_salt("android_settings_root_scroll_v9")
@@ -314,48 +327,40 @@ fn render_android_root_page(
                         }
                         matched_any = true;
 
-                        Frame::new()
-                            .fill(p.surface)
-                            .corner_radius(CornerRadius::same(28))
-                            .shadow(p.card_shadow)
-                            .inner_margin(Margin::symmetric(0, 4))
-                            .show(ui, |ui| {
-                                let card_w = ui.available_width();
-                                ui.set_width(card_w);
-                                for (i, (_, idx, c_bg, c_fg, icon, title, subtitle, _)) in
-                                    group_items.iter().enumerate()
-                                {
-                                    if i > 0 {
-                                        let (sep_r, _) = ui.allocate_exact_size(
-                                            Vec2::new(card_w, 1.0),
-                                            Sense::hover(),
-                                        );
-                                        ui.painter().line_segment(
-                                            [
-                                                Pos2::new(sep_r.left() + 68.0, sep_r.center().y),
-                                                Pos2::new(sep_r.right() - 16.0, sep_r.center().y),
-                                            ],
-                                            Stroke::new(1.0_f32, p.border),
-                                        );
-                                    }
-                                    if render_android_category_row(
-                                        ui, p, *c_bg, *c_fg, *icon, title, subtitle,
-                                    ) {
-                                        app.settings_subpage = Some(*idx);
-                                        app.settings_subpage_anim = 0.0;
-                                    }
-                                }
-                            });
+                        // Expressive segmented card stack matching 图二 & 图四 (24dp outer corners, 4dp inner corners, 2dp gap)
+                        let count = group_items.len();
+                        for (i, (_, idx, c_bg, c_fg, icon, title, subtitle, _)) in
+                            group_items.iter().enumerate()
+                        {
+                            let top_r = if i == 0 { 24 } else { 4 };
+                            let bot_r = if i + 1 == count { 24 } else { 4 };
+                            let cr = CornerRadius {
+                                nw: top_r,
+                                ne: top_r,
+                                sw: bot_r,
+                                se: bot_r,
+                            };
+                            if render_android_category_row(
+                                ui, p, cr, *c_bg, *c_fg, *icon, title, subtitle,
+                            ) {
+                                app.settings_subpage = Some(*idx);
+                                app.settings_last_subpage = Some(*idx);
+                                app.settings_subpage_anim = 0.0;
+                            }
+                            if i + 1 < count {
+                                ui.add_space(2.0);
+                            }
+                        }
 
-                        ui.add_space(12.0);
+                        ui.add_space(14.0);
                     }
 
                     if !matched_any {
-                        ui.add_space(28.0);
+                        ui.add_space(36.0);
                         ui.vertical_centered(|ui| {
                             ui.label(
                                 RichText::new(t(lang, "未找到匹配的设置项", "No matching settings"))
-                                    .size(super::theme::type_scale::BODY)
+                                    .size(14.0)
                                     .color(p.text_muted),
                             );
                         });
@@ -369,6 +374,7 @@ fn render_android_root_page(
 fn render_android_category_row(
     ui: &mut Ui,
     p: &Palette,
+    cr: CornerRadius,
     circle_bg: Color32,
     icon_fg: Color32,
     icon: Icon,
@@ -376,45 +382,44 @@ fn render_android_category_row(
     subtitle: &str,
 ) -> bool {
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 68.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 72.0), Sense::click());
 
+    let hover_t = ui.ctx().animate_bool_responsive(resp.id.with("cat_hov"), resp.hovered());
+    let bg = if hover_t > 0.01 {
+        egui::lerp(egui::Rgba::from(p.surface)..=egui::Rgba::from(p.surface_subtle), hover_t).into()
+    } else {
+        p.surface
+    };
+    ui.painter().rect_filled(rect, cr, bg);
     if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(18), p.surface_subtle);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    // Android 17 M3 Expressive circular icon badge (40px diameter)
+    // Android Pixel Settings circular icon badge (42dp diameter)
     let icon_center = Pos2::new(rect.left() + 34.0, rect.center().y);
-    ui.painter().circle_filled(icon_center, 20.0, circle_bg);
+    ui.painter().circle_filled(icon_center, 21.0, circle_bg);
     draw_icon(
         ui.painter(),
-        Rect::from_center_size(icon_center, Vec2::splat(19.0)),
+        Rect::from_center_size(icon_center, Vec2::splat(20.0)),
         icon,
         icon_fg,
     );
 
-    // Title + muted subtitle + subtle trailing chevron
-    let text_x = rect.left() + 68.0;
+    // Title + muted subtitle (NO trailing chevron — matches 图四!)
+    let text_x = rect.left() + 70.0;
     ui.painter().text(
-        Pos2::new(text_x, rect.center().y - 10.0),
+        Pos2::new(text_x, rect.center().y - 10.5),
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(super::theme::type_scale::TITLE_MD),
         p.text_primary,
     );
     ui.painter().text(
-        Pos2::new(text_x, rect.center().y + 10.0),
+        Pos2::new(text_x, rect.center().y + 11.0),
         Align2::LEFT_CENTER,
         subtitle,
-        FontId::proportional(super::theme::type_scale::LABEL),
+        FontId::proportional(13.0),
         p.text_secondary,
-    );
-    draw_icon(
-        ui.painter(),
-        Rect::from_center_size(Pos2::new(rect.right() - 22.0, rect.center().y), Vec2::splat(14.0)),
-        Icon::ChevronRight,
-        p.text_muted,
     );
 
     resp.clicked()
@@ -438,7 +443,7 @@ fn render_compact_quick_toggle(
     changed
 }
 
-/// Native Android 17 Subpage with `←` Top App Bar and grouped Material 3 Expressive cards.
+/// Native Android Subpage with 图二 circular `←` Top App Bar and grouped Material 3 cards.
 fn render_android_subpage(
     app: &mut ScrcpyDeskApp,
     ui: &mut Ui,
@@ -452,7 +457,7 @@ fn render_android_subpage(
     let title = match sub_idx {
         0 => t(lang, "常规与连接", "General & Connection"),
         1 => t(lang, "虚拟显示器", "Virtual Display"),
-        2 => t(lang, "画质与帧率", "Video & Frame Rate"),
+        2 => t(lang, "画质与帧率", "Video & Display"),
         3 => t(lang, "声音与控制", "Sound & Controls"),
         4 => t(lang, "摄像头投屏", "Camera Streaming"),
         _ => t(lang, "实时日志与关于", "Logs & About"),
@@ -462,18 +467,22 @@ fn render_android_subpage(
         .inner_margin(Margin {
             left: 16,
             right: 16,
-            top: 10,
+            top: 12,
             bottom: 8,
         })
         .show(ui, |ui| {
-            // Unified Top App Bar (`←` + Title, matching root page)
+            // 图二 Top App Bar: circular tinted back button + bold title
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 12.0;
                 let (back_r, back_resp) =
                     ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
+                let back_bg = if back_resp.hovered() {
+                    p.surface_hover
+                } else {
+                    p.surface_subtle
+                };
+                ui.painter().circle_filled(back_r.center(), 20.0, back_bg);
                 if back_resp.hovered() {
-                    ui.painter()
-                        .circle_filled(back_r.center(), 20.0, p.surface_hover);
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 draw_icon(
@@ -758,7 +767,7 @@ fn render_video_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bo
             format!("当前显示器刷新率：{} Hz", app.monitor_max_fps)
         };
         card.row(
-            t(lang, "最大帧率 (0 = 跟随显示器)", "Max FPS (0 = Monitor)"),
+            t(lang, "最大帧率", "Max FPS"),
             Some(&hz_sub),
             |ui| {
                 egui::ComboBox::from_id_salt("set_fps_cb")
@@ -781,6 +790,30 @@ fn render_video_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bo
                     });
             },
         );
+        card.row(
+            t(lang, "最大分辨率限制 (实体屏)", "Max Resolution (Mirror)"),
+            Some(t(lang, "降低分辨率可减少高刷无线投屏延迟", "Lower max size reduces wireless latency")),
+            |ui| {
+                egui::ComboBox::from_id_salt("set_maxsize_cb")
+                    .selected_text(if app.config.mirror.max_size == 0 {
+                        t(lang, "原始分辨率", "Native").to_string()
+                    } else {
+                        format!("{} px", app.config.mirror.max_size)
+                    })
+                    .show_ui(ui, |ui| {
+                        for val in [0u32, 1920, 1600, 1280, 1024, 800] {
+                            let lbl = if val == 0 {
+                                t(lang, "原始分辨率", "Native").to_string()
+                            } else {
+                                format!("{} px", val)
+                            };
+                            changed |= ui
+                                .selectable_value(&mut app.config.mirror.max_size, val, lbl)
+                                .changed();
+                        }
+                    });
+            },
+        );
         card.row(t(lang, "视频编码格式", "Video Codec"), None, |ui| {
             egui::ComboBox::from_id_salt("set_vcodec_cb")
                 .selected_text(app.config.mirror.video_codec.to_uppercase())
@@ -796,6 +829,106 @@ fn render_video_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bo
                     }
                 });
         });
+        card.row(t(lang, "图形渲染引擎", "Render Driver"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_rdrv_cb")
+                .selected_text(app.config.mirror.render_driver.to_uppercase())
+                .show_ui(ui, |ui| {
+                    for (val, lbl) in [
+                        ("auto", t(lang, "自动", "Auto")),
+                        ("direct3d12", "Direct3D 12"),
+                        ("direct3d11", "Direct3D 11"),
+                        ("vulkan", "Vulkan"),
+                        ("opengl", "OpenGL"),
+                    ] {
+                        changed |= ui
+                            .selectable_value(
+                                &mut app.config.mirror.render_driver,
+                                val.to_string(),
+                                lbl,
+                            )
+                            .changed();
+                    }
+                });
+        });
+        card.row(t(lang, "画面方向锁定", "Orientation Lock"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_orient_cb")
+                .selected_text(match app.config.mirror.orientation.as_str() {
+                    "0" => "0°",
+                    "90" => "90°",
+                    "180" => "180°",
+                    "270" => "270°",
+                    _ => t(lang, "自动跟随", "Auto"),
+                })
+                .show_ui(ui, |ui| {
+                    for (val, lbl) in [
+                        ("auto", t(lang, "自动跟随", "Auto")),
+                        ("0", "0°"),
+                        ("90", "90°"),
+                        ("180", "180°"),
+                        ("270", "270°"),
+                    ] {
+                        changed |= ui
+                            .selectable_value(
+                                &mut app.config.mirror.orientation,
+                                val.to_string(),
+                                lbl,
+                            )
+                            .changed();
+                    }
+                });
+        });
+        card.block(|ui| {
+            changed |= studio_slider(
+                ui,
+                p,
+                t(lang, "视频缓冲延迟 (0 = 极速低延迟)", "Video Buffer (0 = Lowest Latency)"),
+                &mut app.config.mirror.video_buffer_ms,
+                0..=200,
+                "ms",
+            )
+            .changed();
+        });
+    });
+
+    section_title(ui, p, t(lang, "窗口与屏幕行为", "Window & Screen"));
+    settings_card(ui, p, |card| {
+        card.row(
+            t(lang, "无边框投屏窗口", "Borderless window"),
+            None,
+            |ui| {
+                changed |=
+                    studio_toggle(ui, p, &mut app.config.mirror.window_borderless).changed();
+            },
+        );
+        card.row(
+            t(lang, "启动时自动全屏", "Start in fullscreen"),
+            None,
+            |ui| {
+                changed |= studio_toggle(ui, p, &mut app.config.mirror.fullscreen).changed();
+            },
+        );
+        card.row(
+            t(lang, "实体投屏时关闭手机屏幕", "Turn phone screen off"),
+            Some(t(lang, "仅实体主屏生效，省电防烧屏", "Mirror mode only; saves battery")),
+            |ui| {
+                changed |= studio_toggle(ui, p, &mut app.config.mirror.turn_screen_off).changed();
+            },
+        );
+        card.row(
+            t(lang, "投屏期间保持手机唤醒", "Keep phone awake"),
+            None,
+            |ui| {
+                changed |= studio_toggle(ui, p, &mut app.config.mirror.stay_awake).changed();
+            },
+        );
+        card.row(
+            t(lang, "关闭投屏时熄灭手机屏幕", "Power off screen on close"),
+            None,
+            |ui| {
+                changed |=
+                    studio_toggle(ui, p, &mut app.config.mirror.power_off_on_close).changed();
+            },
+        );
     });
 
     changed
@@ -805,7 +938,7 @@ fn render_audio_controls_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palet
     let lang = app.config.language;
     let mut changed = false;
 
-    section_title(ui, p, t(lang, "音频与控制", "Audio & Controls"));
+    section_title(ui, p, t(lang, "音频传输", "Audio Streaming"));
     settings_card(ui, p, |card| {
         card.row(
             t(lang, "启用音频传输", "Enable Audio"),
@@ -816,6 +949,134 @@ fn render_audio_controls_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palet
             )),
             |ui| {
                 changed |= studio_toggle(ui, p, &mut app.config.mirror.enable_audio).changed();
+            },
+        );
+        card.row(t(lang, "音频来源", "Audio Source"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_asrc_cb")
+                .selected_text(match app.config.mirror.audio_source.as_str() {
+                    "playback" => t(lang, "应用播放 (Playback)", "Playback"),
+                    "mic" => t(lang, "手机麦克风 (Mic)", "Mic"),
+                    _ => t(lang, "系统输出 (Output)", "Output"),
+                })
+                .show_ui(ui, |ui| {
+                    for (val, lbl) in [
+                        ("output", t(lang, "系统输出 (Output)", "Output")),
+                        ("playback", t(lang, "应用播放 (Playback)", "Playback")),
+                        ("mic", t(lang, "手机麦克风 (Mic)", "Mic")),
+                    ] {
+                        changed |= ui
+                            .selectable_value(
+                                &mut app.config.mirror.audio_source,
+                                val.to_string(),
+                                lbl,
+                            )
+                            .changed();
+                    }
+                });
+        });
+        card.row(t(lang, "音频编码格式", "Audio Codec"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_acodec_cb")
+                .selected_text(app.config.mirror.audio_codec.to_uppercase())
+                .show_ui(ui, |ui| {
+                    for c in ["opus", "aac", "flac"] {
+                        changed |= ui
+                            .selectable_value(
+                                &mut app.config.mirror.audio_codec,
+                                c.to_string(),
+                                c.to_uppercase(),
+                            )
+                            .changed();
+                    }
+                });
+        });
+        card.row(t(lang, "音频码率", "Audio Bitrate"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_abit_cb")
+                .selected_text(format!("{} Kbps", app.config.mirror.audio_bit_rate_kbps))
+                .show_ui(ui, |ui| {
+                    for kbps in [64u32, 128, 192, 256] {
+                        changed |= ui
+                            .selectable_value(
+                                &mut app.config.mirror.audio_bit_rate_kbps,
+                                kbps,
+                                format!("{} Kbps", kbps),
+                            )
+                            .changed();
+                    }
+                });
+        });
+        card.block(|ui| {
+            changed |= studio_slider(
+                ui,
+                p,
+                t(lang, "音频缓冲延迟", "Audio Buffer"),
+                &mut app.config.mirror.audio_buffer_ms,
+                20..=200,
+                "ms",
+            )
+            .changed();
+        });
+    });
+
+    section_title(ui, p, t(lang, "键鼠与交互控制", "Input & Controls"));
+    settings_card(ui, p, |card| {
+        card.row(
+            t(lang, "键盘输入模式", "Keyboard Mode"),
+            Some(t(lang, "UHID 模拟物理键盘，兼容性更强", "UHID emulates physical keyboard")),
+            |ui| {
+                egui::ComboBox::from_id_salt("set_kbd_cb")
+                    .selected_text(app.config.mirror.keyboard_mode.to_uppercase())
+                    .show_ui(ui, |ui| {
+                        for (val, lbl) in [
+                            ("sdk", "SDK (默认)"),
+                            ("uhid", "UHID (物理模拟)"),
+                            ("aoa", "AOA (USB 配件)"),
+                        ] {
+                            changed |= ui
+                                .selectable_value(
+                                    &mut app.config.mirror.keyboard_mode,
+                                    val.to_string(),
+                                    lbl,
+                                )
+                                .changed();
+                        }
+                    });
+            },
+        );
+        card.row(t(lang, "鼠标输入模式", "Mouse Mode"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_mouse_cb")
+                .selected_text(app.config.mirror.mouse_mode.to_uppercase())
+                .show_ui(ui, |ui| {
+                    for (val, lbl) in [
+                        ("sdk", "SDK (默认)"),
+                        ("uhid", "UHID (物理鼠标)"),
+                        ("aoa", "AOA (USB 配件)"),
+                    ] {
+                        changed |= ui
+                            .selectable_value(
+                                &mut app.config.mirror.mouse_mode,
+                                val.to_string(),
+                                lbl,
+                            )
+                            .changed();
+                    }
+                });
+        });
+        card.row(t(lang, "显示屏幕触摸点", "Show touches"), None, |ui| {
+            changed |= studio_toggle(ui, p, &mut app.config.mirror.show_touches).changed();
+        });
+        card.row(
+            t(lang, "禁用剪贴板自动同步", "Disable clipboard auto-sync"),
+            None,
+            |ui| {
+                changed |=
+                    studio_toggle(ui, p, &mut app.config.mirror.no_clipboard_autosync).changed();
+            },
+        );
+        card.row(
+            t(lang, "仅观看模式 (禁用键鼠控制)", "Read-only (No control)"),
+            None,
+            |ui| {
+                changed |= studio_toggle(ui, p, &mut app.config.mirror.no_control).changed();
             },
         );
         card.row(
@@ -864,8 +1125,8 @@ fn render_vd_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bool 
             ui.label(
                 RichText::new(t(
                     lang,
-                    "默认 460 × 960，支持横竖屏快速切换",
-                    "Default 460 × 960; swap for landscape or portrait",
+                    "默认 1080 × 2400，支持横竖屏快速切换",
+                    "Default 1080 × 2400; swap for landscape or portrait",
                 ))
                 .size(super::theme::type_scale::LABEL)
                 .color(p.text_muted),
@@ -916,7 +1177,7 @@ fn render_vd_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bool 
             changed |= studio_slider(
                 ui,
                 p,
-                t(lang, "屏幕密度 (默认 190 DPI)", "Display Density (Default 190 DPI)"),
+                t(lang, "屏幕密度 (默认 420 DPI)", "Display Density (Default 420 DPI)"),
                 &mut app.config.virtual_display.default_dpi,
                 80..=640,
                 "DPI",
@@ -933,6 +1194,34 @@ fn render_vd_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bool 
                     &mut app.config.virtual_display.no_system_decorations,
                 )
                 .changed();
+            },
+        );
+        card.row(
+            t(lang, "虚拟屏独立输入法 (IME Local)", "Local IME on virtual display"),
+            Some(t(lang, "在虚拟屏窗口内直接弹出软键盘", "Show IME inside virtual display")),
+            |ui| {
+                changed |=
+                    studio_toggle(ui, p, &mut app.config.virtual_display.ime_local).changed();
+            },
+        );
+        card.row(
+            t(lang, "关闭后保留虚拟屏内容", "Keep content on close"),
+            Some(t(lang, "退出时不销毁虚拟屏中的运行应用", "Do not destroy VD apps on close")),
+            |ui| {
+                changed |= studio_toggle(
+                    ui,
+                    p,
+                    &mut app.config.virtual_display.keep_content_on_close,
+                )
+                .changed();
+            },
+        );
+        card.row(
+            t(lang, "保持虚拟屏后台活跃", "Keep virtual display active"),
+            None,
+            |ui| {
+                changed |=
+                    studio_toggle(ui, p, &mut app.config.virtual_display.keep_active).changed();
             },
         );
     });
@@ -1019,6 +1308,59 @@ fn render_camera_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> b
                     }
                 });
         });
+        card.row(t(lang, "画面宽高比", "Aspect Ratio"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_cam_ar_cb")
+                .selected_text(if app.config.camera.aspect_ratio.is_empty() {
+                    t(lang, "默认比例", "Default")
+                } else {
+                    &app.config.camera.aspect_ratio
+                })
+                .show_ui(ui, |ui| {
+                    for (val, lbl) in [
+                        ("", t(lang, "默认比例", "Default")),
+                        ("16:9", "16:9"),
+                        ("4:3", "4:3"),
+                        ("1:1", "1:1"),
+                    ] {
+                        changed |= ui
+                            .selectable_value(
+                                &mut app.config.camera.aspect_ratio,
+                                val.to_string(),
+                                lbl,
+                            )
+                            .changed();
+                    }
+                });
+        });
+        card.row(t(lang, "旋转与水平镜像", "Orientation & Mirror"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_cam_ori_cb")
+                .selected_text(match app.config.camera.orientation.as_str() {
+                    "0" => "0°",
+                    "90" => "90°",
+                    "180" => "180°",
+                    "270" => "270°",
+                    "flip0" => t(lang, "水平镜像", "Horizontal Flip"),
+                    _ => t(lang, "自动", "Auto"),
+                })
+                .show_ui(ui, |ui| {
+                    for (val, lbl) in [
+                        ("auto", t(lang, "自动", "Auto")),
+                        ("0", "0°"),
+                        ("90", "90°"),
+                        ("180", "180°"),
+                        ("270", "270°"),
+                        ("flip0", t(lang, "水平镜像", "Horizontal Flip")),
+                    ] {
+                        changed |= ui
+                            .selectable_value(
+                                &mut app.config.camera.orientation,
+                                val.to_string(),
+                                lbl,
+                            )
+                            .changed();
+                    }
+                });
+        });
         card.row(t(lang, "摄像头帧率", "Camera FPS"), None, |ui| {
             egui::ComboBox::from_id_salt("set_cam_fps_cb")
                 .selected_text(format!("{} FPS", app.config.camera.fps))
@@ -1053,49 +1395,122 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
     let lang = app.config.language;
     let changed = false;
 
-    section_title(ui, p, t(lang, "运行环境与命令预览", "Runtime & Command"));
+    // 1. Clean App Identity Hero Card
+    ui.add_space(6.0);
+    Frame::new()
+        .fill(p.surface)
+        .corner_radius(CornerRadius::same(24))
+        .inner_margin(Margin::symmetric(18, 18))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width().max(180.0));
+            ui.horizontal(|ui| {
+                let (badge_r, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
+                ui.painter().rect_filled(badge_r, CornerRadius::same(14), p.accent);
+                draw_icon(
+                    ui.painter(),
+                    Rect::from_center_size(badge_r.center(), Vec2::splat(26.0)),
+                    Icon::AndroidCast,
+                    p.accent_btn_ink,
+                );
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Scrcpy Desk")
+                                .size(18.0)
+                                .strong()
+                                .color(p.text_primary),
+                        );
+                        Frame::new()
+                            .fill(p.accent_soft)
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(Margin::symmetric(8, 2))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("v0.1.2")
+                                        .size(11.5)
+                                        .strong()
+                                        .color(p.accent_text),
+                                );
+                            });
+                    });
+                    ui.label(
+                        RichText::new(t(
+                            lang,
+                            "纯 Rust 原生 Android 投屏与虚拟屏桌面工具",
+                            "Pure Rust native Android mirroring & virtual display tool",
+                        ))
+                        .size(12.5)
+                        .color(p.text_secondary),
+                    );
+                });
+            });
+            ui.add_space(12.0);
+            if studio_button(
+                ui,
+                p,
+                "GitHub (1hwsawf/scrcpy-desk)",
+                Some(Icon::GitHub),
+                ButtonVariant::Secondary,
+                true,
+            )
+            .clicked()
+            {
+                system::open_url(GITHUB_REPO_URL);
+            }
+        });
+
+    // 2. Runtime Environment Card (tidy status rows + quick actions)
+    section_title(ui, p, t(lang, "运行环境", "Runtime Environment"));
     settings_card(ui, p, |card| {
         let scrcpy_p = app.config.resolved_scrcpy_path();
-        let scrcpy_str = format!(
-            "{} ({})",
-            app.scrcpy_version
-                .as_deref()
-                .unwrap_or(t(lang, "未检测", "Not detected")),
-            if paths::is_bundled_binary(&scrcpy_p) {
-                t(lang, "内置单文件运行库", "Bundled runtime")
-            } else {
-                t(lang, "系统/自定义", "System / Custom")
-            }
-        );
-        let adb_str = app
+        let scrcpy_ver = app
+            .scrcpy_version
+            .as_deref()
+            .unwrap_or(t(lang, "未检测", "Not detected"));
+        let scrcpy_src = if paths::is_bundled_binary(&scrcpy_p) {
+            t(lang, "内置单文件运行库", "Bundled runtime")
+        } else {
+            t(lang, "系统 / 自定义路径", "System / Custom")
+        };
+        let scrcpy_sub = format!("{} · {}", scrcpy_ver, scrcpy_src);
+        let adb_ver = app
             .adb_version
             .as_deref()
             .unwrap_or(t(lang, "未检测", "Not detected"))
             .to_string();
 
-        card.row("scrcpy", Some(&scrcpy_str), |_| {});
-        card.row("ADB", Some(&adb_str), |_| {});
-
-        let preview = scrcpy::format_command_preview(
-            LaunchMode::VirtualDisplay,
-            &app.config.mirror,
-            &app.config.virtual_display,
-            &app.config.camera,
-        );
-        card.block(|ui| {
+        card.row("scrcpy", Some(&scrcpy_sub), |ui| {
+            let ok = app.scrcpy_version.is_some();
             Frame::new()
-                .fill(p.surface_subtle)
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(10))
+                .fill(if ok { p.success_soft } else { p.danger_soft })
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::symmetric(8, 3))
                 .show(ui, |ui| {
                     ui.label(
-                        RichText::new(preview)
-                            .monospace()
-                            .size(super::theme::type_scale::CAPTION)
-                            .color(p.text_secondary),
+                        RichText::new(if ok { t(lang, "就绪", "Ready") } else { t(lang, "缺失", "Missing") })
+                            .size(11.5)
+                            .strong()
+                            .color(if ok { p.success } else { p.danger }),
                     );
                 });
-            ui.add_space(8.0);
+        });
+        card.row("ADB", Some(&adb_ver), |ui| {
+            let ok = app.adb_version.is_some();
+            Frame::new()
+                .fill(if ok { p.success_soft } else { p.danger_soft })
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::symmetric(8, 3))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(if ok { t(lang, "就绪", "Ready") } else { t(lang, "缺失", "Missing") })
+                            .size(11.5)
+                            .strong()
+                            .color(if ok { p.success } else { p.danger }),
+                    );
+                });
+        });
+        card.block(|ui| {
             ui.horizontal_wrapped(|ui| {
                 if studio_button(
                     ui,
@@ -1121,63 +1536,125 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
                 {
                     app.restart_adb_server();
                 }
-                if studio_button(
-                    ui,
-                    p,
-                    t(lang, "清空日志", "Clear Logs"),
-                    Some(Icon::Trash),
-                    ButtonVariant::Subtle,
-                    true,
-                )
-                .clicked()
-                {
-                    app.logs.clear();
-                }
             });
+            ui.add_space(8.0);
+            let preview = scrcpy::format_command_preview(
+                LaunchMode::VirtualDisplay,
+                &app.config.mirror,
+                &app.config.virtual_display,
+                &app.config.camera,
+            );
+            Frame::new()
+                .fill(p.surface_subtle)
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(preview)
+                            .monospace()
+                            .size(11.5)
+                            .color(p.text_secondary),
+                    );
+                });
         });
     });
 
-    section_title(ui, p, t(lang, "运行日志", "Runtime Logs"));
+    // 3. Organized Live Logs Card with Level Filter Chips
+    section_title(ui, p, t(lang, "实时运行日志", "Live Logs"));
     settings_card(ui, p, |card| {
         card.block(|ui| {
-            egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                for entry in app.logs.iter().rev().take(120) {
-                    let col = match entry.level {
-                        LogLevel::Error => {
-                            if p.is_dark {
-                                Color32::from_rgb(0xE2, 0x9A, 0x9D)
-                            } else {
-                                Color32::from_rgb(0xA6, 0x4B, 0x4B)
-                            }
-                        }
-                        LogLevel::Warn => {
-                            if p.is_dark {
-                                Color32::from_rgb(0xDF, 0xB8, 0x7A)
-                            } else {
-                                Color32::from_rgb(0x94, 0x68, 0x24)
-                            }
-                        }
-                        LogLevel::Success => {
-                            if p.is_dark {
-                                Color32::from_rgb(0x88, 0xC6, 0xA2)
-                            } else {
-                                Color32::from_rgb(0x2F, 0x73, 0x50)
-                            }
-                        }
-                        LogLevel::Info => p.text_secondary,
-                    };
-                    ui.label(
-                        RichText::new(format!(
-                            "[{}] [{}] {}",
-                            entry.timestamp, entry.source, entry.message
-                        ))
-                        .monospace()
-                        .size(super::theme::type_scale::CAPTION)
-                        .color(col),
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for (id, lbl) in [
+                    (0u8, t(lang, "全部", "All")),
+                    (1u8, t(lang, "错误", "Errors")),
+                    (2u8, t(lang, "警告", "Warnings")),
+                ] {
+                    let active = app.settings_log_filter == id;
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(56.0, 28.0), Sense::click());
+                    ui.painter().rect_filled(
+                        r,
+                        CornerRadius::same(14),
+                        if active { p.accent_soft } else { p.surface_subtle },
                     );
+                    ui.painter().text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        lbl,
+                        FontId::proportional(12.0),
+                        if active { p.accent_text } else { p.text_secondary },
+                    );
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        app.settings_log_filter = id;
+                    }
                 }
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    if studio_button(
+                        ui,
+                        p,
+                        t(lang, "清空", "Clear"),
+                        Some(Icon::Trash),
+                        ButtonVariant::Subtle,
+                        !app.logs.is_empty(),
+                    )
+                    .clicked()
+                    {
+                        app.logs.clear();
+                    }
+                });
             });
+            ui.add_space(10.0);
+
+            Frame::new()
+                .fill(p.surface_subtle)
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("clean_logs_scroll_v2")
+                        .max_height(190.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 5.0;
+                            let mut shown = 0usize;
+                            for entry in app.logs.iter().rev().take(150) {
+                                let keep = match app.settings_log_filter {
+                                    1 => entry.level == LogLevel::Error,
+                                    2 => entry.level == LogLevel::Warn || entry.level == LogLevel::Error,
+                                    _ => true,
+                                };
+                                if !keep {
+                                    continue;
+                                }
+                                shown += 1;
+                                let col = match entry.level {
+                                    LogLevel::Error => p.danger,
+                                    LogLevel::Warn => p.warning,
+                                    LogLevel::Success => p.success,
+                                    LogLevel::Info => p.text_secondary,
+                                };
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}  [{}]  {}",
+                                        entry.timestamp, entry.source, entry.message
+                                    ))
+                                    .monospace()
+                                    .size(11.5)
+                                    .color(col),
+                                );
+                            }
+                            if shown == 0 {
+                                ui.label(
+                                    RichText::new(t(lang, "暂无符合条件的日志记录", "No matching log entries"))
+                                        .size(12.0)
+                                        .color(p.text_muted),
+                                );
+                            }
+                        });
+                });
         });
     });
 
@@ -1186,35 +1663,8 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
 
 fn render_about_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
     let lang = app.config.language;
-    section_title(ui, p, "Scrcpy Desk v0.1.1");
-    settings_card(ui, p, |card| {
-        card.block(|ui| {
-            ui.label(
-                RichText::new(t(
-                    lang,
-                    "纯 Rust 原生打造的极简 Android 投屏、虚拟显示器、摄像头与文件管理桌面工具。单文件运行、无 WebView2、无 AI、无付费项。",
-                    "Pure Rust native Windows GUI for scrcpy — Mirroring, Virtual Display, Camera & File Manager. Single-EXE, zero WebView2.",
-                ))
-                .size(super::theme::type_scale::LABEL)
-                .color(p.text_secondary),
-            );
-            ui.add_space(10.0);
-            if studio_button(
-                ui,
-                p,
-                "GitHub (1hwsawf/scrcpy-desk)",
-                Some(Icon::GitHub),
-                ButtonVariant::Secondary,
-                true,
-            )
-            .clicked()
-            {
-                system::open_url(GITHUB_REPO_URL);
-            }
-        });
-    });
 
-    section_title(ui, p, t(lang, "重置与缓存", "Cache & Reset"));
+    section_title(ui, p, t(lang, "缓存与重置", "Cache & Reset"));
     settings_card(ui, p, |card| {
         card.row(
             t(lang, "清理图标与缩略图缓存", "Clear icon & thumb caches"),

@@ -110,6 +110,10 @@ pub struct CameraOptions {
     pub facing: String,
     /// Empty string = camera max default; otherwise "1280x720", "1920x1080", "2560x1440", "3840x2160"
     pub size: String,
+    /// Optional aspect ratio: "", "16:9", "4:3", "1:1"
+    pub aspect_ratio: String,
+    /// Orientation / mirror: "auto", "0", "90", "180", "270", "flip0"
+    pub orientation: String,
     /// Bitrate in Mbps
     pub bit_rate_mbps: u32,
     /// 0 = default camera FPS; otherwise 30, 60, 120
@@ -123,6 +127,8 @@ impl Default for CameraOptions {
         Self {
             facing: "back".to_string(),
             size: "1920x1080".to_string(),
+            aspect_ratio: String::new(),
+            orientation: "auto".to_string(),
             bit_rate_mbps: 16,
             fps: 60,
             enable_mic: true,
@@ -238,6 +244,16 @@ pub struct MirrorOptions {
     pub prevent_pc_sleep: bool,
     pub no_control: bool,
     pub custom_window_title: String,
+    /// Video buffering delay in ms (0 = lowest latency, up to 200ms)
+    pub video_buffer_ms: u32,
+    /// Audio buffering delay in ms (default 50ms)
+    pub audio_buffer_ms: u32,
+    /// Disable automatic clipboard synchronization (`--no-clipboard-autosync`)
+    pub no_clipboard_autosync: bool,
+    /// Keyboard injection mode: "sdk", "uhid", "aoa"
+    pub keyboard_mode: String,
+    /// Mouse injection mode: "sdk", "uhid", "aoa"
+    pub mouse_mode: String,
 }
 
 impl Default for MirrorOptions {
@@ -265,6 +281,11 @@ impl Default for MirrorOptions {
             prevent_pc_sleep: true,
             no_control: false,
             custom_window_title: String::new(),
+            video_buffer_ms: 0,
+            audio_buffer_ms: 50,
+            no_clipboard_autosync: false,
+            keyboard_mode: "sdk".to_string(),
+            mouse_mode: "sdk".to_string(),
         }
     }
 }
@@ -463,6 +484,7 @@ impl AppConfig {
         }
     }
 
+    #[allow(dead_code)]
     pub fn replace_pinned_tray_app(&mut self, slot_idx: usize, package: &str, name: &str) {
         if let Some(existing) = self.pinned_tray_apps.iter().position(|a| a.package == package) {
             if existing == slot_idx {

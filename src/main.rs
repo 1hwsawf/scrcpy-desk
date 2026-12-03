@@ -30,6 +30,14 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    // Direct foreground launcher for desktop shortcuts (GUI subsystem: zero terminal flash, foreground window):
+    // `ScrcpyDesk.exe --launch-scrcpy <scrcpy args...>`
+    if let Some(pos) = args.iter().position(|a| a == "--launch-scrcpy") {
+        let scrcpy_args = &args[pos + 1..];
+        handle_launch_scrcpy_and_exit(scrcpy_args);
+        return Ok(());
+    }
+
     let demo_mode = args.iter().any(|a| a == "--demo");
     let start_drawer = args.iter().any(|a| a == "--drawer");
     let start_settings = args.iter().any(|a| a == "--tab-prefs" || a == "--settings");
@@ -190,6 +198,47 @@ fn handle_launch_uri_and_exit(uri: &str) {
 
     let mut cmd = adb::make_silent_command(&scrcpy_path);
     cmd.args(&scrcpy_args);
+    if adb_path.is_file() {
+        cmd.env("ADB", &adb_path);
+    }
+    if let Some(parent) = scrcpy_path.parent() {
+        if parent.is_dir() {
+            cmd.current_dir(parent);
+            let server = parent.join("scrcpy-server");
+            if server.is_file() {
+                cmd.env("SCRCPY_SERVER_PATH", &server);
+            }
+            if let Ok(existing_path) = std::env::var("PATH") {
+                let sep = if cfg!(windows) { ";" } else { ":" };
+                cmd.env("PATH", format!("{}{}{}", parent.display(), sep, existing_path));
+            }
+        }
+    }
+    let _ = cmd.spawn();
+}
+
+/// Invoked when the user double-clicks a created desktop shortcut (`.lnk`).
+/// Spawns `scrcpy.exe` silently (no terminal window) while granting foreground activation.
+fn handle_launch_scrcpy_and_exit(scrcpy_args: &[String]) {
+    let cfg = AppConfig::load();
+    let scrcpy_path = cfg.resolved_scrcpy_path();
+    let adb_path = cfg.resolved_adb_path();
+
+    // Wake phone screen if `--serial <s...>` is passed
+    if let Some(pos) = scrcpy_args.iter().position(|a| a == "--serial") {
+        if let Some(serial) = scrcpy_args.get(pos + 1) {
+            adb::ensure_screen_awake(&adb_path, serial);
+        }
+    }
+
+    #[cfg(windows)]
+    unsafe {
+        // ASFW_ANY (-1 as u32): allow the spawned scrcpy SDL window to come directly to the foreground
+        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX);
+    }
+
+    let mut cmd = adb::make_silent_command(&scrcpy_path);
+    cmd.args(scrcpy_args);
     if adb_path.is_file() {
         cmd.env("ADB", &adb_path);
     }
