@@ -140,7 +140,7 @@ pub fn studio_button_sized(
 }
 
 pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
-    let desired = Vec2::new(46.0, 26.0);
+    let desired = Vec2::new(50.0, 30.0);
     let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -152,14 +152,23 @@ pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
 
     let how_on = ui.ctx().animate_bool_responsive(resp.id, *on);
     if ui.is_rect_visible(rect) {
-        let track_off = p.surface_elevated;
+        let track_off = if p.is_dark {
+            Color32::from_rgb(0x2B, 0x30, 0x3B)
+        } else {
+            Color32::from_rgb(0xE6, 0xE8, 0xF0)
+        };
+        let border_off = if p.is_dark {
+            Color32::from_rgb(0x8E, 0x91, 0x9B)
+        } else {
+            Color32::from_rgb(0x74, 0x77, 0x7F)
+        };
         let bg: Color32 = egui::lerp(
             egui::Rgba::from(track_off)..=egui::Rgba::from(p.accent),
             how_on,
         )
         .into();
         let border_col: Color32 = egui::lerp(
-            egui::Rgba::from(p.border_strong)..=egui::Rgba::from(p.accent),
+            egui::Rgba::from(border_off)..=egui::Rgba::from(p.accent),
             how_on,
         )
         .into();
@@ -168,22 +177,58 @@ pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
             rect,
             CornerRadius::same(radius as u8),
             bg,
-            Stroke::new(1.5_f32, border_col),
+            Stroke::new(2.0_f32, border_col),
             StrokeKind::Inside,
         );
 
-        // Material 3 Expressive thumb: grows smoothly from 7.0px (off) to 9.5px (on)
-        let knob_radius = egui::lerp(7.0..=9.5, how_on);
-        let knob_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
-        let off_knob = if p.is_dark { p.text_secondary } else { p.text_muted };
+        // Android 17 M3 Expressive thumb: 20px (r=10) off with ×, grows to 22px (r=11) on with ✓
+        let knob_radius = egui::lerp(10.0..=11.0, how_on);
+        let knob_x = egui::lerp((rect.left() + 14.0)..=(rect.right() - 14.0), how_on);
+        let center = Pos2::new(knob_x, rect.center().y);
+        let off_knob = if p.is_dark {
+            Color32::from_rgb(0x9C, 0xA3, 0xAF)
+        } else {
+            Color32::from_rgb(0x74, 0x77, 0x7F)
+        };
         let on_knob = if p.is_dark { p.accent_btn_ink } else { Color32::WHITE };
         let knob_col: Color32 = egui::lerp(
             egui::Rgba::from(off_knob)..=egui::Rgba::from(on_knob),
             how_on,
         )
         .into();
-        ui.painter()
-            .circle_filled(Pos2::new(knob_x, rect.center().y), knob_radius, knob_col);
+        ui.painter().circle_filled(center, knob_radius, knob_col);
+
+        // Vector × (off) / ✓ (on) inside thumb
+        if how_on < 0.5 {
+            let a = ((1.0 - how_on * 2.0) * 255.0).round() as u8;
+            let base = if p.is_dark {
+                Color32::from_rgb(0x18, 0x1B, 0x22)
+            } else {
+                Color32::WHITE
+            };
+            let ic_col = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), a);
+            let st = Stroke::new(1.7_f32, ic_col);
+            ui.painter().line_segment(
+                [Pos2::new(center.x - 3.6, center.y - 3.6), Pos2::new(center.x + 3.6, center.y + 3.6)],
+                st,
+            );
+            ui.painter().line_segment(
+                [Pos2::new(center.x + 3.6, center.y - 3.6), Pos2::new(center.x - 3.6, center.y + 3.6)],
+                st,
+            );
+        } else {
+            let a = (((how_on - 0.5) * 2.0) * 255.0).round() as u8;
+            let ic_col = Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), a);
+            let st = Stroke::new(1.9_f32, ic_col);
+            ui.painter().line_segment(
+                [Pos2::new(center.x - 4.2, center.y + 0.2), Pos2::new(center.x - 1.1, center.y + 3.3)],
+                st,
+            );
+            ui.painter().line_segment(
+                [Pos2::new(center.x - 1.1, center.y + 3.3), Pos2::new(center.x + 4.4, center.y - 3.2)],
+                st,
+            );
+        }
     }
 
     resp

@@ -282,7 +282,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.0.16",
+                        "{} · v0.0.17",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -296,6 +296,7 @@ fn render_android_root_page(
                 .id_salt("android_settings_root_scroll_v9")
                 .max_height(scroll_max_h)
                 .auto_shrink([false, false])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                     let mut matched_any = false;
 
@@ -501,6 +502,7 @@ fn render_android_subpage(
                 .id_salt(("android_settings_sub_scroll_v8", sub_idx))
                 .max_height(scroll_max_h)
                 .auto_shrink([false, false])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     match sub_idx {
@@ -634,28 +636,21 @@ fn render_general_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> 
                         .changed();
                 });
         });
-        card.row(t(lang, "主题外观", "Theme"), None, |ui| {
-            egui::ComboBox::from_id_salt("set_theme_cb")
-                .selected_text(match app.config.theme {
-                    ThemeMode::Dark => t(lang, "深色", "Dark"),
-                    ThemeMode::Light => t(lang, "浅色", "Light"),
-                })
-                .show_ui(ui, |ui| {
-                    changed |= ui
-                        .selectable_value(
-                            &mut app.config.theme,
-                            ThemeMode::Dark,
-                            t(lang, "深色", "Dark"),
-                        )
-                        .changed();
-                    changed |= ui
-                        .selectable_value(
-                            &mut app.config.theme,
-                            ThemeMode::Light,
-                            t(lang, "浅色", "Light"),
-                        )
-                        .changed();
-                });
+        let mut is_dark = app.config.theme == ThemeMode::Dark;
+        let theme_sub = if is_dark {
+            t(lang, "深色模式已开启", "Dark theme enabled")
+        } else {
+            t(lang, "浅色模式已开启", "Light theme enabled")
+        };
+        card.row(t(lang, "深色主题", "Dark theme"), Some(theme_sub), |ui| {
+            if studio_toggle(ui, p, &mut is_dark).changed() {
+                app.config.theme = if is_dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                };
+                changed = true;
+            }
         });
     });
 
@@ -1186,7 +1181,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
 
 fn render_about_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
     let lang = app.config.language;
-    section_title(ui, p, "Scrcpy Desk v0.0.16");
+    section_title(ui, p, "Scrcpy Desk v0.0.17");
     settings_card(ui, p, |card| {
         card.block(|ui| {
             ui.label(

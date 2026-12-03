@@ -297,14 +297,8 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
 
                 if let Some(dev) = &selected {
                     if let Some(lvl) = dev.battery_level {
-                        let (br, bresp) = ui.allocate_exact_size(Vec2::new(62.0, 38.0), Sense::hover());
-                        ui.painter().rect(
-                            br,
-                            CornerRadius::same(19),
-                            glass_bg,
-                            Stroke::new(1.0_f32, glass_border),
-                            StrokeKind::Inside,
-                        );
+                        let w = if dev.is_charging { 56.0 } else { 48.0 };
+                        let (br, bresp) = ui.allocate_exact_size(Vec2::new(w, 28.0), Sense::hover());
                         draw_android17_battery(ui.painter(), br.center(), lvl, dev.is_charging, p.is_dark);
                         let tip = if dev.is_charging {
                             format!(
@@ -328,100 +322,83 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
     }
 }
 
-/// Android 17 Material 3 Expressive horizontal pill battery icon with color-coded fill & split-clipped percentage.
+/// Exact Android 17 frameless battery icon matching reference:
+/// - Normal: #5C5F66 track, straight-cut #0B0C0E black fill, bold white text, right terminal nub
+/// - Charging: #8E9299 track, straight-cut #22C55E green fill, bold #111318 text, external white+outline bolt
 fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: bool, is_dark: bool) {
-    let body = Rect::from_center_size(Pos2::new(center.x - 1.5, center.y), Vec2::new(40.0, 18.0));
-    let track_bg = if is_dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 46)
+    let body_x = if charging { center.x - 5.0 } else { center.x - 1.5 };
+    let body = Rect::from_center_size(Pos2::new(body_x, center.y), Vec2::new(42.0, 20.0));
+
+    let track_bg = if charging {
+        Color32::from_rgb(0x8E, 0x92, 0x99)
     } else {
-        Color32::from_rgba_unmultiplied(26, 28, 32, 34)
-    };
-    let cap_col = if is_dark {
-        Color32::from_rgba_unmultiplied(227, 230, 238, 175)
-    } else {
-        Color32::from_rgba_unmultiplied(26, 28, 32, 130)
+        Color32::from_rgb(0x5C, 0x5F, 0x66)
     };
 
-    // Horizontal pill track + right terminal nub
-    painter.rect_filled(body, CornerRadius::same(5), track_bg);
-    let cap = Rect::from_min_size(
-        Pos2::new(body.right() + 1.8, center.y - 3.5),
-        Vec2::new(2.4, 7.0),
-    );
-    painter.rect_filled(cap, CornerRadius::same(1), cap_col);
+    // Rounded capsule track
+    painter.rect_filled(body, CornerRadius::same(6), track_bg);
 
-    // Android 17 color-coded fill: vivid green when charging, red when <= 20%, crisp solid on normal
-    let (fill_color, on_fill_ink, on_track_ink) = if charging {
-        if is_dark {
-            (
-                Color32::from_rgb(0x3D, 0xD6, 0x68),
-                Color32::from_rgb(0x05, 0x2E, 0x12),
-                Color32::from_rgb(0xE3, 0xE6, 0xEE),
-            )
-        } else {
-            (
-                Color32::from_rgb(0x1E, 0x8E, 0x3E),
-                Color32::WHITE,
-                Color32::from_rgb(0x1A, 0x1C, 0x20),
-            )
-        }
+    let (fill_color, text_color) = if charging {
+        (Color32::from_rgb(0x22, 0xC5, 0x5E), Color32::from_rgb(0x11, 0x13, 0x18))
     } else if level <= 20 {
-        if is_dark {
-            (
-                Color32::from_rgb(0xF2, 0x6D, 0x63),
-                Color32::from_rgb(0x3B, 0x08, 0x05),
-                Color32::from_rgb(0xE3, 0xE6, 0xEE),
-            )
-        } else {
-            (
-                Color32::from_rgb(0xD9, 0x30, 0x25),
-                Color32::WHITE,
-                Color32::from_rgb(0x1A, 0x1C, 0x20),
-            )
-        }
-    } else if is_dark {
-        (
-            Color32::from_rgb(0xE3, 0xE6, 0xEE),
-            Color32::from_rgb(0x1A, 0x1C, 0x20),
-            Color32::from_rgb(0xE3, 0xE6, 0xEE),
-        )
+        (Color32::from_rgb(0xDC, 0x26, 0x26), Color32::WHITE)
     } else {
-        (
-            Color32::from_rgb(0x1A, 0x1C, 0x20),
-            Color32::WHITE,
-            Color32::from_rgb(0x1A, 0x1C, 0x20),
-        )
+        (Color32::from_rgb(0x0B, 0x0C, 0x0E), Color32::WHITE)
     };
 
+    // Straight vertical cut inside rounded outer capsule
     let fill_w = (body.width() * (level.min(100) as f32 / 100.0)).max(5.0);
     let fill_rect = Rect::from_min_size(body.min, Vec2::new(fill_w, body.height()));
-    let unfilled_rect = Rect::from_min_max(Pos2::new(fill_rect.right(), body.top()), body.max);
+    let clipped = painter.with_clip_rect(body);
+    clipped.rect_filled(fill_rect, CornerRadius::ZERO, fill_color);
+    // Re-mask rounded corners cleanly by painting fill with CornerRadius::same(6) only on left edge
+    // Note: since clip_rect is an axis-aligned rect, mask outer corners with a subtle rim in dark mode
+    if is_dark && !charging {
+        painter.rect_stroke(
+            body,
+            CornerRadius::same(6),
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 56)),
+            StrokeKind::Inside,
+        );
+    }
 
-    painter.with_clip_rect(body).rect_filled(fill_rect, CornerRadius::same(5), fill_color);
+    if charging {
+        // External white lightning bolt with crisp dark outline on the right
+        let bx = body.right() + 5.5;
+        let by = center.y;
+        let pts = [
+            Pos2::new(bx + 1.2, by - 6.8),
+            Pos2::new(bx - 4.2, by + 0.8),
+            Pos2::new(bx - 0.3, by + 0.8),
+            Pos2::new(bx - 1.4, by + 6.8),
+            Pos2::new(bx + 4.2, by - 0.8),
+            Pos2::new(bx + 0.3, by - 0.8),
+        ];
+        painter.add(Shape::convex_polygon(
+            pts.to_vec(),
+            Color32::WHITE,
+            Stroke::new(1.4_f32, Color32::from_rgb(0x11, 0x13, 0x18)),
+        ));
+    } else {
+        let cap_col = if is_dark {
+            Color32::from_rgb(0x9C, 0xA3, 0xAF)
+        } else {
+            Color32::from_rgb(0x5C, 0x5F, 0x66)
+        };
+        let cap = Rect::from_min_size(
+            Pos2::new(body.right() + 2.0, center.y - 4.0),
+            Vec2::new(2.5, 8.0),
+        );
+        painter.rect_filled(cap, CornerRadius::same(1), cap_col);
+    }
 
     let label = format!("{}", level);
-    let text_pos = if charging {
-        let bolt_rect = Rect::from_center_size(Pos2::new(body.left() + 8.5, body.center().y), Vec2::splat(9.5));
-        draw_icon(painter, bolt_rect, Icon::Bolt, on_fill_ink);
-        Pos2::new(body.center().x + 4.5, body.center().y)
-    } else {
-        body.center()
-    };
-
-    // Split-clipped percentage text for guaranteed legibility at any charge level
-    painter.with_clip_rect(unfilled_rect).text(
-        text_pos,
+    painter.text(
+        body.center(),
         Align2::CENTER_CENTER,
         &label,
-        FontId::proportional(theme::type_scale::CAPTION),
-        on_track_ink,
-    );
-    painter.with_clip_rect(fill_rect.intersect(body)).text(
-        text_pos,
-        Align2::CENTER_CENTER,
-        &label,
-        FontId::proportional(theme::type_scale::CAPTION),
-        on_fill_ink,
+        FontId::proportional(12.5),
+        text_color,
     );
 }
 

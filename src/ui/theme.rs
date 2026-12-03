@@ -69,20 +69,20 @@ impl Palette {
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            canvas: Color32::from_rgb(0xF5, 0xF7, 0xFC),           // M3 Expressive surface
+            canvas: Color32::from_rgb(0xEF, 0xF2, 0xF8),           // M3 Expressive cool surface
             header: Color32::from_rgb(0xFF, 0xFF, 0xFF),           // surface-container-lowest
             surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),          // surface-container-lowest
             surface_hover: Color32::from_rgb(0xDA, 0xE2, 0xF0),    // surface-container-high
             surface_subtle: Color32::from_rgb(0xEE, 0xF2, 0xF9),   // surface-container-low
-            surface_elevated: Color32::from_rgb(0xE4, 0xEA, 0xF4), // surface-container
+            surface_elevated: Color32::from_rgb(0xE4, 0xE7, 0xEF), // surface-container
             input_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
 
             border: Color32::from_rgb(0xD8, 0xDF, 0xEC),           // outline-variant (soft)
-            border_strong: Color32::from_rgb(0xBF, 0xC8, 0xDA),    // outline-variant
+            border_strong: Color32::from_rgb(0x74, 0x77, 0x7F),    // M3 outline matching switch border
 
             text_primary: Color32::from_rgb(0x1A, 0x1C, 0x20),     // on-surface
             text_secondary: Color32::from_rgb(0x44, 0x47, 0x4F),   // on-surface-variant
-            text_muted: Color32::from_rgb(0x74, 0x77, 0x7F),       // outline
+            text_muted: Color32::from_rgb(0x6E, 0x71, 0x79),       // outline
 
             accent: Color32::from_rgb(0x0B, 0x57, 0xD0),           // Android 17 primary blue
             accent_hover: Color32::from_rgb(0x1B, 0x6E, 0xF3),     // primary hover
