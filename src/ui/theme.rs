@@ -68,33 +68,33 @@ impl Palette {
         }
     }
 
-    /// Google Android Native Day Mode Palette (matching 图二: #EFEEF6 canvas, #FFFFFF cards, #485E92 slate-indigo primary)
+    /// Google Pixel 9 Lavender Indigo Day Mode Palette (丁香紫雾: #EFEBF5 canvas, #FFFFFF cards, #5B4BD6 primary)
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            canvas: Color32::from_rgb(0xEF, 0xEE, 0xF6),           // cool lavender-gray surface (图二/图四)
+            canvas: Color32::from_rgb(0xEF, 0xEB, 0xF5),           // Pixel 9 warm lavender-gray canvas
             header: Color32::from_rgb(0xFF, 0xFF, 0xFF),           // surfaceContainerLowest
-            surface: Color32::from_rgb(0xFC, 0xFB, 0xFF),          // crisp off-white card surface
-            surface_subtle: Color32::from_rgb(0xE3, 0xE2, 0xEC),   // back circle / tonal track (图二)
-            surface_elevated: Color32::from_rgb(0xDC, 0xDB, 0xE6), // surfaceContainer
-            surface_hover: Color32::from_rgb(0xD6, 0xD5, 0xE3),    // surfaceContainerHigh
+            surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),          // pure crisp white cards
+            surface_subtle: Color32::from_rgb(0xE4, 0xDE, 0xF0),   // soft lavender tonal track
+            surface_elevated: Color32::from_rgb(0xDD, 0xD5, 0xEC), // surfaceContainer
+            surface_hover: Color32::from_rgb(0xD5, 0xCB, 0xE9),    // surfaceContainerHigh
             input_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
 
-            border: Color32::from_rgb(0xD5, 0xD4, 0xDF),           // delicate outlineVariant
-            border_strong: Color32::from_rgb(0x76, 0x76, 0x80),    // outline
+            border: Color32::from_rgb(0xD8, 0xD1, 0xE6),           // subtle lavender outlineVariant
+            border_strong: Color32::from_rgb(0x7C, 0x78, 0x8C),    // outline
 
-            text_primary: Color32::from_rgb(0x1B, 0x1B, 0x1F),     // onSurface
-            text_secondary: Color32::from_rgb(0x5A, 0x5C, 0x66),   // onSurfaceVariant
-            text_muted: Color32::from_rgb(0x76, 0x76, 0x80),       // outline
+            text_primary: Color32::from_rgb(0x1C, 0x1B, 0x22),     // onSurface
+            text_secondary: Color32::from_rgb(0x58, 0x55, 0x66),   // onSurfaceVariant
+            text_muted: Color32::from_rgb(0x7C, 0x78, 0x8C),       // outline
 
-            accent: Color32::from_rgb(0x48, 0x5E, 0x92),           // 图二 muted slate-indigo primary
-            accent_hover: Color32::from_rgb(0x3B, 0x4F, 0x7E),
+            accent: Color32::from_rgb(0x5B, 0x4B, 0xD6),           // Pixel 9 Indigo-Violet primary
+            accent_hover: Color32::from_rgb(0x4B, 0x3B, 0xC4),
             accent_btn_ink: Color32::WHITE,
-            accent_soft: Color32::from_rgb(0xDC, 0xE3, 0xF5),      // primaryContainer
-            accent_border: Color32::from_rgb(0x9A, 0xAA, 0xD4),
-            accent_text: Color32::from_rgb(0x1B, 0x2D, 0x56),      // onPrimaryContainer
-            tertiary_soft: Color32::from_rgb(0xEC, 0xE3, 0xFC),    // tertiaryContainer
-            tertiary_text: Color32::from_rgb(0x3B, 0x1D, 0x5E),    // onTertiaryContainer
+            accent_soft: Color32::from_rgb(0xE3, 0xDD, 0xFB),      // primaryContainer
+            accent_border: Color32::from_rgb(0xA5, 0x99, 0xEC),
+            accent_text: Color32::from_rgb(0x29, 0x1A, 0x78),      // onPrimaryContainer
+            tertiary_soft: Color32::from_rgb(0xF6, 0xDF, 0xF2),    // tertiaryContainer
+            tertiary_text: Color32::from_rgb(0x4A, 0x1B, 0x43),    // onTertiaryContainer
 
             success: Color32::from_rgb(0x1E, 0x8E, 0x3E),
             success_soft: Color32::from_rgb(0xC4, 0xEE, 0xD0),
@@ -108,13 +108,13 @@ impl Palette {
                 offset: [0, 2],
                 blur: 10,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(27, 27, 31, 10),
+                color: Color32::from_rgba_unmultiplied(41, 26, 120, 10),
             },
             toast_shadow: Shadow {
                 offset: [0, 8],
                 blur: 24,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(27, 27, 31, 24),
+                color: Color32::from_rgba_unmultiplied(41, 26, 120, 22),
             },
         }
     }

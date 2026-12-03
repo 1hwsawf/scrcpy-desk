@@ -66,9 +66,9 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
         );
         if right_rect.width() >= 260.0 {
             let right_bg = if p.is_dark {
-                Color32::from_rgba_unmultiplied(0x19, 0x1C, 0x24, 224)
+                Color32::from_rgb(0x15, 0x18, 0x20)
             } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 226)
+                p.canvas
             };
             egui::Area::new(egui::Id::new("wide_right_workspace_v10"))
                 .order(Order::Middle)
@@ -79,9 +79,9 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                     ui.set_max_size(right_rect.size());
                     Frame::new()
                         .fill(right_bg)
-                        .stroke(Stroke::new(1.0_f32, glass_stroke))
-                        .corner_radius(CornerRadius::same(22))
-                        .shadow(p.toast_shadow)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(24))
+                        .shadow(p.card_shadow)
                         .inner_margin(Margin::same(18))
                         .show(ui, |ui| {
                             ui.set_min_size(right_rect.size() - Vec2::splat(36.0));
@@ -186,9 +186,14 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
             ui.set_min_size(sheet_rect.size());
             ui.set_max_size(sheet_rect.size());
 
+            let sheet_fill = if anim < 0.35 {
+                p.surface
+            } else {
+                p.canvas
+            };
             Frame::new()
-                .fill(glass_sheet_bg)
-                .stroke(Stroke::new(1.0_f32, glass_stroke))
+                .fill(sheet_fill)
+                .stroke(Stroke::NONE)
                 .corner_radius(CornerRadius {
                     nw: 28,
                     ne: 28,
@@ -196,10 +201,10 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                     se: 0,
                 })
                 .shadow(p.toast_shadow)
-                .inner_margin(Margin::symmetric(18, 10))
+                .inner_margin(Margin::symmetric(16, 10))
                 .show(ui, |ui| {
-                    ui.set_min_size(sheet_rect.size() - Vec2::new(36.0, 20.0));
-                    ui.set_max_size(sheet_rect.size() - Vec2::new(36.0, 20.0));
+                    ui.set_min_size(sheet_rect.size() - Vec2::new(32.0, 20.0));
+                    ui.set_max_size(sheet_rect.size() - Vec2::new(32.0, 20.0));
 
                     render_sheet_handle(app, ui, p);
                     ui.add_space(6.0);
@@ -663,10 +668,13 @@ fn render_expanded_app_drawer(
         .fill(search_bg)
         .stroke(if app.app_search_focused {
             Stroke::new(1.5_f32, p.accent)
+        } else if !p.is_dark {
+            Stroke::new(1.0_f32, p.border)
         } else {
             Stroke::NONE
         })
-        .corner_radius(CornerRadius::same(24))
+        .corner_radius(CornerRadius::same(25))
+        .shadow(p.card_shadow)
         .inner_margin(Margin::symmetric(16, 12));
 
     let mut clear_search = false;
@@ -719,9 +727,9 @@ fn render_expanded_app_drawer(
         app.save_config();
     }
 
-    ui.add_space(10.0);
+    ui.add_space(12.0);
 
-    // 2. Scrollable Scheme 2 Layout (Unified Responsive Grid Alignment!)
+    // 2. Scrollable Pixel 9 Grouped White Cards Layout
     let query = app.app_search_filter.trim().to_lowercase();
     let all_apps = app.device_apps.get(&serial).cloned().unwrap_or_default();
     let filtered: Vec<AndroidAppInfo> = all_apps
@@ -746,9 +754,11 @@ fn render_expanded_app_drawer(
     egui::ScrollArea::vertical()
         .id_salt("app_drawer_scroll_v7")
         .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(ui, |ui| {
             let avail_w = ui.available_width();
-            let (cols, cell_w) = compute_grid_metrics(avail_w);
+            let card_inner_w = (avail_w - 24.0).max(200.0);
+            let (cols, cell_w) = compute_grid_metrics(card_inner_w);
 
             // Scheme 2: Unified `常用应用` (+ inline or stacked `最近打开` on portrait!) on exact grid baseline
             if query.is_empty() {
@@ -792,14 +802,18 @@ fn render_expanded_app_drawer(
                             if hovering_drop { 1.8_f32 } else { 1.2_f32 },
                             if hovering_drop { p.accent } else { p.accent_border },
                         ))
-                        .corner_radius(CornerRadius::same(14))
-                        .inner_margin(Margin::same(4))
+                        .corner_radius(CornerRadius::same(24))
+                        .inner_margin(Margin::same(12))
                 } else {
-                    Frame::NONE
+                    Frame::new()
+                        .fill(p.surface)
+                        .corner_radius(CornerRadius::same(24))
+                        .inner_margin(Margin::same(12))
                 };
 
                 let mut showed_recents_inline = false;
                 let fav_resp = fav_frame.show(ui, |ui| {
+                    ui.set_width(card_inner_w);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let mut slots_used = 0usize;
@@ -889,88 +903,92 @@ fn render_expanded_app_drawer(
                 });
                 fav_drop_rect = Some(fav_resp.response.rect.expand(10.0));
 
-                // Dedicated `Scrcpy` category in App List (`文件管理` + `投屏设置`)
-                ui.add_space(10.0);
+                // Dedicated `Scrcpy` category in App List (`文件极客` + `投屏设置`)
+                ui.add_space(12.0);
                 ui.label(
                     RichText::new("Scrcpy")
                         .size(super::theme::type_scale::LABEL)
                         .strong()
                         .color(p.accent),
                 );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if draw_files_app_tile(ui, p, t(lang, "文件管理", "Files"), cell_w).clicked() {
-                        open_files_app = true;
-                    }
-                    if draw_settings_app_tile(
-                        ui,
-                        p,
-                        t(lang, "投屏设置", "Desk Settings"),
-                        cell_w,
-                    )
-                    .clicked()
-                    {
-                        open_settings_app = true;
-                    }
-                });
+                ui.add_space(6.0);
+                Frame::new()
+                    .fill(p.surface)
+                    .corner_radius(CornerRadius::same(24))
+                    .inner_margin(Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(card_inner_w);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if draw_files_app_tile(ui, p, t(lang, "文件极客", "Files"), cell_w).clicked() {
+                                open_files_app = true;
+                            }
+                            if draw_settings_app_tile(
+                                ui,
+                                p,
+                                t(lang, "投屏设置", "Desk Settings"),
+                                cell_w,
+                            )
+                            .clicked()
+                            {
+                                open_settings_app = true;
+                            }
+                        });
+                    });
 
                 // Audit #5: On 420px portrait width, render `最近打开` cleanly in a compact row right below Favorites!
                 if !recents.is_empty() && !showed_recents_inline {
-                    ui.add_space(6.0);
+                    ui.add_space(12.0);
                     ui.label(
                         RichText::new(t(lang, "最近打开", "Recently Opened"))
-                            .size(11.5)
+                            .size(12.0)
                             .strong()
-                            .color(p.text_muted),
+                            .color(p.text_secondary),
                     );
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        for rec in recents.iter().take(cols) {
-                            if is_online && !serial.is_empty() {
-                                app.request_app_icon(&serial, &rec.package);
-                            }
-                            let tex = app.app_icons.get(&rec.package).cloned();
-                            let has_ov = app.config.app_overrides.contains_key(&rec.package);
-                            let resp = draw_app_tile(
-                                ui,
-                                p,
-                                &rec.name,
-                                &rec.package,
-                                tex.as_ref(),
-                                cell_w,
-                                has_ov,
-                            );
-                            if resp.clicked() && is_online {
-                                launch_app = Some((rec.package.clone(), rec.name.clone()));
-                            }
-                            if resp.secondary_clicked() {
-                                let pos = Pos2::new(resp.rect.center().x, resp.rect.top() + 4.0);
-                                open_ctx = Some((
-                                    pos,
-                                    AndroidAppInfo {
-                                        name: rec.name.clone(),
-                                        package: rec.package.clone(),
-                                        is_system: false,
-                                    },
-                                ));
-                            }
-                        }
-                    });
+                    ui.add_space(6.0);
+                    Frame::new()
+                        .fill(p.surface)
+                        .corner_radius(CornerRadius::same(24))
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.set_width(card_inner_w);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                for rec in recents.iter().take(cols) {
+                                    if is_online && !serial.is_empty() {
+                                        app.request_app_icon(&serial, &rec.package);
+                                    }
+                                    let tex = app.app_icons.get(&rec.package).cloned();
+                                    let has_ov = app.config.app_overrides.contains_key(&rec.package);
+                                    let resp = draw_app_tile(
+                                        ui,
+                                        p,
+                                        &rec.name,
+                                        &rec.package,
+                                        tex.as_ref(),
+                                        cell_w,
+                                        has_ov,
+                                    );
+                                    if resp.clicked() && is_online {
+                                        launch_app = Some((rec.package.clone(), rec.name.clone()));
+                                    }
+                                    if resp.secondary_clicked() {
+                                        let pos = Pos2::new(resp.rect.center().x, resp.rect.top() + 4.0);
+                                        open_ctx = Some((
+                                            pos,
+                                            AndroidAppInfo {
+                                                name: rec.name.clone(),
+                                                package: rec.package.clone(),
+                                                is_system: false,
+                                            },
+                                        ));
+                                    }
+                                }
+                            });
+                        });
                 }
 
-                ui.add_space(6.0);
-                let (sep_r, _) =
-                    ui.allocate_exact_size(Vec2::new(avail_w, 1.0), Sense::hover());
-                ui.painter().line_segment(
-                    [
-                        Pos2::new(sep_r.left(), sep_r.center().y),
-                        Pos2::new(sep_r.right(), sep_r.center().y),
-                    ],
-                    Stroke::new(1.0_f32, p.border),
-                );
-                ui.add_space(8.0);
+                ui.add_space(12.0);
             }
 
             // All Apps header
@@ -986,21 +1004,27 @@ fn render_expanded_app_drawer(
                     .color(p.text_secondary),
                 );
             });
-            ui.add_space(8.0);
+            ui.add_space(6.0);
 
-            if app.loading_apps && filtered.is_empty() {
-                ui.label(
-                    RichText::new(t(lang, "正在读取手机应用列表...", "Loading apps from device..."))
-                        .size(12.5)
-                        .color(p.text_muted),
-                );
-            } else if filtered.is_empty() {
-                ui.label(
-                    RichText::new(t(lang, "未找到匹配的应用", "No matching apps"))
-                        .size(12.5)
-                        .color(p.text_muted),
-                );
-            } else {
+            Frame::new()
+                .fill(p.surface)
+                .corner_radius(CornerRadius::same(24))
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(card_inner_w);
+                    if app.loading_apps && filtered.is_empty() {
+                        ui.label(
+                            RichText::new(t(lang, "正在读取手机应用列表...", "Loading apps from device..."))
+                                .size(12.5)
+                                .color(p.text_muted),
+                        );
+                    } else if filtered.is_empty() {
+                        ui.label(
+                            RichText::new(t(lang, "未找到匹配的应用", "No matching apps"))
+                                .size(12.5)
+                                .color(p.text_muted),
+                        );
+                    } else {
                 for chunk in filtered.chunks(cols) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -1065,6 +1089,8 @@ fn render_expanded_app_drawer(
                     ui.add_space(8.0);
                 }
             }
+            });
+            ui.add_space(16.0);
         });
 
     // Floating lifted ghost preview while dragging an app icon to `常用应用`

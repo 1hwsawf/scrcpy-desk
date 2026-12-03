@@ -304,7 +304,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.1.4",
+                        "{} · v0.1.5",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -1439,7 +1439,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
                             .inner_margin(Margin::symmetric(8, 2))
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new("v0.1.4")
+                                    RichText::new("v0.1.5")
                                         .size(11.5)
                                         .strong()
                                         .color(p.accent_text),
