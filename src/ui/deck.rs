@@ -262,20 +262,13 @@ fn render_collapsed_controls(
     let is_running = !serial.is_empty() && app.is_device_mirroring(&serial);
     let fps = app.live_fps.get(&serial).copied();
 
-    // 1. Segmented Mode Switch with Smooth Sliding Active Indicator (260ms ease + scale 0.96 on press)
+    // 1. Google Pixel Light Blue Full-Pill Segmented Mode Switch (260ms smooth glide, borderless tonal track)
     let seg_w = ui.available_width();
     let (seg_rect, _) = ui.allocate_exact_size(Vec2::new(seg_w, 40.0), Sense::hover());
-    let (track_bg, track_border) = if p.is_dark {
-        (Color32::from_rgb(0x16, 0x1A, 0x24), Color32::from_rgb(0x2E, 0x36, 0x48))
-    } else {
-        (Color32::from_rgb(0xE6, 0xEA, 0xF2), Color32::from_rgb(0xD0, 0xD7, 0xE5))
-    };
-    ui.painter().rect(
+    ui.painter().rect_filled(
         seg_rect,
-        CornerRadius::same(14),
-        track_bg,
-        Stroke::new(1.0_f32, track_border),
-        StrokeKind::Inside,
+        CornerRadius::same(20),
+        p.surface_subtle,
     );
 
     let modes = [
@@ -313,37 +306,34 @@ fn render_collapsed_controls(
         }
     }
 
-    // Single sliding Active Indicator pill underneath the text
+    // Single sliding Active Indicator pill underneath the text (optical nested radius: 20 - 4 = 16)
     let slider_x = seg_rect.left() + 4.0 + anim_pos * item_w;
     let mut slider_rect = Rect::from_min_size(
         Pos2::new(slider_x, seg_rect.top() + 4.0),
         Vec2::new(item_w, seg_rect.height() - 8.0),
     );
     if any_down_idx.is_some() {
-        // Subtle press scale(0.96)
         slider_rect = slider_rect.shrink2(Vec2::new(
             slider_rect.width() * 0.02,
             slider_rect.height() * 0.02,
         ));
     }
-    let (pill_bg, pill_border) = if p.is_dark {
-        (Color32::from_rgb(0x2D, 0x37, 0x48), Color32::from_rgb(0x47, 0x55, 0x69))
+    let pill_bg = if p.is_dark {
+        Color32::from_rgb(0x32, 0x39, 0x46)
     } else {
-        (Color32::WHITE, Color32::from_rgb(0xCB, 0xD5, 0xE1))
+        Color32::WHITE
     };
     if !p.is_dark {
         ui.painter().rect_filled(
             slider_rect.translate(Vec2::new(0.0, 1.0)),
-            CornerRadius::same(11),
-            Color32::from_rgba_unmultiplied(15, 23, 42, 24),
+            CornerRadius::same(16),
+            Color32::from_rgba_unmultiplied(25, 36, 58, 16),
         );
     }
-    ui.painter().rect(
+    ui.painter().rect_filled(
         slider_rect,
-        CornerRadius::same(11),
+        CornerRadius::same(16),
         pill_bg,
-        Stroke::new(1.0_f32, pill_border),
-        StrokeKind::Inside,
     );
 
     // Smoothly interpolate label colors as the slider glides across
@@ -351,9 +341,9 @@ fn render_collapsed_controls(
         egui::lerp(egui::Rgba::from(a)..=egui::Rgba::from(b), t).into()
     };
     let active_ink = if p.is_dark {
-        Color32::WHITE
+        p.accent_text
     } else {
-        Color32::from_rgb(0x1D, 0x4E, 0xD8)
+        p.accent
     };
     for (idx, (_, label)) in modes.iter().enumerate() {
         let weight = (1.0 - (anim_pos - idx as f32).abs()).clamp(0.0, 1.0);
@@ -375,9 +365,9 @@ fn render_collapsed_controls(
         });
     }
 
-    ui.add_space(10.0);
+    ui.add_space(12.0);
 
-    // 2. Full-width Primary CTA Row with smooth fade + 4px vertical micro-slide on mode switch
+    // 2. Full-width Google Blue Primary CTA Pill + Tonal Soft-Blue Circular Settings Button
     let cta_anim = ctx
         .data(|d| d.get_temp::<Instant>(egui::Id::new("cta_mode_changed_at")))
         .map(|t| (t.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0))
@@ -391,18 +381,8 @@ fn render_collapsed_controls(
 
     let row_w = ui.available_width();
     let btn_h = 48.0_f32;
-    let gear_gap = 8.0_f32;
+    let gear_gap = 10.0_f32;
     let cta_w = (row_w - btn_h - gear_gap).max(140.0);
-    let cta_cobalt = if p.is_dark {
-        Color32::from_rgb(0x3B, 0x82, 0xF6)
-    } else {
-        Color32::from_rgb(0x25, 0x63, 0xEB)
-    };
-    let cta_cobalt_hover = if p.is_dark {
-        Color32::from_rgb(0x60, 0xA5, 0xFA)
-    } else {
-        Color32::from_rgb(0x1D, 0x4E, 0xD8)
-    };
 
     let (cta_row_r, _) = ui.allocate_exact_size(Vec2::new(row_w, btn_h), Sense::hover());
     let pr = Rect::from_min_size(cta_row_r.min, Vec2::new(cta_w, btn_h));
@@ -413,7 +393,7 @@ fn render_collapsed_controls(
     );
     let gear_resp = ui.interact(gear_r, ui.id().with("mode_settings_gear_btn"), Sense::click());
 
-    let (bg, border, ink, icon, label) = if is_running {
+    let (bg, ink, icon, label) = if is_running {
         let lbl = match fps {
             Some(v) => format!("{} · {} FPS", t(lang, "停止投屏", "Stop"), v),
             None => t(lang, "停止投屏", "Stop Mirror").to_string(),
@@ -424,7 +404,6 @@ fn render_collapsed_controls(
             } else {
                 p.danger_soft
             },
-            p.danger,
             if presp.hovered() {
                 Color32::WHITE
             } else {
@@ -441,15 +420,14 @@ fn render_collapsed_controls(
         let bg_c = if !is_online {
             p.surface_hover
         } else if presp.hovered() {
-            cta_cobalt_hover
+            p.accent_hover
         } else {
-            cta_cobalt
+            p.accent
         };
         (
             bg_c,
-            if is_online { cta_cobalt } else { p.border },
             if is_online {
-                Color32::WHITE
+                p.accent_btn_ink
             } else {
                 p.text_muted
             },
@@ -457,13 +435,7 @@ fn render_collapsed_controls(
             lbl,
         )
     };
-    ui.painter().rect(
-        pr,
-        CornerRadius::same(24),
-        bg,
-        Stroke::new(1.0_f32, border),
-        StrokeKind::Inside,
-    );
+    ui.painter().rect_filled(pr, CornerRadius::same(24), bg);
     let ink_anim = Color32::from_rgba_unmultiplied(
         ink.r(),
         ink.g(),
@@ -502,24 +474,18 @@ fn render_collapsed_controls(
         }
     }
 
-    // Mode-specific Settings Gear button to the right of CTA
+    // Mode-specific Settings Gear button (Google Pixel Tonal Circular Icon Button)
     let gear_bg = if gear_resp.hovered() {
         p.surface_hover
     } else {
-        p.surface_subtle
+        p.accent_soft
     };
-    ui.painter().rect(
-        gear_r,
-        CornerRadius::same(24),
-        gear_bg,
-        Stroke::new(1.0_f32, p.border),
-        StrokeKind::Inside,
-    );
+    ui.painter().rect_filled(gear_r, CornerRadius::same(24), gear_bg);
     draw_icon(
         ui.painter(),
-        Rect::from_center_size(gear_r.center(), Vec2::splat(19.0)),
+        Rect::from_center_size(gear_r.center(), Vec2::splat(20.0)),
         Icon::AndroidGear,
-        if gear_resp.hovered() { p.accent } else { p.text_primary },
+        p.accent_text,
     );
     if gear_resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);

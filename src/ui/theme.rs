@@ -68,33 +68,33 @@ impl Palette {
         }
     }
 
-    /// M3 Expressive Light Scheme (tone-based surfaces + indigo-blue primary + plum tertiary)
+    /// Google Pixel Light Blue (Android 16/17 Material You Expressive tonal surfaces)
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            canvas: Color32::from_rgb(0xF6, 0xF7, 0xFC),           // surface
+            canvas: Color32::from_rgb(0xF3, 0xF6, 0xFC),           // Pixel cool sky surface
             header: Color32::from_rgb(0xFF, 0xFF, 0xFF),           // surfaceContainerLowest
             surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),          // surfaceContainerLowest
-            surface_subtle: Color32::from_rgb(0xF0, 0xF1, 0xF8),   // surfaceContainerLow
-            surface_elevated: Color32::from_rgb(0xE8, 0xEA, 0xF4), // surfaceContainer
-            surface_hover: Color32::from_rgb(0xE0, 0xE3, 0xEF),    // surfaceContainerHigh
+            surface_subtle: Color32::from_rgb(0xE6, 0xED, 0xF8),   // soft blue-tinted tonal container
+            surface_elevated: Color32::from_rgb(0xDD, 0xE6, 0xF5), // surfaceContainer
+            surface_hover: Color32::from_rgb(0xD6, 0xE2, 0xF5),    // surfaceContainerHigh
             input_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
 
-            border: Color32::from_rgb(0xC5, 0xC6, 0xD0),           // outlineVariant
-            border_strong: Color32::from_rgb(0x75, 0x77, 0x80),    // outline
+            border: Color32::from_rgb(0xD8, 0xDF, 0xEC),           // delicate outlineVariant
+            border_strong: Color32::from_rgb(0x74, 0x77, 0x7F),    // outline
 
-            text_primary: Color32::from_rgb(0x19, 0x1B, 0x22),     // onSurface
-            text_secondary: Color32::from_rgb(0x44, 0x46, 0x4F),   // onSurfaceVariant
-            text_muted: Color32::from_rgb(0x75, 0x77, 0x80),       // outline
+            text_primary: Color32::from_rgb(0x18, 0x1C, 0x24),     // onSurface
+            text_secondary: Color32::from_rgb(0x44, 0x47, 0x4E),   // onSurfaceVariant
+            text_muted: Color32::from_rgb(0x74, 0x77, 0x7F),       // outline
 
-            accent: Color32::from_rgb(0x39, 0x5B, 0xA9),           // M3 Expressive primary
-            accent_hover: Color32::from_rgb(0x2D, 0x4C, 0x94),
+            accent: Color32::from_rgb(0x2B, 0x5F, 0xD9),           // Google Pixel Blue primary
+            accent_hover: Color32::from_rgb(0x22, 0x50, 0xC0),
             accent_btn_ink: Color32::WHITE,
-            accent_soft: Color32::from_rgb(0xDA, 0xE2, 0xFF),      // primaryContainer
-            accent_border: Color32::from_rgb(0x8E, 0xA6, 0xEC),
-            accent_text: Color32::from_rgb(0x00, 0x19, 0x46),      // onPrimaryContainer
-            tertiary_soft: Color32::from_rgb(0xFF, 0xD8, 0xE8),    // tertiaryContainer
-            tertiary_text: Color32::from_rgb(0x31, 0x11, 0x1D),    // onTertiaryContainer
+            accent_soft: Color32::from_rgb(0xDC, 0xE6, 0xFB),      // primaryContainer
+            accent_border: Color32::from_rgb(0x98, 0xB4, 0xF2),
+            accent_text: Color32::from_rgb(0x10, 0x37, 0x90),      // onPrimaryContainer
+            tertiary_soft: Color32::from_rgb(0xEC, 0xE3, 0xFC),    // tertiaryContainer
+            tertiary_text: Color32::from_rgb(0x3B, 0x1D, 0x5E),    // onTertiaryContainer
 
             success: Color32::from_rgb(0x14, 0x6C, 0x2E),
             success_soft: Color32::from_rgb(0xC4, 0xEE, 0xD0),
@@ -106,46 +106,46 @@ impl Palette {
 
             card_shadow: Shadow {
                 offset: [0, 2],
-                blur: 12,
+                blur: 10,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(25, 27, 34, 12),
+                color: Color32::from_rgba_unmultiplied(25, 36, 58, 10),
             },
             toast_shadow: Shadow {
                 offset: [0, 8],
                 blur: 24,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(25, 27, 34, 28),
+                color: Color32::from_rgba_unmultiplied(25, 36, 58, 24),
             },
         }
     }
 
-    /// M3 Expressive Dark Scheme (tone-based surfaces + soft periwinkle primary + rose tertiary)
+    /// Google Pixel Dark Material You Scheme (authentic tonal dark surfaces + pastel blue primary)
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            canvas: Color32::from_rgb(0x12, 0x13, 0x18),           // surface
-            header: Color32::from_rgb(0x1A, 0x1B, 0x21),           // surfaceContainerLow
-            surface: Color32::from_rgb(0x1A, 0x1B, 0x21),          // surfaceContainerLow
-            surface_subtle: Color32::from_rgb(0x1E, 0x20, 0x27),   // surfaceContainer
-            surface_elevated: Color32::from_rgb(0x28, 0x2A, 0x31), // surfaceContainerHigh
-            surface_hover: Color32::from_rgb(0x33, 0x35, 0x3D),    // surfaceContainerHighest
-            input_bg: Color32::from_rgb(0x1E, 0x20, 0x27),
+            canvas: Color32::from_rgb(0x11, 0x13, 0x18),           // surface
+            header: Color32::from_rgb(0x1C, 0x1F, 0x26),           // surfaceContainerLow
+            surface: Color32::from_rgb(0x1C, 0x1F, 0x26),          // surfaceContainerLow
+            surface_subtle: Color32::from_rgb(0x23, 0x27, 0x30),   // surfaceContainer
+            surface_elevated: Color32::from_rgb(0x2B, 0x30, 0x3A), // surfaceContainerHigh
+            surface_hover: Color32::from_rgb(0x34, 0x39, 0x45),    // surfaceContainerHighest
+            input_bg: Color32::from_rgb(0x23, 0x27, 0x30),
 
-            border: Color32::from_rgb(0x44, 0x46, 0x4F),           // outlineVariant
-            border_strong: Color32::from_rgb(0x8F, 0x90, 0x9A),    // outline
+            border: Color32::from_rgb(0x3E, 0x43, 0x4E),           // outlineVariant
+            border_strong: Color32::from_rgb(0x8E, 0x90, 0x99),    // outline
 
             text_primary: Color32::from_rgb(0xE3, 0xE2, 0xE9),     // onSurface
-            text_secondary: Color32::from_rgb(0xC5, 0xC6, 0xD0),   // onSurfaceVariant
-            text_muted: Color32::from_rgb(0x8F, 0x90, 0x9A),       // outline
+            text_secondary: Color32::from_rgb(0xC4, 0xC6, 0xD0),   // onSurfaceVariant
+            text_muted: Color32::from_rgb(0x8E, 0x90, 0x99),       // outline
 
-            accent: Color32::from_rgb(0xB2, 0xC5, 0xFF),           // M3 Expressive dark primary
-            accent_hover: Color32::from_rgb(0xCA, 0xD8, 0xFF),
-            accent_btn_ink: Color32::from_rgb(0x00, 0x2C, 0x71),   // onPrimary
-            accent_soft: Color32::from_rgb(0x20, 0x42, 0x8F),      // primaryContainer
+            accent: Color32::from_rgb(0xA8, 0xC7, 0xFA),           // Google Pixel Dark primary
+            accent_hover: Color32::from_rgb(0xC2, 0xD8, 0xFC),
+            accent_btn_ink: Color32::from_rgb(0x06, 0x2E, 0x6F),   // onPrimary
+            accent_soft: Color32::from_rgb(0x25, 0x3A, 0x5E),      // primaryContainer
             accent_border: Color32::from_rgb(0x5B, 0x78, 0xC7),
-            accent_text: Color32::from_rgb(0xDA, 0xE2, 0xFF),      // onPrimaryContainer
-            tertiary_soft: Color32::from_rgb(0x5B, 0x3D, 0x57),    // tertiaryContainer
-            tertiary_text: Color32::from_rgb(0xFF, 0xD7, 0xF5),    // onTertiaryContainer
+            accent_text: Color32::from_rgb(0xD3, 0xE3, 0xFD),      // onPrimaryContainer
+            tertiary_soft: Color32::from_rgb(0x4F, 0x37, 0x5B),    // tertiaryContainer
+            tertiary_text: Color32::from_rgb(0xF0, 0xD7, 0xFF),    // onTertiaryContainer
 
             success: Color32::from_rgb(0x6D, 0xD5, 0x8C),
             success_soft: Color32::from_rgb(0x14, 0x36, 0x21),
@@ -181,8 +181,8 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
     visuals.faint_bg_color = p.surface_subtle;
     visuals.extreme_bg_color = p.input_bg;
     visuals.code_bg_color = p.surface_subtle;
-    visuals.window_corner_radius = CornerRadius::same(24);
-    visuals.window_stroke = Stroke::new(1.0_f32, p.border_strong);
+    visuals.window_corner_radius = CornerRadius::same(28);
+    visuals.window_stroke = Stroke::NONE;
     visuals.window_shadow = p.toast_shadow;
     visuals.popup_shadow = p.toast_shadow;
     visuals.selection.bg_fill = p.accent_soft;

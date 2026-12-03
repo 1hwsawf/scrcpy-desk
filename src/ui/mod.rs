@@ -201,19 +201,19 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
 
     let (glass_bg, glass_hover, glass_ink, glass_muted, glass_border) = if p.is_dark {
         (
-            Color32::from_rgba_unmultiplied(0x1E, 0x20, 0x24, 215),
-            Color32::from_rgba_unmultiplied(0x28, 0x2A, 0x2F, 235),
-            Color32::from_rgb(0xE2, 0xE2, 0xE9),
-            Color32::from_rgb(0xC3, 0xC6, 0xD2),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 32),
+            Color32::from_rgba_unmultiplied(0x1E, 0x21, 0x28, 235),
+            Color32::from_rgba_unmultiplied(0x28, 0x2C, 0x36, 245),
+            Color32::from_rgb(0xE3, 0xE2, 0xE9),
+            Color32::from_rgb(0xC4, 0xC6, 0xD0),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
         )
     } else {
         (
-            Color32::from_rgba_unmultiplied(255, 255, 255, 226),
-            Color32::from_rgba_unmultiplied(243, 243, 250, 245),
-            Color32::from_rgb(0x0F, 0x17, 0x2A),
-            Color32::from_rgb(0x47, 0x55, 0x69),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 210),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 245),
+            Color32::from_rgba_unmultiplied(0xEC, 0xF1, 0xFA, 252),
+            Color32::from_rgb(0x18, 0x1C, 0x24),
+            Color32::from_rgb(0x44, 0x47, 0x4E),
+            Color32::from_rgba_unmultiplied(25, 36, 58, 16),
         )
     };
 

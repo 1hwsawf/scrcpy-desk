@@ -143,21 +143,13 @@ fn render_android_root_page(
 
             ui.add_space(10.0);
 
-            // Pure white pill Search Bar (`搜索投屏设置...`)
+            // Pure white borderless full-pill Search Bar (`搜索投屏设置...`)
             Frame::new()
                 .fill(p.surface)
-                .stroke(Stroke::new(
-                    1.0_f32,
-                    Color32::from_rgba_unmultiplied(
-                        p.border_strong.r(),
-                        p.border_strong.g(),
-                        p.border_strong.b(),
-                        55,
-                    ),
-                ))
-                .corner_radius(CornerRadius::same(22))
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(26))
                 .shadow(p.card_shadow)
-                .inner_margin(Margin::symmetric(14, 10))
+                .inner_margin(Margin::symmetric(16, 12))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let (ic_r, _) =
@@ -287,7 +279,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.1.0",
+                        "{} · v0.1.1",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -324,7 +316,8 @@ fn render_android_root_page(
 
                         Frame::new()
                             .fill(p.surface)
-                            .corner_radius(CornerRadius::same(24))
+                            .corner_radius(CornerRadius::same(28))
+                            .shadow(p.card_shadow)
                             .inner_margin(Margin::symmetric(0, 4))
                             .show(ui, |ui| {
                                 let card_w = ui.available_width();
@@ -342,7 +335,7 @@ fn render_android_root_page(
                                                 Pos2::new(sep_r.left() + 68.0, sep_r.center().y),
                                                 Pos2::new(sep_r.right() - 16.0, sep_r.center().y),
                                             ],
-                                            Stroke::new(1.0_f32, p.surface_elevated),
+                                            Stroke::new(1.0_f32, p.border),
                                         );
                                     }
                                     if render_android_category_row(
@@ -1193,7 +1186,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
 
 fn render_about_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
     let lang = app.config.language;
-    section_title(ui, p, "Scrcpy Desk v0.1.0");
+    section_title(ui, p, "Scrcpy Desk v0.1.1");
     settings_card(ui, p, |card| {
         card.block(|ui| {
             ui.label(
