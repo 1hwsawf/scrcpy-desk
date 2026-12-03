@@ -881,6 +881,7 @@ impl ScrcpyDeskApp {
         self.device_dropdown_open = false;
         self.settings_open = true;
         self.settings_subpage = None;
+        self.settings_last_subpage = None;
         self.settings_direct_subpage = false;
         self.settings_subpage_anim = 0.0;
         self.settings_search.clear();
@@ -2645,6 +2646,9 @@ impl ScrcpyDeskApp {
                 }
                 CloseAction::Ask => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    self.close_all_context_menus();
+                    self.device_dropdown_open = false;
+                    self.close_remember_choice = false;
                     self.show_close_dialog = true;
                     ctx.request_repaint();
                 }

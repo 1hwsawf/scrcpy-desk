@@ -239,6 +239,8 @@ fn handle_launch_scrcpy_and_exit(scrcpy_args: &[String]) {
 
     let mut cmd = adb::make_silent_command(&scrcpy_path);
     cmd.args(scrcpy_args);
+    cmd.stdout(std::process::Stdio::null());
+    cmd.stderr(std::process::Stdio::piped());
     if adb_path.is_file() {
         cmd.env("ADB", &adb_path);
     }
@@ -255,7 +257,63 @@ fn handle_launch_scrcpy_and_exit(scrcpy_args: &[String]) {
             }
         }
     }
-    let _ = cmd.spawn();
+
+    match cmd.spawn() {
+        Ok(mut child) => {
+            // Monitor briefly (2.2s) for immediate startup failure (e.g. device offline / disconnected)
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2200);
+            while std::time::Instant::now() < deadline {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        if !status.success() {
+                            let mut err_buf = String::new();
+                            if let Some(mut se) = child.stderr.take() {
+                                use std::io::Read;
+                                let _ = se.read_to_string(&mut err_buf);
+                            }
+                            let detail = err_buf
+                                .lines()
+                                .rev()
+                                .find(|l| !l.trim().is_empty())
+                                .unwrap_or("请确认手机已连接且开启 USB/无线调试");
+                            show_shortcut_error_dialog(&format!(
+                                "无法启动应用投屏：\n{}\n\n请检查手机是否已通过 USB 或无线 ADB 连接。",
+                                detail.trim()
+                            ));
+                        }
+                        return;
+                    }
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(80)),
+                    Err(_) => return,
+                }
+            }
+        }
+        Err(e) => {
+            show_shortcut_error_dialog(&format!("无法启动 scrcpy：{}", e));
+        }
+    }
+}
+
+fn show_shortcut_error_dialog(message: &str) {
+    #[cfg(windows)]
+    unsafe {
+        let title: Vec<u16> = "Scrcpy Desk 快捷方式启动失败"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let body: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+        windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+            std::ptr::null_mut(),
+            body.as_ptr(),
+            title.as_ptr(),
+            windows_sys::Win32::UI::WindowsAndMessaging::MB_OK
+                | windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONWARNING,
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        eprintln!("Scrcpy Desk shortcut error: {}", message);
+    }
 }
 
 /// Generates a crisp 64x64 RGBA icon used for both the app window and Windows System Tray.

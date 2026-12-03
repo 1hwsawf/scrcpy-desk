@@ -1066,7 +1066,7 @@ pub fn build_scrcpy_args(
             && !options.orientation.is_empty()
             && options.orientation != "auto"
         {
-            args.push(format!("--orientation={}", options.orientation));
+            args.push(format!("--capture-orientation={}", options.orientation));
         }
         if options.video_buffer_ms > 0 {
             args.push(format!("--video-buffer={}", options.video_buffer_ms));

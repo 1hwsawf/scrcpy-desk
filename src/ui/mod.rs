@@ -464,11 +464,15 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
     let mut do_refresh = false;
 
     let drop_pos = if is_wide_deck {
-        Pos2::new(screen.left() + 16.0, screen.top() + 60.0)
+        Pos2::new(screen.left() + 16.0, screen.top() + 68.0)
     } else {
-        Pos2::new(screen.left() + 14.0, screen.top() + 58.0)
+        Pos2::new(screen.left() + 14.0, screen.top() + 66.0)
     };
-    let dlg_w = (screen.width() - 28.0).clamp(268.0, 316.0);
+    let dlg_w = if is_wide_deck {
+        328.0
+    } else {
+        (screen.width() - 28.0).clamp(268.0, 392.0)
+    };
     let devices = app.devices.clone();
 
     let area_resp = egui::Area::new(egui::Id::new("device_switcher_dialog_v9"))
@@ -1397,6 +1401,7 @@ fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
         app.request_quit_now(ctx);
     } else if do_cancel {
         app.show_close_dialog = false;
+        app.close_remember_choice = false;
     }
 }
 

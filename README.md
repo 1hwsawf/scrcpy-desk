@@ -1,4 +1,4 @@
-# Scrcpy Desk v0.1.2
+# Scrcpy Desk v0.1.3
 
 一款使用 **纯 Rust** 构建的极简、Google Android 原生 Material You 风格沉浸式 Android 投屏、虚拟显示器、摄像头与文件极客桌面工具，基于 [scrcpy v5.0.1](https://github.com/Genymobile/scrcpy)。
 
@@ -16,7 +16,7 @@
   <img src="assets/preview_wide.png" alt="大屏防重叠双栏工作台" width="760" />
 </p>
 
-## v0.1.2 核心升级与 Bug 修复
+## v0.1.3 核心升级与 Bug 修复
 
 - **顶部一体化悬浮胶囊 & 深色电池修复**：采用设备名称 + Android 17 电量合一的全宽悬浮胶囊，修复深色模式下电池图标显示异常问题，并全面适配 Google Pixel 原生日间色板（`#EFEEF6` / `#485E92`）。
 - **谷歌「文件极客 (Files by Google)」1:1 界面还原**：全新 50dp 全圆角搜索框 + 2×3 彩色分类卡片网格（下载 / 图片 / 视频 / 音频 / 文档 / 安装包）+ 内部存储面包屑与快捷排序。
@@ -25,7 +25,7 @@
 
 ## 下载使用（Windows 64 位）
 
-前往 [Releases](https://github.com/1hwsawf/scrcpy-desk/releases) 页面下载单一文件 `ScrcpyDesk-v0.1.2-win64.exe`，双击即可运行。
+前往 [Releases](https://github.com/1hwsawf/scrcpy-desk/releases) 页面下载单一文件 `ScrcpyDesk-v0.1.3-win64.exe`，双击即可运行。
 
 ## 开源协议
 

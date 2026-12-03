@@ -23,16 +23,27 @@ pub fn render_wireless_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
         Pos2::new(screen.right() - 10.0, screen.bottom() - 10.0),
     );
 
-    let mut close_sheet = false;
+    let mut close_sheet = ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        || (!ctx.wants_keyboard_input()
+            && !ctx.memory(|m| m.any_popup_open())
+            && ctx.input(|i| i.pointer.secondary_clicked()));
     let mut connect_target: Option<(String, String)> = None;
     let mut pair_target: Option<(String, String)> = None;
     let mut usb_to_wifi: Option<(String, String)> = None;
     let mut trigger_regen_qr = false;
 
+    let open_t = (app.tab_switched_at.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
+    if open_t < 1.0 {
+        ctx.request_repaint();
+    }
+    let ease = 1.0 - (1.0 - open_t).powi(3);
+    let y_off = (1.0 - ease) * 28.0;
+
     egui::Area::new(egui::Id::new("wireless_sheet_v6"))
         .order(Order::Middle)
-        .fixed_pos(sheet_rect.min)
+        .fixed_pos(Pos2::new(sheet_rect.left(), sheet_rect.top() + y_off))
         .show(ctx, |ui| {
+            ui.multiply_opacity(ease);
             ui.set_min_size(sheet_rect.size());
             ui.set_max_size(sheet_rect.size());
 

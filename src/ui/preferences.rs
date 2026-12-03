@@ -26,15 +26,27 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
 
     let screen = ctx.screen_rect();
 
-    // Handle Escape / mouse right-click back gesture cleanly
-    if app.settings_open
-        && (ctx.input(|i| i.key_pressed(egui::Key::Escape))
-            || ctx.input(|i| i.pointer.secondary_clicked()))
-    {
-        if app.settings_subpage.is_some() && !app.settings_direct_subpage {
-            app.settings_subpage = None;
-        } else {
-            app.close_settings();
+    // Handle Escape (clear search first, then back) & mouse right-click back (ignore when popup/input active)
+    if app.settings_open {
+        let popup_open = ctx.memory(|m| m.any_popup_open());
+        let typing = ctx.wants_keyboard_input();
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !popup_open {
+            if app.settings_subpage.is_none() && !app.settings_search.is_empty() {
+                app.settings_search.clear();
+            } else if app.settings_subpage.is_some() && !app.settings_direct_subpage {
+                app.settings_subpage = None;
+            } else {
+                app.close_settings();
+            }
+        } else if !popup_open
+            && !typing
+            && ctx.input(|i| i.pointer.secondary_clicked())
+        {
+            if app.settings_subpage.is_some() && !app.settings_direct_subpage {
+                app.settings_subpage = None;
+            } else {
+                app.close_settings();
+            }
         }
     }
 
@@ -292,7 +304,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.1.2",
+                        "{} · v0.1.3",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -1427,7 +1439,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
                             .inner_margin(Margin::symmetric(8, 2))
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new("v0.1.2")
+                                    RichText::new("v0.1.3")
                                         .size(11.5)
                                         .strong()
                                         .color(p.accent_text),
