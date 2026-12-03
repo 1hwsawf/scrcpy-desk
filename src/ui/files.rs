@@ -57,7 +57,7 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
     };
 
     egui::Area::new(egui::Id::new("files_sheet_v6"))
-        .order(Order::Middle)
+        .order(Order::Foreground)
         .fixed_pos(sheet_rect.min)
         .show(ctx, |ui| {
             ui.set_min_size(sheet_rect.size());

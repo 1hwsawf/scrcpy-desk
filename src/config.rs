@@ -67,9 +67,9 @@ pub struct VirtualDisplayOptions {
 impl Default for VirtualDisplayOptions {
     fn default() -> Self {
         Self {
-            default_width: 460,
-            default_height: 960,
-            default_dpi: 190,
+            default_width: 1080,
+            default_height: 2400,
+            default_dpi: 420,
             flex_display: true,
             ime_local: true,
             keep_content_on_close: false,
@@ -158,9 +158,9 @@ pub struct PerAppOverride {
 impl Default for PerAppOverride {
     fn default() -> Self {
         Self {
-            width: 460,
-            height: 960,
-            dpi: 190,
+            width: 1080,
+            height: 2400,
+            dpi: 420,
             video_bit_rate_mbps: 16,
             max_fps: 0,
             flex_display: true,
@@ -308,7 +308,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             language: Language::Zh,
-            theme: ThemeMode::Dark,
+            theme: ThemeMode::Light,
             launch_mode: LaunchMode::VirtualDisplay,
             close_action: CloseAction::Ask,
             mirror: MirrorOptions::default(),
@@ -371,10 +371,19 @@ impl AppConfig {
     }
 
     pub fn load_from(path: &PathBuf) -> Self {
-        match std::fs::read_to_string(path) {
+        let mut cfg: Self = match std::fs::read_to_string(path) {
             Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
             Err(_) => Self::default(),
+        };
+        if cfg.virtual_display.default_width == 460
+            && cfg.virtual_display.default_height == 960
+            && cfg.virtual_display.default_dpi == 190
+        {
+            cfg.virtual_display.default_width = 1080;
+            cfg.virtual_display.default_height = 2400;
+            cfg.virtual_display.default_dpi = 420;
         }
+        cfg
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -509,7 +518,7 @@ mod tests {
         assert!(vd.no_system_decorations);
         assert!(vd.show_live_fps);
         assert!(vd.flex_display);
-        assert_eq!(vd.scrcpy_spec().as_deref(), Some("460x960/190"));
+        assert_eq!(vd.scrcpy_spec().as_deref(), Some("1080x2400/420"));
     }
 
     #[test]

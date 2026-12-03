@@ -430,6 +430,7 @@ fn draw_drop_overlay(app: &ScrcpyDeskApp, ui: &egui::Ui, full: Rect, p: &Palette
 fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     let lang = app.config.language;
     let screen = ctx.screen_rect();
+    let is_wide_deck = screen.width() >= 680.0 && app.active_tab == ActiveTab::Deck && !app.settings_open;
     let mut close = false;
     let mut select_serial: Option<String> = None;
     let mut rename_serial: Option<(String, String)> = None;
@@ -437,29 +438,17 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
     let mut open_wireless = false;
     let mut do_refresh = false;
 
-    // Subtle dim scrim behind the modal dialog
-    egui::Area::new(egui::Id::new("device_switcher_scrim"))
-        .order(Order::Foreground)
-        .fixed_pos(screen.min)
-        .show(ctx, |ui| {
-            let (sr, sresp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            let scrim_col = if p.is_dark {
-                Color32::from_rgba_unmultiplied(0, 0, 0, 140)
-            } else {
-                Color32::from_rgba_unmultiplied(25, 28, 32, 76)
-            };
-            ui.painter().rect_filled(sr, CornerRadius::ZERO, scrim_col);
-            if sresp.clicked() {
-                close = true;
-            }
-        });
-
-    let dlg_w = (screen.width() - 32.0).clamp(280.0, 396.0);
+    let drop_pos = if is_wide_deck {
+        Pos2::new(screen.left() + 30.0, screen.top() + 74.0)
+    } else {
+        Pos2::new(screen.left() + 14.0, screen.top() + 58.0)
+    };
+    let dlg_w = (screen.width() - 28.0).clamp(268.0, 316.0);
     let devices = app.devices.clone();
 
-    egui::Area::new(egui::Id::new("device_switcher_dialog_v9"))
+    let area_resp = egui::Area::new(egui::Id::new("device_switcher_dialog_v9"))
         .order(Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .fixed_pos(drop_pos)
         .show(ctx, |ui| {
             Frame::new()
                 .fill(p.surface_hover)
@@ -469,15 +458,15 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                         p.border_strong.r(),
                         p.border_strong.g(),
                         p.border_strong.b(),
-                        80,
+                        100,
                     ),
                 ))
-                .corner_radius(CornerRadius::same(28))
+                .corner_radius(CornerRadius::same(22))
                 .shadow(p.toast_shadow)
-                .inner_margin(Margin::same(16))
+                .inner_margin(Margin::same(14))
                 .show(ui, |ui| {
-                    ui.set_width(dlg_w - 32.0);
-                    let inner_w = dlg_w - 32.0;
+                    ui.set_width(dlg_w - 28.0);
+                    let inner_w = dlg_w - 28.0;
 
                     // Dialog Header: Title + Subtitle + Circular Refresh Button
                     ui.horizontal(|ui| {
@@ -762,6 +751,17 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
 
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         close = true;
+    } else if ctx.input(|i| i.pointer.primary_clicked() || i.pointer.secondary_clicked()) {
+        if let Some(pos) = ctx.pointer_interact_pos() {
+            let top_pill = if is_wide_deck {
+                Rect::from_min_max(Pos2::new(26.0, 26.0), Pos2::new(290.0, 72.0))
+            } else {
+                Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(270.0, 56.0))
+            };
+            if !area_resp.response.rect.contains(pos) && !top_pill.contains(pos) {
+                close = true;
+            }
+        }
     }
 
     if close {

@@ -15,6 +15,9 @@ use crate::ui::theme::Palette;
 use crate::ui::widgets::{studio_button, ButtonVariant};
 
 pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
+    if app.settings_open || app.active_tab != ActiveTab::Deck {
+        return;
+    }
     let screen = ctx.screen_rect();
     let is_wide = screen.width() >= 680.0;
 

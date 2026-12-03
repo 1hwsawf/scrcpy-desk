@@ -52,7 +52,7 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
     let mut changed = false;
 
     egui::Area::new(egui::Id::new("android_fullscreen_settings_v8"))
-        .order(Order::Middle)
+        .order(Order::Foreground)
         .fixed_pos(area_rect.min)
         .show(ctx, |ui| {
             ui.set_clip_rect(screen);
