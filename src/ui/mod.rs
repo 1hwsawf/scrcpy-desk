@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Mesh, Order, Pos2, Rect, RichText,
-    Sense, Shape, Stroke, StrokeKind, Vec2, ViewportBuilder, ViewportId,
+    Sense, Shape, Stroke, StrokeKind, Vec2,
 };
 
 use crate::adb::DeviceState;
@@ -26,26 +26,7 @@ use crate::ui::widgets::{
 };
 
 pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
-    // 1. Standalone Pop-Out Settings Window (Native OS Window)
-    if app.settings_window_open {
-        let lang = app.config.language;
-        let win_title = t(lang, "参数设置 - Scrcpy Desk", "Settings - Scrcpy Desk");
-        let vp_id = ViewportId::from_hash_of("scrcpy_desk_settings_window");
-        let builder = ViewportBuilder::default()
-            .with_title(win_title)
-            .with_inner_size([760.0, 620.0])
-            .with_min_inner_size([620.0, 480.0]);
-        ctx.show_viewport_immediate(vp_id, builder, |sctx, _class| {
-            let sp = theme::apply_theme(sctx, app.config.theme);
-            if sctx.input(|i| i.viewport().close_requested()) {
-                app.settings_window_open = false;
-                return;
-            }
-            preferences::render_settings_window(app, sctx, &sp);
-        });
-    }
-
-    // 2. Full-bleed Portrait Canvas (Smooth GPU Gradient + Proportional Live Screenshot)
+    // 1. Full-bleed Portrait Canvas (Smooth GPU Gradient + Proportional Live Screenshot)
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.canvas).inner_margin(Margin::ZERO))
         .show(ctx, |ui| {
@@ -59,15 +40,18 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
             }
         });
 
-    // 3. Active Sheet Overlay
+    // 2. Active Sheet Overlay
     match app.active_tab {
         ActiveTab::Deck => deck::render_immersive_deck(app, ctx, p),
         ActiveTab::Files => files::render_files_sheet(app, ctx, p),
         ActiveTab::Wireless => wireless::render_wireless_sheet(app, ctx, p),
     }
 
+    // 3. Full-Window Native Android 15 `投屏设置` App Overlay (animated 100% edge-to-edge)
+    preferences::render_fullscreen_settings(app, ctx, p);
+
     // 4. Device Dropdown Popover
-    if app.device_dropdown_open {
+    if app.device_dropdown_open && !app.settings_open {
         render_device_dropdown(app, ctx, p);
     }
 

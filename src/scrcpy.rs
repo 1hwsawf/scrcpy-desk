@@ -76,10 +76,18 @@ impl ProcessHandle {
 pub struct MirrorSession {
     pub serial: String,
     pub device_name: String,
+    pub label: String,
     pub mode: LaunchMode,
     pub has_audio: bool,
     pub last_error: Arc<Mutex<Option<String>>>,
     proc: ProcessHandle,
+}
+
+pub struct PreparedSession {
+    pub session_key: String,
+    pub session: MirrorSession,
+    pub cmd_preview: String,
+    pub audio_suppressed: bool,
 }
 
 pub struct ExitedSession {
@@ -89,11 +97,6 @@ pub struct ExitedSession {
     pub success: bool,
     pub code: Option<i32>,
     pub last_error: Option<String>,
-}
-
-pub struct StartSessionResult {
-    pub cmd_preview: String,
-    pub audio_suppressed: bool,
 }
 
 pub struct ScrcpyManager {
@@ -127,22 +130,24 @@ impl ScrcpyManager {
             .any(|s| s.serial == serial && s.has_audio)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn start_session(
-        &mut self,
-        scrcpy_path: &Path,
-        adb_path: &Path,
+    /// Audit #9: Returns `(session_key, display_label, mode)` for all active windows of `serial`.
+    pub fn active_sessions_for(&self, serial: &str) -> Vec<(String, String, LaunchMode)> {
+        let mut out: Vec<(String, String, LaunchMode)> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.serial == serial)
+            .map(|(k, s)| (k.clone(), s.label.clone(), s.mode))
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    pub fn compute_session_key(
         serial: &str,
-        device_name: &str,
         mode: LaunchMode,
-        options: &MirrorOptions,
-        vd_options: &VirtualDisplayOptions,
-        camera_options: &CameraOptions,
-        app_override: Option<&PerAppOverride>,
         start_app_override: Option<(&str, &str)>,
-        event_tx: Sender<ScrcpyEvent>,
-    ) -> Result<StartSessionResult, String> {
-        let session_key = if mode == LaunchMode::Camera {
+    ) -> String {
+        if mode == LaunchMode::Camera {
             format!("{}::camera", serial)
         } else if let Some((pkg, _)) = start_app_override {
             format!("{}::vd::{}", serial, pkg)
@@ -150,116 +155,41 @@ impl ScrcpyManager {
             format!("{}::vd::desktop", serial)
         } else {
             serial.to_string()
-        };
-
-        if self.sessions.contains_key(&session_key) {
-            return Err("该投屏或应用窗口已在运行中".to_string());
         }
-
-        // Prevent black screen when phone screen is off before starting Physical or Virtual Display!
-        if mode != LaunchMode::Camera && !serial.is_empty() {
-            adb::ensure_screen_awake(adb_path, serial);
-        }
-
-        // Prevent duplicate audio when opening 2+ windows on the same phone.
-        let wants_audio = match mode {
-            LaunchMode::Camera => camera_options.enable_mic,
-            _ => app_override
-                .map(|o| o.enable_audio)
-                .unwrap_or(options.enable_audio),
-        };
-        let audio_suppressed =
-            mode != LaunchMode::Camera && wants_audio && self.has_audio_session_for(serial);
-        let effective_has_audio = wants_audio && !audio_suppressed;
-
-        let args = build_scrcpy_args(
-            serial,
-            device_name,
-            mode,
-            options,
-            vd_options,
-            camera_options,
-            app_override,
-            start_app_override,
-            audio_suppressed,
-        );
-        let cmd_preview = format_args_line(scrcpy_path, &args);
-        let last_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-
-        #[cfg(windows)]
-        let proc_handle = match conpty::spawn_scrcpy_conpty(
-            scrcpy_path,
-            adb_path,
-            &args,
-            serial.to_string(),
-            event_tx.clone(),
-            Arc::clone(&last_error),
-        ) {
-            Ok(p) => ProcessHandle::ConPty(p),
-            Err(_) => spawn_standard_piped(
-                scrcpy_path,
-                adb_path,
-                &args,
-                serial,
-                event_tx,
-                Arc::clone(&last_error),
-            )?,
-        };
-
-        #[cfg(not(windows))]
-        let proc_handle = spawn_standard_piped(
-            scrcpy_path,
-            adb_path,
-            &args,
-            serial,
-            event_tx,
-            Arc::clone(&last_error),
-        )?;
-
-        self.sessions.insert(
-            session_key,
-            MirrorSession {
-                serial: serial.to_string(),
-                device_name: device_name.to_string(),
-                mode,
-                has_audio: effective_has_audio,
-                last_error,
-                proc: proc_handle,
-            },
-        );
-
-        Ok(StartSessionResult {
-            cmd_preview,
-            audio_suppressed,
-        })
     }
 
-    /// Stops all sessions for `serial` cleanly: pauses Android media first + sends WM_CLOSE
-    /// so the phone speaker does not emit a brief sound burst upon disconnect!
-    pub fn stop_mirror(&mut self, adb_path: &Path, serial: &str) -> Option<LaunchMode> {
+    pub fn has_session_key(&self, key: &str) -> bool {
+        self.sessions.contains_key(key)
+    }
+
+    /// Inserts a session that was spawned off the UI thread via `spawn_session_blocking`.
+    pub fn insert_session(&mut self, key: String, session: MirrorSession) {
+        self.sessions.insert(key, session);
+    }
+
+    /// Detaches all sessions for `serial` immediately so they can be closed off the UI thread.
+    pub fn take_sessions_for(&mut self, serial: &str) -> (Vec<MirrorSession>, bool) {
         let matching: Vec<String> = self
             .sessions
             .iter()
             .filter(|(_, s)| s.serial == serial)
             .map(|(k, _)| k.clone())
             .collect();
-        if matching.is_empty() {
-            return None;
-        }
         let had_audio = self.has_audio_session_for(serial);
-        if had_audio && !serial.is_empty() {
-            let _ = make_silent_command(adb_path)
-                .args(["-s", serial, "shell", "input", "keyevent", "KEYCODE_MEDIA_PAUSE"])
-                .output();
-        }
-        let mut last = None;
+        let mut taken = Vec::with_capacity(matching.len());
         for key in matching {
-            if let Some(mut session) = self.sessions.remove(&key) {
-                session.proc.close_gracefully_then_kill();
-                last = Some(session.mode);
+            if let Some(session) = self.sessions.remove(&key) {
+                taken.push(session);
             }
         }
-        last
+        (taken, had_audio)
+    }
+
+    /// Detaches a single session by `key` so it can be closed off the UI thread.
+    pub fn take_session_by_key(&mut self, key: &str) -> Option<(MirrorSession, bool)> {
+        let session = self.sessions.remove(key)?;
+        let pause_media = session.has_audio && !self.has_audio_session_for(&session.serial);
+        Some((session, pause_media))
     }
 
     pub fn is_any_running_for(&self, serial: &str) -> bool {
@@ -302,6 +232,125 @@ impl ScrcpyManager {
 impl Drop for ScrcpyManager {
     fn drop(&mut self) {
         self.stop_all();
+    }
+}
+
+/// Audit #3: Spawns a scrcpy session completely off the UI thread (including `ensure_screen_awake`).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_session_blocking(
+    scrcpy_path: &Path,
+    adb_path: &Path,
+    serial: &str,
+    device_name: &str,
+    mode: LaunchMode,
+    options: &MirrorOptions,
+    vd_options: &VirtualDisplayOptions,
+    camera_options: &CameraOptions,
+    app_override: Option<&PerAppOverride>,
+    start_app_override: Option<(&str, &str)>,
+    has_existing_audio: bool,
+    event_tx: Sender<ScrcpyEvent>,
+) -> Result<PreparedSession, String> {
+    let session_key = ScrcpyManager::compute_session_key(serial, mode, start_app_override);
+
+    // Prevent black screen when phone screen is off before starting Physical or Virtual Display!
+    if mode != LaunchMode::Camera && !serial.is_empty() {
+        adb::ensure_screen_awake(adb_path, serial);
+    }
+
+    let wants_audio = match mode {
+        LaunchMode::Camera => camera_options.enable_mic,
+        _ => app_override
+            .map(|o| o.enable_audio)
+            .unwrap_or(options.enable_audio),
+    };
+    let audio_suppressed = mode != LaunchMode::Camera && wants_audio && has_existing_audio;
+    let effective_has_audio = wants_audio && !audio_suppressed;
+
+    let label = if let Some((_, app_name)) = start_app_override {
+        app_name.to_string()
+    } else {
+        match mode {
+            LaunchMode::Physical => "主屏".to_string(),
+            LaunchMode::VirtualDisplay => "虚拟屏".to_string(),
+            LaunchMode::Camera => "摄像头".to_string(),
+        }
+    };
+
+    let args = build_scrcpy_args(
+        serial,
+        device_name,
+        mode,
+        options,
+        vd_options,
+        camera_options,
+        app_override,
+        start_app_override,
+        audio_suppressed,
+    );
+    let cmd_preview = format_args_line(scrcpy_path, &args);
+    let last_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+
+    #[cfg(windows)]
+    let proc_handle = match conpty::spawn_scrcpy_conpty(
+        scrcpy_path,
+        adb_path,
+        &args,
+        serial.to_string(),
+        event_tx.clone(),
+        Arc::clone(&last_error),
+    ) {
+        Ok(p) => ProcessHandle::ConPty(p),
+        Err(_) => spawn_standard_piped(
+            scrcpy_path,
+            adb_path,
+            &args,
+            serial,
+            event_tx,
+            Arc::clone(&last_error),
+        )?,
+    };
+
+    #[cfg(not(windows))]
+    let proc_handle = spawn_standard_piped(
+        scrcpy_path,
+        adb_path,
+        &args,
+        serial,
+        event_tx,
+        Arc::clone(&last_error),
+    )?;
+
+    Ok(PreparedSession {
+        session_key,
+        session: MirrorSession {
+            serial: serial.to_string(),
+            device_name: device_name.to_string(),
+            label,
+            mode,
+            has_audio: effective_has_audio,
+            last_error,
+            proc: proc_handle,
+        },
+        cmd_preview,
+        audio_suppressed,
+    })
+}
+
+/// Audit #3: Gracefully stops detached scrcpy sessions off the UI thread (media pause + WM_CLOSE).
+pub fn close_sessions_blocking(
+    adb_path: &Path,
+    serial: &str,
+    mut sessions: Vec<MirrorSession>,
+    pause_media: bool,
+) {
+    if pause_media && !serial.is_empty() {
+        let _ = make_silent_command(adb_path)
+            .args(["-s", serial, "shell", "input", "keyevent", "KEYCODE_MEDIA_PAUSE"])
+            .output();
+    }
+    for s in &mut sessions {
+        s.proc.close_gracefully_then_kill();
     }
 }
 
@@ -456,8 +505,9 @@ mod conpty {
     use windows_sys::Win32::System::Threading::{
         CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
         InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
-        WaitForSingleObject, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
-        PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTUPINFOEXW,
+        WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+        LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTUPINFOEXW,
     };
 
     pub struct ConPtyProcess {
@@ -552,6 +602,50 @@ mod conpty {
         s.encode_wide().chain(std::iter::once(0)).collect()
     }
 
+    fn build_child_env_block(scrcpy_path: &Path, adb_path: &Path) -> Vec<u16> {
+        use std::collections::BTreeMap;
+        let mut vars: BTreeMap<String, (std::ffi::OsString, std::ffi::OsString)> = BTreeMap::new();
+        for (k, v) in std::env::vars_os() {
+            vars.insert(k.to_string_lossy().to_ascii_uppercase(), (k, v));
+        }
+        if adb_path.is_file() {
+            vars.insert(
+                "ADB".to_string(),
+                (std::ffi::OsString::from("ADB"), adb_path.as_os_str().to_os_string()),
+            );
+        }
+        if let Some(parent) = scrcpy_path.parent() {
+            let server = parent.join("scrcpy-server");
+            if server.is_file() {
+                vars.insert(
+                    "SCRCPY_SERVER_PATH".to_string(),
+                    (
+                        std::ffi::OsString::from("SCRCPY_SERVER_PATH"),
+                        server.as_os_str().to_os_string(),
+                    ),
+                );
+            }
+            if parent.is_dir() {
+                let mut new_path = parent.as_os_str().to_os_string();
+                if let Some((_, existing)) = vars.get("PATH") {
+                    new_path.push(";");
+                    new_path.push(existing);
+                }
+                vars.insert("PATH".to_string(), (std::ffi::OsString::from("PATH"), new_path));
+            }
+        }
+
+        let mut block: Vec<u16> = Vec::with_capacity(4096);
+        for (_, (k, v)) in vars {
+            block.extend(k.encode_wide());
+            block.push('=' as u16);
+            block.extend(v.encode_wide());
+            block.push(0);
+        }
+        block.push(0);
+        block
+    }
+
     pub fn spawn_scrcpy_conpty(
         scrcpy_path: &Path,
         adb_path: &Path,
@@ -617,16 +711,8 @@ mod conpty {
                 return Err("UpdateProcThreadAttribute failed".to_string());
             }
 
-            // Prepare child environment variables (ADB, SCRCPY_SERVER_PATH, PATH)
-            if adb_path.is_file() {
-                std::env::set_var("ADB", adb_path);
-            }
-            if let Some(parent) = scrcpy_path.parent() {
-                let server = parent.join("scrcpy-server");
-                if server.is_file() {
-                    std::env::set_var("SCRCPY_SERVER_PATH", &server);
-                }
-            }
+            // Audit #7: Build an isolated UTF-16 child environment block instead of mutating global env.
+            let env_block = build_child_env_block(scrcpy_path, adb_path);
 
             let mut cmd_str = quote_win_arg(&scrcpy_path.to_string_lossy());
             for a in args {
@@ -650,8 +736,8 @@ mod conpty {
                 null(),
                 null(),
                 0,
-                EXTENDED_STARTUPINFO_PRESENT,
-                null(),
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                env_block.as_ptr() as *const std::ffi::c_void,
                 cwd_wide.as_ref().map(|v| v.as_ptr()).unwrap_or(null()),
                 &si.StartupInfo,
                 &mut pi,
@@ -883,7 +969,11 @@ pub fn build_scrcpy_args(
         }
         if !device_name.is_empty() {
             args.push("--window-title".to_string());
-            args.push(format!("{} [{}]", device_name, camera.facing_label()));
+            args.push(format!(
+                "{} [{}]",
+                device_name,
+                camera.facing_label_i18n(crate::i18n::Language::Zh)
+            ));
         }
         return args;
     }

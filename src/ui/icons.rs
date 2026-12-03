@@ -47,8 +47,16 @@ pub enum Icon {
     Mic,
     ChevronDown,
     ChevronUp,
+    ChevronRight,
+    ArrowBack,
     Search,
     Bolt,
+    Sort,
+    AndroidGear,
+    AndroidCast,
+    AndroidTune,
+    AndroidVolume,
+    AndroidInfo,
 }
 
 /// Draws a crisp Lucide-style anti-aliased vector icon scaled cleanly into `rect`.
@@ -378,7 +386,97 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32
                 stroke,
             ));
         }
+        Icon::ChevronRight => {
+            painter.add(Shape::line(vec![pt(9.0, 6.0), pt(15.0, 12.0), pt(9.0, 18.0)], stroke));
+        }
+        Icon::ArrowBack => {
+            painter.line_segment([pt(19.0, 12.0), pt(5.5, 12.0)], stroke);
+            painter.add(Shape::line(vec![pt(11.5, 6.0), pt(5.5, 12.0), pt(11.5, 18.0)], stroke));
+        }
+        Icon::Sort => {
+            painter.line_segment([pt(4.0, 7.0), pt(20.0, 7.0)], stroke);
+            painter.line_segment([pt(4.0, 12.0), pt(15.0, 12.0)], stroke);
+            painter.line_segment([pt(4.0, 17.0), pt(10.0, 17.0)], stroke);
+        }
+        // Native Android Material 6-tooth Settings Gear (solid Material style)
+        Icon::AndroidGear => {
+            let c = pt(12.0, 12.0);
+            let outer_r = s * 0.34;
+            let tooth_len = s * 0.10;
+            let tooth_w = (s * 0.16).max(2.4);
+            // 6 evenly spaced teeth (classic Android Material Settings gear)
+            for i in 0..6 {
+                let a = (i as f32) * PI / 3.0;
+                let p1 = Pos2::new(c.x + a.cos() * (outer_r - tooth_len * 0.6), c.y + a.sin() * (outer_r - tooth_len * 0.6));
+                let p2 = Pos2::new(c.x + a.cos() * (outer_r + tooth_len * 0.6), c.y + a.sin() * (outer_r + tooth_len * 0.6));
+                painter.line_segment([p1, p2], Stroke::new(tooth_w, color));
+            }
+            painter.circle_stroke(c, s * 0.25, Stroke::new((s * 0.14).max(2.2), color));
+        }
+        // Native Android Material Cast / Virtual Display icon (screen + bottom-left broadcast waves)
+        Icon::AndroidCast => {
+            painter.add(Shape::line(
+                vec![pt(3.0, 9.0), pt(3.0, 5.5), pt(21.0, 5.5), pt(21.0, 18.5), pt(14.0, 18.5)],
+                stroke,
+            ));
+            painter.circle_filled(pt(4.2, 18.0), (s * 0.065).max(1.3), color);
+            draw_arc(painter, pt(3.5, 18.5), s * 0.17, -PI * 0.5, 0.0, stroke);
+            draw_arc(painter, pt(3.5, 18.5), s * 0.30, -PI * 0.5, 0.0, stroke);
+        }
+        // Native Android Material Tune / Display Quality icon
+        Icon::AndroidTune => {
+            for &(y, kx) in &[(6.5, 15.0), (12.0, 8.5), (17.5, 14.5)] {
+                painter.line_segment([pt(3.5, y), pt(kx - 2.4, y)], stroke);
+                painter.line_segment([pt(kx + 2.4, y), pt(20.5, y)], stroke);
+                painter.circle_filled(pt(kx, y), (s * 0.095).max(1.8), color);
+            }
+        }
+        // Native Android Material Volume / Sound speaker + arcs
+        Icon::AndroidVolume => {
+            painter.add(Shape::convex_polygon(
+                vec![pt(3.5, 9.2), pt(7.8, 9.2), pt(12.2, 5.2), pt(12.2, 18.8), pt(7.8, 14.8), pt(3.5, 14.8)],
+                color,
+                Stroke::NONE,
+            ));
+            draw_arc(painter, pt(13.2, 12.0), s * 0.15, -PI * 0.34, PI * 0.34, stroke);
+            draw_arc(painter, pt(13.2, 12.0), s * 0.28, -PI * 0.38, PI * 0.38, stroke);
+        }
+        // Native Android Material Info circle (i)
+        Icon::AndroidInfo => {
+            painter.circle_stroke(pt(12.0, 12.0), s * 0.38, stroke);
+            painter.circle_filled(pt(12.0, 8.2), (s * 0.055).max(1.2), color);
+            painter.line_segment([pt(12.0, 11.0), pt(12.0, 16.5)], Stroke::new((sw * 1.15).max(1.6), color));
+        }
     }
+}
+
+/// Draws a crisp native Android launcher app icon for `投屏设置` (Desk Settings) inside `rect`.
+pub fn draw_android_settings_app_icon(painter: &egui::Painter, rect: Rect) {
+    let radius = (rect.width() * 0.24).round() as u8;
+    // Soft blue-slate Android Material You gradient base
+    let top_col = Color32::from_rgb(0x4A, 0x6B, 0x9C);
+    let bot_col = Color32::from_rgb(0x33, 0x4E, 0x78);
+    painter.rect_filled(rect, CornerRadius::same(radius), bot_col);
+    let top_half = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.center().y + rect.height() * 0.08));
+    painter.rect_filled(
+        top_half,
+        CornerRadius {
+            nw: radius,
+            ne: radius,
+            sw: 0,
+            se: 0,
+        },
+        top_col,
+    );
+    // Subtle inner gear circle glow
+    painter.circle_filled(
+        rect.center(),
+        rect.width() * 0.35,
+        Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+    );
+    // Iconic native Android white 6-tooth gear
+    let gear_rect = Rect::from_center_size(rect.center(), Vec2::splat(rect.width() * 0.62));
+    draw_icon(painter, gear_rect, Icon::AndroidGear, Color32::WHITE);
 }
 
 #[allow(dead_code)]

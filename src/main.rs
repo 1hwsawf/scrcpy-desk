@@ -33,6 +33,21 @@ fn main() -> eframe::Result<()> {
     let demo_mode = args.iter().any(|a| a == "--demo");
     let start_drawer = args.iter().any(|a| a == "--drawer");
     let start_settings = args.iter().any(|a| a == "--tab-prefs" || a == "--settings");
+
+    // Audit #6: Prevent duplicate Scrcpy Desk instances on Windows; focus existing window instead!
+    #[cfg(windows)]
+    let _single_instance_guard = if !demo_mode {
+        match acquire_single_instance_lock() {
+            Some(guard) => Some(guard),
+            None => {
+                system::restore_window_by_title("Scrcpy Desk");
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
+
     let initial_theme = if args.iter().any(|a| a == "--dark") {
         Some(ThemeMode::Dark)
     } else if args.iter().any(|a| a == "--light") {
@@ -94,11 +109,48 @@ fn main() -> eframe::Result<()> {
                 app.app_drawer_anim = 1.0;
             }
             if start_settings {
-                app.settings_window_open = true;
+                app.settings_open = true;
+                app.settings_anim = 1.0;
             }
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(windows)]
+struct SingleInstanceGuard(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.0.is_null() {
+                windows_sys::Win32::Foundation::CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn acquire_single_instance_lock() -> Option<SingleInstanceGuard> {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+
+    let name: Vec<u16> = "Local\\ScrcpyDeskSingleInstance"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if handle.is_null() {
+            return Some(SingleInstanceGuard(std::ptr::null_mut()));
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            CloseHandle(handle);
+            return None;
+        }
+        Some(SingleInstanceGuard(handle))
+    }
 }
 
 /// Invoked when the user clicks a native Windows phone notification toast.

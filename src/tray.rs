@@ -59,6 +59,7 @@ mod imp {
         tray: Option<TrayIcon>,
         last_label: String,
         last_apps: Vec<PinnedTrayApp>,
+        last_lang: crate::i18n::Language,
         pending: Arc<Mutex<VecDeque<TrayCommand>>>,
         menu_actions: Arc<Mutex<HashMap<MenuId, MenuAction>>>,
         snapshot: Arc<Mutex<TrayRuntimeSnapshot>>,
@@ -72,6 +73,7 @@ mod imp {
             height: u32,
             device_label: &str,
             pinned_apps: &[PinnedTrayApp],
+            lang: crate::i18n::Language,
             egui_ctx: egui::Context,
         ) -> Self {
             let pending = Arc::new(Mutex::new(VecDeque::new()));
@@ -79,19 +81,22 @@ mod imp {
             let snapshot = Arc::new(Mutex::new(TrayRuntimeSnapshot::default()));
             let window_hidden = Arc::new(AtomicBool::new(false));
 
-            let (menu, actions_map) = build_native_menu(device_label, pinned_apps);
+            let (menu, actions_map) = build_native_menu(device_label, pinned_apps, lang);
             if let Ok(mut g) = menu_actions.lock() {
                 *g = actions_map;
             }
+
+            let tooltip = if lang.is_en() {
+                format!("Scrcpy Desk · {} (Left-click: Mirror / Right-click: Menu)", device_label)
+            } else {
+                format!("Scrcpy Desk · {}（左键实体主屏 / 右键系统菜单）", device_label)
+            };
 
             let tray = TrayRgbaIcon::from_rgba(rgba, width, height)
                 .ok()
                 .and_then(|icon| {
                     TrayIconBuilder::new()
-                        .with_tooltip(format!(
-                            "Scrcpy Desk · {}（左键实体主屏 / 右键系统菜单）",
-                            device_label
-                        ))
+                        .with_tooltip(tooltip)
                         .with_menu(Box::new(menu))
                         .with_menu_on_left_click(false)
                         .with_icon(icon)
@@ -159,6 +164,7 @@ mod imp {
                 tray,
                 last_label: device_label.to_string(),
                 last_apps: pinned_apps.to_vec(),
+                last_lang: lang,
                 pending,
                 menu_actions,
                 snapshot,
@@ -176,21 +182,28 @@ mod imp {
             pinned_apps: &[PinnedTrayApp],
             runtime: TrayRuntimeSnapshot,
         ) {
+            let lang = runtime.config.language;
             if let Ok(mut s) = self.snapshot.lock() {
                 *s = runtime;
             }
-            if self.last_label == device_label && self.last_apps == pinned_apps {
+            if self.last_label == device_label
+                && self.last_apps == pinned_apps
+                && self.last_lang == lang
+            {
                 return;
             }
             self.last_label = device_label.to_string();
             self.last_apps = pinned_apps.to_vec();
+            self.last_lang = lang;
 
             if let Some(tray) = &self.tray {
-                let _ = tray.set_tooltip(Some(format!(
-                    "Scrcpy Desk · {}（左键实体主屏 / 右键系统菜单）",
-                    device_label
-                )));
-                let (menu, actions_map) = build_native_menu(device_label, pinned_apps);
+                let tooltip = if lang.is_en() {
+                    format!("Scrcpy Desk · {} (Left-click: Mirror / Right-click: Menu)", device_label)
+                } else {
+                    format!("Scrcpy Desk · {}（左键实体主屏 / 右键系统菜单）", device_label)
+                };
+                let _ = tray.set_tooltip(Some(tooltip));
+                let (menu, actions_map) = build_native_menu(device_label, pinned_apps, lang);
                 if let Ok(mut g) = self.menu_actions.lock() {
                     *g = actions_map;
                 }
@@ -212,22 +225,34 @@ mod imp {
     fn build_native_menu(
         device_label: &str,
         pinned_apps: &[PinnedTrayApp],
+        lang: crate::i18n::Language,
     ) -> (Menu, HashMap<MenuId, MenuAction>) {
+        use crate::i18n::t;
         let menu = Menu::new();
         let mut actions = HashMap::new();
 
-        let show_item = MenuItem::new(format!("显示主窗口 ({})", device_label), true, None);
+        let show_lbl = if lang.is_en() {
+            format!("Show Window ({})", device_label)
+        } else {
+            format!("显示主窗口 ({})", device_label)
+        };
+        let show_item = MenuItem::new(show_lbl, true, None);
         actions.insert(show_item.id().clone(), MenuAction::ShowWindow);
         let _ = menu.append(&show_item);
 
-        let phys_item = MenuItem::new("打开实体主屏", true, None);
+        let phys_item = MenuItem::new(t(lang, "打开实体主屏", "Open Physical Screen"), true, None);
         actions.insert(phys_item.id().clone(), MenuAction::OpenPhysical);
         let _ = menu.append(&phys_item);
 
         if !pinned_apps.is_empty() {
             let _ = menu.append(&PredefinedMenuItem::separator());
             for app in pinned_apps {
-                let item = MenuItem::new(format!("虚拟屏 · {}", app.name), true, None);
+                let item_lbl = if lang.is_en() {
+                    format!("Virtual · {}", app.name)
+                } else {
+                    format!("虚拟屏 · {}", app.name)
+                };
+                let item = MenuItem::new(item_lbl, true, None);
                 actions.insert(
                     item.id().clone(),
                     MenuAction::OpenApp(app.package.clone(), app.name.clone()),
@@ -238,17 +263,17 @@ mod imp {
 
         let _ = menu.append(&PredefinedMenuItem::separator());
 
-        let wake_item = MenuItem::new("唤醒屏幕", true, None);
+        let wake_item = MenuItem::new(t(lang, "唤醒屏幕", "Wake Screen"), true, None);
         actions.insert(wake_item.id().clone(), MenuAction::WakeUp);
         let _ = menu.append(&wake_item);
 
-        let sleep_item = MenuItem::new("关闭屏幕", true, None);
+        let sleep_item = MenuItem::new(t(lang, "关闭屏幕", "Turn Screen Off"), true, None);
         actions.insert(sleep_item.id().clone(), MenuAction::Sleep);
         let _ = menu.append(&sleep_item);
 
         let _ = menu.append(&PredefinedMenuItem::separator());
 
-        let quit_item = MenuItem::new("退出 Scrcpy Desk", true, None);
+        let quit_item = MenuItem::new(t(lang, "退出 Scrcpy Desk", "Quit Scrcpy Desk"), true, None);
         actions.insert(quit_item.id().clone(), MenuAction::Quit);
         let _ = menu.append(&quit_item);
 
@@ -410,6 +435,7 @@ mod imp {
             _height: u32,
             _device_label: &str,
             _pinned_apps: &[PinnedTrayApp],
+            _lang: crate::i18n::Language,
             _egui_ctx: egui::Context,
         ) -> Self {
             Self

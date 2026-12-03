@@ -131,11 +131,11 @@ impl Default for CameraOptions {
 }
 
 impl CameraOptions {
-    pub fn facing_label(&self) -> &'static str {
+    pub fn facing_label_i18n(&self, lang: Language) -> &'static str {
         match self.facing.as_str() {
-            "front" => "前置摄像头",
-            "external" => "外置摄像头",
-            _ => "后置摄像头",
+            "front" => crate::i18n::t(lang, "前置摄像头", "Front Camera"),
+            "external" => crate::i18n::t(lang, "外置摄像头", "External Camera"),
+            _ => crate::i18n::t(lang, "后置摄像头", "Back Camera"),
         }
     }
 }

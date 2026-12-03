@@ -161,6 +161,37 @@ pub fn extract_and_cache_app_icon(
                             }
                         }
                     }
+
+                    // Audit #8: Rasterize pure binary XML `<vector>` adaptive icons (Google / Material You apps)
+                    let mut vector_xmls: Vec<String> = candidate_paths
+                        .iter()
+                        .filter(|p| p.to_ascii_lowercase().ends_with(".xml"))
+                        .cloned()
+                        .collect();
+                    // Prefer foreground vector over wrapper adaptive-icon xml
+                    vector_xmls.sort_by_key(|p| {
+                        let l = p.to_ascii_lowercase();
+                        if l.contains("foreground") {
+                            0
+                        } else if l.contains("monochrome") {
+                            2
+                        } else {
+                            1
+                        }
+                    });
+                    for vpath in vector_xmls.into_iter().take(6) {
+                        if let Some((apk_p, ent)) = find_entry_across(&indexed_apks, &vpath) {
+                            if ent.comp_size <= 96 * 1024 {
+                                if let Ok(xml_raw) =
+                                    read_remote_zip_entry(adb_path, serial, apk_p, ent)
+                                {
+                                    if let Some(img) = rasterize_vector_axml(&xml_raw, 96) {
+                                        return save_resized_icon(&img, &cache_path);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -850,6 +881,403 @@ fn run_adb_text(adb_path: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// Audit #8: Parses a compiled Android binary XML `<vector>` drawable and rasterizes its `<path>`
+/// elements onto a crisp RGBA canvas so Material You / Google apps with pure vector icons render cleanly.
+pub fn rasterize_vector_axml(axml: &[u8], out_size: u32) -> Option<image::DynamicImage> {
+    if axml.len() < 8 || read_u16(axml, 0) != 0x0003 {
+        return None;
+    }
+    let mut string_pool: Vec<String> = Vec::new();
+    let mut is_vector = false;
+    let mut vw = 108.0_f32;
+    let mut vh = 108.0_f32;
+    let mut paths: Vec<(String, [u8; 4])> = Vec::new();
+
+    let mut pos = 8usize;
+    while pos + 8 <= axml.len() {
+        let ctype = read_u16(axml, pos);
+        let header_size = read_u16(axml, pos + 2) as usize;
+        let chunk_size = read_u32(axml, pos + 4) as usize;
+        if chunk_size < 8 || pos + chunk_size > axml.len() {
+            break;
+        }
+        let chunk = &axml[pos..pos + chunk_size];
+        match ctype {
+            0x0001 => string_pool = parse_res_string_pool(chunk),
+            0x0102 if chunk.len() >= header_size + 20 => {
+                let name_idx = read_u32(chunk, header_size + 4) as usize;
+                let attr_start = read_u16(chunk, header_size + 8) as usize;
+                let attr_size = read_u16(chunk, header_size + 10) as usize;
+                let attr_count = read_u16(chunk, header_size + 12) as usize;
+                let tag = string_pool.get(name_idx).map(|s| s.as_str()).unwrap_or("");
+                if tag == "vector" && attr_size >= 20 {
+                    is_vector = true;
+                    let base = header_size + attr_start;
+                    for i in 0..attr_count {
+                        let aoff = base + i * attr_size;
+                        if aoff + 20 > chunk.len() {
+                            break;
+                        }
+                        let aname = string_pool
+                            .get(read_u32(chunk, aoff + 4) as usize)
+                            .map(|s| s.as_str())
+                            .unwrap_or("");
+                        let val_type = chunk[aoff + 15];
+                        let val_data = read_u32(chunk, aoff + 16);
+                        if val_type == 0x04 {
+                            let f = f32::from_bits(val_data);
+                            if f > 1.0 && f <= 2048.0 {
+                                if aname == "viewportWidth" {
+                                    vw = f;
+                                } else if aname == "viewportHeight" {
+                                    vh = f;
+                                }
+                            }
+                        }
+                    }
+                } else if tag == "path" && is_vector && attr_size >= 20 {
+                    let base = header_size + attr_start;
+                    let mut path_data = String::new();
+                    let mut color = [0x3B_u8, 0x82, 0xF6, 0xFF];
+                    let mut has_color = false;
+                    let mut alpha_mul = 1.0_f32;
+                    for i in 0..attr_count {
+                        let aoff = base + i * attr_size;
+                        if aoff + 20 > chunk.len() {
+                            break;
+                        }
+                        let aname = string_pool
+                            .get(read_u32(chunk, aoff + 4) as usize)
+                            .map(|s| s.as_str())
+                            .unwrap_or("");
+                        let raw_val_idx = read_u32(chunk, aoff + 8) as usize;
+                        let val_type = chunk[aoff + 15];
+                        let val_data = read_u32(chunk, aoff + 16);
+                        if aname == "pathData" {
+                            if let Some(s) = string_pool.get(raw_val_idx) {
+                                path_data = s.clone();
+                            } else if val_type == 0x03 {
+                                if let Some(s) = string_pool.get(val_data as usize) {
+                                    path_data = s.clone();
+                                }
+                            }
+                        } else if aname == "fillColor" {
+                            // TYPE_INT_COLOR_ARGB8 (0x1C), RGB8 (0x1D), ARGB4 (0x1E), RGB4 (0x1F)
+                            if (0x1C..=0x1F).contains(&val_type) {
+                                let a = ((val_data >> 24) & 0xFF) as u8;
+                                let r = ((val_data >> 16) & 0xFF) as u8;
+                                let g = ((val_data >> 8) & 0xFF) as u8;
+                                let b = (val_data & 0xFF) as u8;
+                                color = [r, g, b, if a == 0 && val_type == 0x1D { 255 } else { a }];
+                                has_color = true;
+                            }
+                        } else if aname == "fillAlpha" && val_type == 0x04 {
+                            alpha_mul = f32::from_bits(val_data).clamp(0.0, 1.0);
+                        }
+                    }
+                    if !path_data.is_empty() && has_color {
+                        color[3] = ((color[3] as f32) * alpha_mul).round() as u8;
+                        if color[3] > 8 {
+                            paths.push((path_data, color));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        pos += chunk_size;
+    }
+
+    if !is_vector || paths.is_empty() {
+        return None;
+    }
+
+    let size = out_size.clamp(32, 192) as usize;
+    // Start with crisp white adaptive icon backdrop so foreground vectors always have clean contrast
+    let mut buf = vec![255u8; size * size * 4];
+    // Adaptive icons are 108dp with 72dp safe center; slight zoom crops outer bleed cleanly
+    let (zoom, pad_x, pad_y) = if (vw - 108.0).abs() < 1.0 && (vh - 108.0).abs() < 1.0 {
+        (1.25_f32, -13.5_f32, -13.5_f32)
+    } else {
+        (1.0_f32, 0.0_f32, 0.0_f32)
+    };
+    let sx = (size as f32 / vw) * zoom;
+    let sy = (size as f32 / vh) * zoom;
+
+    let mut painted_pixels = 0usize;
+    for (pdata, rgba) in &paths {
+        let polys = parse_svg_path_subpaths(pdata);
+        if polys.is_empty() {
+            continue;
+        }
+        let scaled: Vec<Vec<(f32, f32)>> = polys
+            .into_iter()
+            .filter(|p| p.len() >= 3)
+            .map(|poly| {
+                poly.into_iter()
+                    .map(|(x, y)| ((x + pad_x) * sx, (y + pad_y) * sy))
+                    .collect()
+            })
+            .collect();
+        if scaled.is_empty() {
+            continue;
+        }
+        painted_pixels += rasterize_polygons_evenodd(&mut buf, size, &scaled, *rgba);
+    }
+
+    if painted_pixels < 16 {
+        return None;
+    }
+
+    image::RgbaImage::from_raw(size as u32, size as u32, buf).map(image::DynamicImage::ImageRgba8)
+}
+
+fn parse_svg_path_subpaths(d: &str) -> Vec<Vec<(f32, f32)>> {
+    let bytes = d.as_bytes();
+    let mut i = 0usize;
+    let mut cmd = b'M';
+    let mut cx = 0.0_f32;
+    let mut cy = 0.0_f32;
+    let mut sx = 0.0_f32;
+    let mut sy = 0.0_f32;
+    let mut polys: Vec<Vec<(f32, f32)>> = Vec::new();
+    let mut cur: Vec<(f32, f32)> = Vec::new();
+
+    let skip_sep = |idx: &mut usize| {
+        while *idx < bytes.len()
+            && (bytes[*idx].is_ascii_whitespace() || bytes[*idx] == b',')
+        {
+            *idx += 1;
+        }
+    };
+    let next_num = |idx: &mut usize| -> Option<f32> {
+        skip_sep(idx);
+        let start = *idx;
+        if *idx < bytes.len() && (bytes[*idx] == b'+' || bytes[*idx] == b'-') {
+            *idx += 1;
+        }
+        let mut saw_dot = false;
+        while *idx < bytes.len() {
+            let b = bytes[*idx];
+            if b.is_ascii_digit() {
+                *idx += 1;
+            } else if b == b'.' && !saw_dot {
+                saw_dot = true;
+                *idx += 1;
+            } else if (b == b'e' || b == b'E') && *idx > start {
+                *idx += 1;
+                if *idx < bytes.len() && (bytes[*idx] == b'+' || bytes[*idx] == b'-') {
+                    *idx += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        if *idx > start {
+            d[start..*idx].parse::<f32>().ok()
+        } else {
+            None
+        }
+    };
+
+    while i < bytes.len() {
+        skip_sep(&mut i);
+        if i >= bytes.len() {
+            break;
+        }
+        if bytes[i].is_ascii_alphabetic() {
+            cmd = bytes[i];
+            i += 1;
+        }
+        match cmd {
+            b'M' | b'm' => {
+                let (Some(x), Some(y)) = (next_num(&mut i), next_num(&mut i)) else {
+                    break;
+                };
+                if cur.len() >= 3 {
+                    polys.push(std::mem::take(&mut cur));
+                } else {
+                    cur.clear();
+                }
+                if cmd == b'm' {
+                    cx += x;
+                    cy += y;
+                } else {
+                    cx = x;
+                    cy = y;
+                }
+                sx = cx;
+                sy = cy;
+                cur.push((cx, cy));
+                cmd = if cmd == b'm' { b'l' } else { b'L' };
+            }
+            b'L' | b'l' => {
+                let (Some(x), Some(y)) = (next_num(&mut i), next_num(&mut i)) else {
+                    break;
+                };
+                if cmd == b'l' {
+                    cx += x;
+                    cy += y;
+                } else {
+                    cx = x;
+                    cy = y;
+                }
+                cur.push((cx, cy));
+            }
+            b'H' | b'h' => {
+                let Some(x) = next_num(&mut i) else { break };
+                cx = if cmd == b'h' { cx + x } else { x };
+                cur.push((cx, cy));
+            }
+            b'V' | b'v' => {
+                let Some(y) = next_num(&mut i) else { break };
+                cy = if cmd == b'v' { cy + y } else { y };
+                cur.push((cx, cy));
+            }
+            b'C' | b'c' => {
+                let (Some(x1), Some(y1), Some(x2), Some(y2), Some(x3), Some(y3)) = (
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                ) else {
+                    break;
+                };
+                let (p0x, p0y) = (cx, cy);
+                let (c1x, c1y, c2x, c2y, ex, ey) = if cmd == b'c' {
+                    (p0x + x1, p0y + y1, p0x + x2, p0y + y2, p0x + x3, p0y + y3)
+                } else {
+                    (x1, y1, x2, y2, x3, y3)
+                };
+                for step in 1..=8 {
+                    let t = step as f32 / 8.0;
+                    let mt = 1.0 - t;
+                    let px = mt * mt * mt * p0x
+                        + 3.0 * mt * mt * t * c1x
+                        + 3.0 * mt * t * t * c2x
+                        + t * t * t * ex;
+                    let py = mt * mt * mt * p0y
+                        + 3.0 * mt * mt * t * c1y
+                        + 3.0 * mt * t * t * c2y
+                        + t * t * t * ey;
+                    cur.push((px, py));
+                }
+                cx = ex;
+                cy = ey;
+            }
+            b'Q' | b'q' | b'S' | b's' => {
+                let (Some(x1), Some(y1), Some(x2), Some(y2)) = (
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                ) else {
+                    break;
+                };
+                let (p0x, p0y) = (cx, cy);
+                let (c1x, c1y, ex, ey) = if cmd == b'q' || cmd == b's' {
+                    (p0x + x1, p0y + y1, p0x + x2, p0y + y2)
+                } else {
+                    (x1, y1, x2, y2)
+                };
+                for step in 1..=6 {
+                    let t = step as f32 / 6.0;
+                    let mt = 1.0 - t;
+                    let px = mt * mt * p0x + 2.0 * mt * t * c1x + t * t * ex;
+                    let py = mt * mt * p0y + 2.0 * mt * t * c1y + t * t * ey;
+                    cur.push((px, py));
+                }
+                cx = ex;
+                cy = ey;
+            }
+            b'A' | b'a' => {
+                let (Some(_rx), Some(_ry), Some(_rot), Some(_la), Some(_sw), Some(x), Some(y)) = (
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                ) else {
+                    break;
+                };
+                if cmd == b'a' {
+                    cx += x;
+                    cy += y;
+                } else {
+                    cx = x;
+                    cy = y;
+                }
+                cur.push((cx, cy));
+            }
+            b'Z' | b'z' => {
+                cx = sx;
+                cy = sy;
+                if cur.len() >= 3 {
+                    polys.push(std::mem::take(&mut cur));
+                } else {
+                    cur.clear();
+                }
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    if cur.len() >= 3 {
+        polys.push(cur);
+    }
+    polys
+}
+
+fn rasterize_polygons_evenodd(
+    buf: &mut [u8],
+    size: usize,
+    polys: &[Vec<(f32, f32)>],
+    rgba: [u8; 4],
+) -> usize {
+    let mut painted = 0usize;
+    let alpha = rgba[3] as f32 / 255.0;
+    let inv = 1.0 - alpha;
+    let mut xs: Vec<f32> = Vec::with_capacity(32);
+
+    for py in 0..size {
+        let y = py as f32 + 0.5;
+        xs.clear();
+        for poly in polys {
+            let n = poly.len();
+            for j in 0..n {
+                let (x0, y0) = poly[j];
+                let (x1, y1) = poly[(j + 1) % n];
+                if (y0 <= y && y1 > y) || (y1 <= y && y0 > y) {
+                    let t = (y - y0) / (y1 - y0);
+                    xs.push(x0 + t * (x1 - x0));
+                }
+            }
+        }
+        if xs.len() < 2 {
+            continue;
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        for pair in xs.chunks_exact(2) {
+            let x_start = (pair[0].floor() as isize).clamp(0, size as isize) as usize;
+            let x_end = (pair[1].ceil() as isize).clamp(0, size as isize) as usize;
+            for px in x_start..x_end {
+                let idx = (py * size + px) * 4;
+                buf[idx] = (rgba[0] as f32 * alpha + buf[idx] as f32 * inv).round() as u8;
+                buf[idx + 1] = (rgba[1] as f32 * alpha + buf[idx + 1] as f32 * inv).round() as u8;
+                buf[idx + 2] = (rgba[2] as f32 * alpha + buf[idx + 2] as f32 * inv).round() as u8;
+                buf[idx + 3] = 255;
+                painted += 1;
+            }
+        }
+    }
+    painted
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -888,5 +1316,15 @@ mod tests {
         assert!(high > low);
         assert!(score_apk_icon_entry("res/drawable-xxhdpi/ic_launcher_background.png").is_none());
         assert!(score_apk_icon_entry("res/drawable/bg.9.png").is_none());
+    }
+
+    #[test]
+    fn parses_and_rasterizes_svg_path_subpaths() {
+        let polys = parse_svg_path_subpaths("M 10 10 L 90 10 L 90 90 L 10 90 Z");
+        assert_eq!(polys.len(), 1);
+        let mut buf = vec![255u8; 64 * 64 * 4];
+        let scaled = vec![vec![(8.0, 8.0), (56.0, 8.0), (56.0, 56.0), (8.0, 56.0)]];
+        let painted = rasterize_polygons_evenodd(&mut buf, 64, &scaled, [0x22, 0x88, 0xEE, 0xFF]);
+        assert!(painted > 1000);
     }
 }

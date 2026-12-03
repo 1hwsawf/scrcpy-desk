@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 
 use crate::adb::{self, DeviceState, RemoteFileEntry};
-use crate::app::{ActiveTab, ScrcpyDeskApp};
+use crate::app::{ActiveTab, FileSortBy, ScrcpyDeskApp};
 use crate::i18n::t;
 use crate::ui::icons::{draw_icon, Icon};
 use crate::ui::theme::Palette;
@@ -191,9 +191,33 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut app.fm_search)
-                                    .desired_width(110.0)
+                                    .desired_width(92.0)
                                     .hint_text(t(lang, "筛选...", "Filter...")),
                             );
+                            // Audit #10: Compact Sort Toggle (Name / Modified / Size, click to cycle or flip order)
+                            let sort_lbl = match app.fm_sort_by {
+                                FileSortBy::Name => t(lang, "名称", "Name"),
+                                FileSortBy::Modified => t(lang, "时间", "Time"),
+                                FileSortBy::Size => t(lang, "大小", "Size"),
+                            };
+                            let arrow = if app.fm_sort_desc { "↓" } else { "↑" };
+                            let sort_resp = ui
+                                .small_button(format!("{}{}", sort_lbl, arrow))
+                                .on_hover_text(t(
+                                    lang,
+                                    "点击切换排序方式（右键切换升/降序）",
+                                    "Click to cycle sort (Right-click to flip order)",
+                                ));
+                            if sort_resp.clicked() {
+                                app.fm_sort_by = match app.fm_sort_by {
+                                    FileSortBy::Name => FileSortBy::Modified,
+                                    FileSortBy::Modified => FileSortBy::Size,
+                                    FileSortBy::Size => FileSortBy::Name,
+                                };
+                            }
+                            if sort_resp.secondary_clicked() {
+                                app.fm_sort_desc = !app.fm_sort_desc;
+                            }
                         });
                     });
 
@@ -250,15 +274,38 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
 
                     ui.add_space(4.0);
 
-                    // 5. Scrollable File List or 3-Column Thumbnail Grid
+                    // 5. Scrollable File List or 3-Column Thumbnail Grid (with Audit #10 Sorting)
                     let list_h = (ui.available_height() - 56.0).max(120.0);
                     let q = app.fm_search.trim().to_lowercase();
-                    let entries: Vec<RemoteFileEntry> = app
+                    let mut entries: Vec<RemoteFileEntry> = app
                         .fm_entries
                         .iter()
                         .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q))
                         .cloned()
                         .collect();
+                    let sort_by = app.fm_sort_by;
+                    let sort_desc = app.fm_sort_desc;
+                    entries.sort_by(|a, b| {
+                        // Always keep folders grouped above files
+                        match (a.is_dir, b.is_dir) {
+                            (true, false) => return std::cmp::Ordering::Less,
+                            (false, true) => return std::cmp::Ordering::Greater,
+                            _ => {}
+                        }
+                        let ord = match sort_by {
+                            FileSortBy::Name => a
+                                .name
+                                .to_ascii_lowercase()
+                                .cmp(&b.name.to_ascii_lowercase()),
+                            FileSortBy::Modified => a.modified.cmp(&b.modified),
+                            FileSortBy::Size => a.size_bytes.cmp(&b.size_bytes),
+                        };
+                        if sort_desc {
+                            ord.reverse()
+                        } else {
+                            ord
+                        }
+                    });
 
                     egui::ScrollArea::vertical()
                         .id_salt("fm_entries_scroll_v6")
@@ -302,9 +349,6 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 8.0;
                                         for entry in chunk {
-                                            if !entry.is_dir && adb::is_image_filename(&entry.name) {
-                                                app.request_file_thumbnail(&serial, entry);
-                                            }
                                             let thumb = app.fm_thumbnails.get(&entry.full_path).cloned();
                                             let is_sel = if app.fm_multi_select {
                                                 app.fm_selected_paths.contains(&entry.full_path)
@@ -321,14 +365,11 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                                                 is_sel,
                                                 app.fm_multi_select,
                                             );
-                                            if resp.clicked() {
-                                                if app.fm_multi_select {
-                                                    if !app.fm_selected_paths.remove(&entry.full_path) {
-                                                        app.fm_selected_paths.insert(entry.full_path.clone());
-                                                    }
-                                                } else {
-                                                    app.fm_selected_path = Some(entry.full_path.clone());
-                                                }
+                                            if !entry.is_dir
+                                                && adb::is_image_filename(&entry.name)
+                                                && ui.is_rect_visible(resp.rect)
+                                            {
+                                                app.request_file_thumbnail(&serial, entry);
                                             }
                                             if resp.double_clicked() {
                                                 if entry.is_dir {
@@ -337,6 +378,17 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                                                     install_apk = Some(entry.clone());
                                                 } else {
                                                     open_entry = Some(entry.clone());
+                                                }
+                                            } else if resp.clicked() {
+                                                if app.fm_multi_select {
+                                                    if !app.fm_selected_paths.remove(&entry.full_path) {
+                                                        app.fm_selected_paths.insert(entry.full_path.clone());
+                                                    }
+                                                } else if entry.is_dir {
+                                                    // Audit #10: Consistent single-click folder navigation across Grid & List views
+                                                    nav_dir = Some(entry.full_path.clone());
+                                                } else {
+                                                    app.fm_selected_path = Some(entry.full_path.clone());
                                                 }
                                             }
                                             if resp.secondary_clicked() {
