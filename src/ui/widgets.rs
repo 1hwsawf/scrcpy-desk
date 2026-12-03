@@ -418,3 +418,107 @@ pub fn studio_checkbox(ui: &mut Ui, p: &Palette, checked: &mut bool, label: &str
     resp
 }
 
+/// Android 17 Material 3 Expressive split-track slider with vertical bar handle (matching image_5.png).
+pub fn studio_slider(
+    ui: &mut Ui,
+    p: &Palette,
+    label: &str,
+    value: &mut u32,
+    range: std::ops::RangeInclusive<u32>,
+    suffix: &str,
+) -> Response {
+    let min_v = *range.start() as f32;
+    let max_v = (*range.end() as f32).max(min_v + 1.0);
+    let val_text = if suffix.is_empty() {
+        format!("{}", *value)
+    } else {
+        format!("{} {}", *value, suffix)
+    };
+
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(label)
+                .size(13.5)
+                .color(p.text_primary),
+        );
+        ui.with_layout(egui::Layout::right_to_left(eframe::egui::Align::Center), |ui| {
+            ui.label(
+                RichText::new(val_text)
+                    .size(12.5)
+                    .strong()
+                    .color(p.accent_text),
+            );
+        });
+    });
+    ui.add_space(6.0);
+
+    let w = ui.available_width().max(120.0);
+    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::click_and_drag());
+
+    if resp.hovered() || resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+
+    if resp.clicked() || resp.dragged() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let pad = 6.0;
+            let usable = (rect.width() - pad * 2.0).max(1.0);
+            let frac = ((pos.x - (rect.left() + pad)) / usable).clamp(0.0, 1.0);
+            let next = (min_v + frac * (max_v - min_v)).round() as u32;
+            let clamped = next.clamp(*range.start(), *range.end());
+            if clamped != *value {
+                *value = clamped;
+                resp.mark_changed();
+            }
+        }
+    }
+
+    if ui.is_rect_visible(rect) {
+        let frac = ((*value as f32 - min_v) / (max_v - min_v)).clamp(0.0, 1.0);
+        let pad = 4.0;
+        let usable = (rect.width() - pad * 2.0).max(1.0);
+        let handle_x = rect.left() + pad + frac * usable;
+        let track_h = 14.0_f32;
+        let track_top = rect.center().y - track_h * 0.5;
+        let gap = 5.0_f32;
+
+        // Left active track
+        let left_end = (handle_x - gap).max(rect.left());
+        if left_end > rect.left() + 2.0 {
+            let left_rect = Rect::from_min_max(
+                Pos2::new(rect.left(), track_top),
+                Pos2::new(left_end, track_top + track_h),
+            );
+            ui.painter().rect_filled(
+                left_rect,
+                CornerRadius { nw: 7, sw: 7, ne: 3, se: 3 },
+                p.accent,
+            );
+        }
+
+        // Right inactive track
+        let right_start = (handle_x + gap).min(rect.right());
+        if rect.right() > right_start + 2.0 {
+            let right_rect = Rect::from_min_max(
+                Pos2::new(right_start, track_top),
+                Pos2::new(rect.right(), track_top + track_h),
+            );
+            ui.painter().rect_filled(
+                right_rect,
+                CornerRadius { nw: 3, sw: 3, ne: 7, se: 7 },
+                p.accent_soft,
+            );
+        }
+
+        // Vertical pill handle (4x26)
+        let handle_rect = Rect::from_center_size(
+            Pos2::new(handle_x, rect.center().y),
+            Vec2::new(4.0, 26.0),
+        );
+        ui.painter()
+            .rect_filled(handle_rect, CornerRadius::same(2), p.accent);
+    }
+
+    resp
+}
+

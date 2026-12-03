@@ -173,7 +173,7 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
             );
             painter.rect_stroke(
                 draw_rect,
-                CornerRadius::same(14),
+                CornerRadius::same(18),
                 Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 110)),
                 StrokeKind::Inside,
             );
@@ -346,13 +346,20 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
         (Color32::from_rgb(0x0B, 0x0C, 0x0E), Color32::WHITE)
     };
 
-    // Straight vertical cut inside rounded outer capsule
-    let fill_w = (body.width() * (level.min(100) as f32 / 100.0)).max(5.0);
+    // Rounded left corners + straight vertical cut on right (rounded right only when >= 96%)
+    let fill_w = (body.width() * (level.min(100) as f32 / 100.0)).max(8.0);
     let fill_rect = Rect::from_min_size(body.min, Vec2::new(fill_w, body.height()));
-    let clipped = painter.with_clip_rect(body);
-    clipped.rect_filled(fill_rect, CornerRadius::ZERO, fill_color);
-    // Re-mask rounded corners cleanly by painting fill with CornerRadius::same(6) only on left edge
-    // Note: since clip_rect is an axis-aligned rect, mask outer corners with a subtle rim in dark mode
+    let right_r = if level >= 96 { 6 } else { 0 };
+    painter.rect_filled(
+        fill_rect,
+        CornerRadius {
+            nw: 6,
+            sw: 6,
+            ne: right_r,
+            se: right_r,
+        },
+        fill_color,
+    );
     if is_dark && !charging {
         painter.rect_stroke(
             body,

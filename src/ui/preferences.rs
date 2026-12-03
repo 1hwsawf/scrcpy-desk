@@ -11,7 +11,7 @@ use crate::scrcpy;
 use crate::system;
 use crate::ui::icons::{draw_icon, Icon};
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{studio_button, studio_toggle, ButtonVariant};
+use crate::ui::widgets::{studio_button, studio_slider, studio_toggle, ButtonVariant};
 
 /// Full-window native Android 15 `投屏设置` (Desk Settings) app — Scheme 1 (Pixel Material You).
 /// Opens edge-to-edge inside the portrait window with native Android open/close & subpage slide animations.
@@ -24,8 +24,11 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
     let lang = app.config.language;
     let screen = ctx.screen_rect();
 
-    // Handle Escape / Android back gesture cleanly
-    if app.settings_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    // Handle Escape / mouse right-click back gesture cleanly
+    if app.settings_open
+        && (ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            || ctx.input(|i| i.pointer.secondary_clicked()))
+    {
         if app.settings_subpage.is_some() {
             app.settings_subpage = None;
         } else {
@@ -282,7 +285,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.0.17",
+                        "{} · v0.0.18",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -739,18 +742,17 @@ fn render_video_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bo
 
     section_title(ui, p, t(lang, "画质与帧率", "Video & Frame Rate"));
     settings_card(ui, p, |card| {
-        card.row(
-            t(lang, "视频码率 (Mbps)", "Video Bitrate (Mbps)"),
-            None,
-            |ui| {
-                changed |= ui
-                    .add(egui::Slider::new(
-                        &mut app.config.mirror.video_bit_rate_mbps,
-                        2..=40,
-                    ))
-                    .changed();
-            },
-        );
+        card.block(|ui| {
+            changed |= studio_slider(
+                ui,
+                p,
+                t(lang, "视频码率", "Video Bitrate"),
+                &mut app.config.mirror.video_bit_rate_mbps,
+                2..=40,
+                "Mbps",
+            )
+            .changed();
+        });
         let hz_sub = if lang.is_en() {
             format!("Monitor refresh rate: {} Hz", app.monitor_max_fps)
         } else {
@@ -911,19 +913,17 @@ fn render_vd_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bool 
                 });
             });
         });
-        card.row(
-            "DPI",
-            Some(t(lang, "默认 190 DPI", "Default 190 DPI")),
-            |ui| {
-                ui.spacing_mut().slider_width = 115.0;
-                changed |= ui
-                    .add(egui::Slider::new(
-                        &mut app.config.virtual_display.default_dpi,
-                        80..=640,
-                    ))
-                    .changed();
-            },
-        );
+        card.block(|ui| {
+            changed |= studio_slider(
+                ui,
+                p,
+                t(lang, "屏幕密度 (默认 190 DPI)", "Display Density (Default 190 DPI)"),
+                &mut app.config.virtual_display.default_dpi,
+                80..=640,
+                "DPI",
+            )
+            .changed();
+        });
         card.row(
             t(lang, "隐藏系统装饰栏", "Hide system decorations"),
             None,
@@ -1031,10 +1031,16 @@ fn render_camera_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> b
                     }
                 });
         });
-        card.row(t(lang, "码率 (Mbps)", "Bitrate (Mbps)"), None, |ui| {
-            changed |= ui
-                .add(egui::Slider::new(&mut app.config.camera.bit_rate_mbps, 2..=32))
-                .changed();
+        card.block(|ui| {
+            changed |= studio_slider(
+                ui,
+                p,
+                t(lang, "摄像头码率", "Camera Bitrate"),
+                &mut app.config.camera.bit_rate_mbps,
+                2..=32,
+                "Mbps",
+            )
+            .changed();
         });
         card.row(t(lang, "采集麦克风声音", "Capture Mic"), None, |ui| {
             changed |= studio_toggle(ui, p, &mut app.config.camera.enable_mic).changed();
@@ -1181,7 +1187,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
 
 fn render_about_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
     let lang = app.config.language;
-    section_title(ui, p, "Scrcpy Desk v0.0.17");
+    section_title(ui, p, "Scrcpy Desk v0.0.18");
     settings_card(ui, p, |card| {
         card.block(|ui| {
             ui.label(

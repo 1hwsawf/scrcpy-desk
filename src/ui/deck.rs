@@ -74,6 +74,7 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                 .order(Order::Middle)
                 .fixed_pos(right_rect.min)
                 .show(ctx, |ui| {
+                    ui.set_clip_rect(right_rect);
                     ui.set_min_size(right_rect.size());
                     ui.set_max_size(right_rect.size());
                     Frame::new()
@@ -213,48 +214,20 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
 }
 
 fn render_sheet_handle(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, p: &Palette) {
-    let lang = app.config.language;
     let (rect, resp) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), 28.0),
+        Vec2::new(ui.available_width(), 16.0),
         Sense::click_and_drag(),
     );
 
-    // Drag pill indicator
+    // Clean drag pill indicator (no text labels)
     let pill = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.top() + 5.0),
+        rect.center(),
         Vec2::new(38.0, 4.0),
     );
-    ui.painter()
-        .rect_filled(pill, CornerRadius::same(2), p.border_strong);
-
-    let (icon, hint) = if app.app_drawer_open {
-        (Icon::ChevronDown, t(lang, "下滑收起", "Swipe down to collapse"))
-    } else {
-        (Icon::ChevronUp, t(lang, "上滑打开应用列表", "Swipe up for App List"))
-    };
-    let ink = if resp.hovered() {
-        p.text_primary
-    } else {
-        p.text_muted
-    };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(hint.to_string(), FontId::proportional(11.5), ink);
-    let total_w = 13.0 + 4.0 + galley.size().x;
-    let sx = rect.center().x - total_w * 0.5;
-    let cy = rect.top() + 19.0;
-    draw_icon(
-        ui.painter(),
-        Rect::from_center_size(Pos2::new(sx + 6.5, cy), Vec2::splat(13.0)),
-        icon,
-        ink,
-    );
-    ui.painter().text(
-        Pos2::new(sx + 17.0, cy),
-        Align2::LEFT_CENTER,
-        hint,
-        FontId::proportional(11.5),
-        ink,
+    ui.painter().rect_filled(
+        pill,
+        CornerRadius::same(2),
+        if resp.hovered() { p.text_secondary } else { p.border_strong },
     );
 
     if resp.hovered() {
@@ -331,14 +304,6 @@ fn render_collapsed_controls(
         let resp = ui.interact(r, ui.id().with(("seg_mode", idx)), Sense::click());
         if resp.is_pointer_button_down_on() {
             any_down_idx = Some(idx);
-        }
-        if resp.hovered() && app.config.launch_mode != *mode {
-            let hov = if p.is_dark {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 12)
-            } else {
-                Color32::from_rgba_unmultiplied(15, 23, 42, 10)
-            };
-            ui.painter().rect_filled(r, CornerRadius::same(11), hov);
         }
         if resp.hovered() {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -426,6 +391,8 @@ fn render_collapsed_controls(
 
     let row_w = ui.available_width();
     let btn_h = 48.0_f32;
+    let gear_gap = 8.0_f32;
+    let cta_w = (row_w - btn_h - gear_gap).max(140.0);
     let cta_cobalt = if p.is_dark {
         Color32::from_rgb(0x3B, 0x82, 0xF6)
     } else {
@@ -437,7 +404,15 @@ fn render_collapsed_controls(
         Color32::from_rgb(0x1D, 0x4E, 0xD8)
     };
 
-    let (pr, presp) = ui.allocate_exact_size(Vec2::new(row_w, btn_h), Sense::click());
+    let (cta_row_r, _) = ui.allocate_exact_size(Vec2::new(row_w, btn_h), Sense::hover());
+    let pr = Rect::from_min_size(cta_row_r.min, Vec2::new(cta_w, btn_h));
+    let presp = ui.interact(pr, ui.id().with("primary_cta_btn"), Sense::click());
+    let gear_r = Rect::from_min_size(
+        Pos2::new(pr.right() + gear_gap, cta_row_r.top()),
+        Vec2::splat(btn_h),
+    );
+    let gear_resp = ui.interact(gear_r, ui.id().with("mode_settings_gear_btn"), Sense::click());
+
     let (bg, border, ink, icon, label) = if is_running {
         let lbl = match fps {
             Some(v) => format!("{} · {} FPS", t(lang, "停止投屏", "Stop"), v),
@@ -525,6 +500,46 @@ fn render_collapsed_controls(
         } else {
             app.switch_tab(ActiveTab::Wireless);
         }
+    }
+
+    // Mode-specific Settings Gear button to the right of CTA
+    let gear_bg = if gear_resp.hovered() {
+        p.surface_hover
+    } else {
+        p.surface_subtle
+    };
+    ui.painter().rect(
+        gear_r,
+        CornerRadius::same(24),
+        gear_bg,
+        Stroke::new(1.0_f32, p.border),
+        StrokeKind::Inside,
+    );
+    draw_icon(
+        ui.painter(),
+        Rect::from_center_size(gear_r.center(), Vec2::splat(19.0)),
+        Icon::AndroidGear,
+        if gear_resp.hovered() { p.accent } else { p.text_primary },
+    );
+    if gear_resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let gear_tip = match app.config.launch_mode {
+        LaunchMode::Camera => t(lang, "摄像头参数设置（分辨率 / 码率 / 帧率）", "Camera Settings (Resolution / Bitrate / FPS)"),
+        LaunchMode::VirtualDisplay => t(lang, "虚拟显示器设置（分辨率 / DPI / 缩放）", "Virtual Display Settings (Size / DPI)"),
+        LaunchMode::Physical => t(lang, "实体投屏画质设置（码率 / 帧率 / 编码）", "Mirror Video Settings (Bitrate / FPS / Codec)"),
+    };
+    let gear_clicked = gear_resp.clicked();
+    gear_resp.on_hover_text(gear_tip);
+    if gear_clicked {
+        let target_sub = match app.config.launch_mode {
+            LaunchMode::Physical => 2,
+            LaunchMode::VirtualDisplay => 1,
+            LaunchMode::Camera => 4,
+        };
+        app.open_settings();
+        app.settings_subpage = Some(target_sub);
+        app.settings_subpage_anim = 0.0;
     }
 
     ui.add_space(10.0);
@@ -1412,8 +1427,22 @@ fn draw_app_tile(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
+    // Compute label galley first so icon + label are visually centered vertically inside hover rect
+    let mut job = egui::text::LayoutJob::simple(
+        name.to_string(),
+        FontId::proportional(super::theme::type_scale::CAPTION),
+        p.text_primary,
+        (width - 4.0).max(52.0),
+    );
+    job.halign = egui::Align::Center;
+    job.wrap.max_rows = 2;
+    job.wrap.break_anywhere = true;
+    let galley = ui.painter().layout_job(job);
+    let content_h = 44.0 + 5.0 + galley.size().y;
+    let top_y = rect.center().y - content_h * 0.5;
+
     let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.top() + 27.0),
+        Pos2::new(rect.center().x, top_y + 22.0),
         Vec2::splat(44.0),
     );
 
@@ -1474,19 +1503,8 @@ fn draw_app_tile(
         ui.painter().circle_filled(badge_pos, 3.2, p.accent);
     }
 
-    // Wrapped 2-line label using full tile width
-    let mut job = egui::text::LayoutJob::simple(
-        name.to_string(),
-        FontId::proportional(11.5),
-        p.text_primary,
-        (width - 4.0).max(52.0),
-    );
-    job.halign = egui::Align::Center;
-    job.wrap.max_rows = 2;
-    job.wrap.break_anywhere = true;
-    let galley = ui.painter().layout_job(job);
     ui.painter()
-        .galley(Pos2::new(rect.center().x, rect.top() + 54.0), galley, p.text_primary);
+        .galley(Pos2::new(rect.center().x, icon_rect.bottom() + 5.0), galley, p.text_primary);
 
     resp.on_hover_text(format!("{}\n{}", name, package))
 }

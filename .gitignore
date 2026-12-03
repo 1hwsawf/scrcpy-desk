@@ -4,5 +4,6 @@
 *.png
 !assets/icon.png
 !assets/screenshots/*.png
+!assets/preview_*.png
 .DS_Store
 Thumbs.db

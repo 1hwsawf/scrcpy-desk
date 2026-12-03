@@ -2312,7 +2312,9 @@ impl ScrcpyDeskApp {
                 BgMessage::PreviewCaptured { serial, result } => {
                     self.is_fetching_preview = false;
                     // Black-screen guard: ONLY overwrite preview texture if screen is NOT pitch black!
-                    if let Ok(PreviewCapture::Frame { width, height, rgba }) = result {
+                    if let Ok(PreviewCapture::Frame { width, height, mut rgba }) = result {
+                        let r = (width.min(height) as f32 * 0.08).clamp(12.0, 48.0);
+                        round_rgba_corners(&mut rgba, width, height, r);
                         let image = ColorImage::from_rgba_unmultiplied([width, height], &rgba);
                         let tex = self.ctx.load_texture(
                             format!("live_preview_{}", serial),
@@ -2819,5 +2821,33 @@ fn short_serial(serial: &str) -> &str {
         &serial[..14]
     } else {
         serial
+    }
+}
+
+fn round_rgba_corners(rgba: &mut [u8], width: usize, height: usize, radius: f32) {
+    let r = radius.min(width as f32 * 0.5).min(height as f32 * 0.5);
+    let r_ceil = r.ceil() as usize;
+    for y in 0..r_ceil {
+        for x in 0..r_ceil {
+            let dx = r - (x as f32 + 0.5);
+            let dy = r - (y as f32 + 0.5);
+            if dx > 0.0 && dy > 0.0 {
+                let dist = (dx * dx + dy * dy).sqrt();
+                let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
+                if cov < 1.0 {
+                    for (px, py) in [
+                        (x, y),
+                        (width - 1 - x, y),
+                        (x, height - 1 - y),
+                        (width - 1 - x, height - 1 - y),
+                    ] {
+                        let idx = (py * width + px) * 4 + 3;
+                        if idx < rgba.len() {
+                            rgba[idx] = ((rgba[idx] as f32) * cov).round() as u8;
+                        }
+                    }
+                }
+            }
+        }
     }
 }
