@@ -35,7 +35,7 @@ pub fn studio_button_sized(
     forced_width: Option<f32>,
     height: f32,
 ) -> Response {
-    let font = FontId::proportional(if height >= 40.0 { 14.0 } else { 12.5 });
+    let font = FontId::proportional(if height >= 40.0 { 15.0 } else { 13.5 });
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font.clone(), p.text_primary);
@@ -305,3 +305,61 @@ pub fn fluent_menu_separator(ui: &mut Ui, p: &Palette, width: f32) {
         Stroke::new(1.0_f32, p.border_strong),
     );
 }
+
+/// Modern Android 17 Material 3 rounded checkbox with crisp vector checkmark.
+pub fn studio_checkbox(ui: &mut Ui, p: &Palette, checked: &mut bool, label: &str) -> Response {
+    let font = FontId::proportional(13.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, p.text_primary);
+    let box_sz = 18.0_f32;
+    let gap = 10.0_f32;
+    let total_w = box_sz + gap + galley.size().x + 6.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(total_w, 28.0), Sense::click());
+
+    if resp.clicked() {
+        *checked = !*checked;
+    }
+
+    let box_rect = Rect::from_min_size(
+        Pos2::new(rect.left(), rect.center().y - box_sz * 0.5),
+        Vec2::splat(box_sz),
+    );
+
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.painter()
+            .circle_filled(box_rect.center(), 14.0, p.surface_hover);
+    }
+
+    if *checked {
+        ui.painter()
+            .rect_filled(box_rect, CornerRadius::same(5), p.accent);
+        let c = box_rect.center();
+        let stroke = Stroke::new(2.0_f32, p.accent_btn_ink);
+        ui.painter().line_segment(
+            [Pos2::new(c.x - 4.2, c.y + 0.2), Pos2::new(c.x - 1.0, c.y + 3.4)],
+            stroke,
+        );
+        ui.painter().line_segment(
+            [Pos2::new(c.x - 1.0, c.y + 3.4), Pos2::new(c.x + 4.5, c.y - 3.2)],
+            stroke,
+        );
+    } else {
+        ui.painter().rect(
+            box_rect,
+            CornerRadius::same(5),
+            p.surface,
+            Stroke::new(1.5_f32, if resp.hovered() { p.accent } else { p.border_strong }),
+            StrokeKind::Inside,
+        );
+    }
+
+    ui.painter().galley(
+        Pos2::new(box_rect.right() + gap, rect.center().y - galley.size().y * 0.5),
+        galley,
+        p.text_primary,
+    );
+    resp
+}
+

@@ -23,7 +23,7 @@ use crate::ui::icons::{draw_icon, Icon};
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
     fluent_menu_frame, fluent_menu_item, fluent_menu_item_tinted, fluent_menu_separator,
-    studio_button, ButtonVariant,
+    studio_button, studio_checkbox, ButtonVariant,
 };
 
 pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
@@ -1213,39 +1213,74 @@ fn render_alias_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette)
 
 fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     let lang = app.config.language;
-    let mut open = true;
     let mut do_tray = false;
     let mut do_quit = false;
+    let mut do_cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
-    egui::Window::new(t(lang, "关闭 Scrcpy Desk", "Close Scrcpy Desk"))
-        .open(&mut open)
+    // Subtle modal scrim
+    let screen = ctx.screen_rect();
+    egui::Area::new(egui::Id::new("close_prompt_scrim"))
+        .order(Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(
+                screen,
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 140 } else { 85 }),
+            );
+            if resp.clicked() {
+                do_cancel = true;
+            }
+        });
+
+    egui::Window::new("close_prompt_dialog")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
+        .order(Order::Foreground)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-        .fixed_size(Vec2::new(350.0, 170.0))
+        .frame(
+            Frame::new()
+                .fill(p.surface)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .corner_radius(CornerRadius::same(28))
+                .shadow(p.toast_shadow)
+                .inner_margin(Margin::same(22)),
+        )
+        .fixed_size(Vec2::new(340.0, 0.0))
         .show(ctx, |ui| {
+            ui.set_width(300.0);
+            ui.label(
+                RichText::new(t(lang, "关闭 Scrcpy Desk", "Close Scrcpy Desk"))
+                    .size(theme::type_scale::TITLE_LG)
+                    .strong()
+                    .color(p.text_primary),
+            );
+            ui.add_space(10.0);
             ui.label(
                 RichText::new(t(
                     lang,
-                    "关闭窗口时希望如何处理？最小化到托盘后，左键托盘可直接投屏。",
-                    "How should closing behave? When minimized to tray, left-click opens mirror directly.",
+                    "关闭窗口时希望如何处理？最小化到托盘后，左键托盘图标即可快速打开投屏。",
+                    "How would you like to close the window? When minimized to tray, left-clicking the tray icon launches mirroring directly.",
                 ))
-                .size(12.5)
+                .size(theme::type_scale::BODY)
                 .color(p.text_secondary),
             );
-            ui.add_space(10.0);
-            ui.checkbox(
+            ui.add_space(14.0);
+            studio_checkbox(
+                ui,
+                p,
                 &mut app.close_remember_choice,
-                RichText::new(t(lang, "记住我的选择", "Remember my choice"))
-                    .size(12.0)
-                    .color(p.text_secondary),
+                t(lang, "记住我的选择", "Remember my choice"),
             );
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 if studio_button(
                     ui,
                     p,
-                    t(lang, "最小化到托盘", "Minimize to tray"),
+                    t(lang, "最小化到托盘", "To tray"),
                     None,
                     ButtonVariant::Primary,
                     true,
@@ -1259,12 +1294,24 @@ fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
                     p,
                     t(lang, "直接退出", "Quit"),
                     None,
-                    ButtonVariant::Danger,
+                    ButtonVariant::Subtle,
                     true,
                 )
                 .clicked()
                 {
                     do_quit = true;
+                }
+                if studio_button(
+                    ui,
+                    p,
+                    t(lang, "取消", "Cancel"),
+                    None,
+                    ButtonVariant::Subtle,
+                    true,
+                )
+                .clicked()
+                {
+                    do_cancel = true;
                 }
             });
         });
@@ -1281,7 +1328,7 @@ fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
             app.save_config();
         }
         app.request_quit_now(ctx);
-    } else if !open {
+    } else if do_cancel {
         app.show_close_dialog = false;
     }
 }

@@ -71,7 +71,7 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
                         let slide_x = ((1.0 - sub_ease) * (screen.width() * 0.24)).max(0.0);
                         let sub_rect = Rect::from_min_max(
                             Pos2::new(area_rect.left() + slide_x, area_rect.top() + 4.0),
-                            Pos2::new(area_rect.right(), (area_rect.bottom() - 28.0).max(area_rect.top() + 120.0)),
+                            Pos2::new(area_rect.right(), (area_rect.bottom() - 8.0).max(area_rect.top() + 120.0)),
                         );
                         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(sub_rect), |ui| {
                             ui.set_min_size(sub_rect.size());
@@ -80,41 +80,6 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
                         });
                     } else {
                         changed |= render_android_root_page(app, ui, p, screen.height());
-                    }
-
-                    // Bottom Native Android Gesture Home Indicator Pill (click to go back / return home)
-                    let pill_bar_h = 26.0;
-                    let pill_area = Rect::from_min_max(
-                        Pos2::new(area_rect.left(), area_rect.bottom() - pill_bar_h),
-                        area_rect.max,
-                    );
-                    let pill_resp = ui.interact(
-                        pill_area,
-                        egui::Id::new("android_settings_home_pill"),
-                        Sense::click(),
-                    );
-                    let pill_col = if pill_resp.hovered() {
-                        p.text_secondary
-                    } else if p.is_dark {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 95)
-                    } else {
-                        Color32::from_rgba_unmultiplied(20, 24, 34, 80)
-                    };
-                    let pill_rect = Rect::from_center_size(
-                        Pos2::new(pill_area.center().x, pill_area.center().y + 1.0),
-                        Vec2::new(112.0, 4.5),
-                    );
-                    ui.painter()
-                        .rect_filled(pill_rect, CornerRadius::same(3), pill_col);
-                    if pill_resp.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if pill_resp.clicked() {
-                        if app.settings_subpage.is_some() {
-                            app.settings_subpage = None;
-                        } else {
-                            app.close_settings();
-                        }
                     }
                 });
         });
@@ -247,13 +212,23 @@ fn render_android_root_page(
                 app.config.camera.fps
             );
 
-            // Native Android 15 colorful circular Material icon badges
+            // Restrained Android 17 Material 3 tonal icon badges (avoids clashing high-saturation colors)
+            let tonal = |light_bg: Color32, light_fg: Color32, dark_bg: Color32, dark_fg: Color32| -> (Color32, Color32) {
+                if p.is_dark { (dark_bg, dark_fg) } else { (light_bg, light_fg) }
+            };
+            let (c0_bg, c0_fg) = tonal(Color32::from_rgb(0xD3, 0xE3, 0xFD), Color32::from_rgb(0x08, 0x42, 0xA0), Color32::from_rgb(0x1E, 0x3A, 0x68), Color32::from_rgb(0xA8, 0xC7, 0xFA));
+            let (c1_bg, c1_fg) = tonal(Color32::from_rgb(0xE3, 0xE1, 0xF9), Color32::from_rgb(0x3F, 0x3A, 0x8A), Color32::from_rgb(0x2D, 0x2B, 0x52), Color32::from_rgb(0xC5, 0xC0, 0xFF));
+            let (c2_bg, c2_fg) = tonal(Color32::from_rgb(0xD4, 0xEF, 0xEA), Color32::from_rgb(0x11, 0x5E, 0x59), Color32::from_rgb(0x18, 0x3B, 0x38), Color32::from_rgb(0x88, 0xD4, 0xC8));
+            let (c3_bg, c3_fg) = tonal(Color32::from_rgb(0xFB, 0xE8, 0xD3), Color32::from_rgb(0x8C, 0x4A, 0x08), Color32::from_rgb(0x47, 0x2F, 0x16), Color32::from_rgb(0xF6, 0xC3, 0x8E));
+            let (c4_bg, c4_fg) = tonal(Color32::from_rgb(0xEC, 0xE3, 0xFC), Color32::from_rgb(0x5B, 0x35, 0x9C), Color32::from_rgb(0x36, 0x26, 0x56), Color32::from_rgb(0xD3, 0xB8, 0xFF));
+            let (c5_bg, c5_fg) = tonal(Color32::from_rgb(0xE4, 0xEA, 0xF4), Color32::from_rgb(0x44, 0x47, 0x4F), Color32::from_rgb(0x2B, 0x30, 0x3B), Color32::from_rgb(0xC4, 0xC7, 0xD0));
+
             let categories: [(usize, usize, Color32, Color32, Icon, &str, String, &str); 6] = [
                 (
                     0,
                     0,
-                    Color32::from_rgb(0x1A, 0x73, 0xE8),
-                    Color32::WHITE,
+                    c0_bg,
+                    c0_fg,
                     Icon::AndroidGear,
                     t(lang, "常规与连接", "General & Connection"),
                     t(lang, "主题外观、语言、无线 ADB 与通知转发", "Theme, language, Wi-Fi ADB & notifications").to_string(),
@@ -262,8 +237,8 @@ fn render_android_root_page(
                 (
                     0,
                     1,
-                    Color32::from_rgb(0x4F, 0x46, 0xE5),
-                    Color32::WHITE,
+                    c1_bg,
+                    c1_fg,
                     Icon::AndroidCast,
                     t(lang, "虚拟显示器", "Virtual Display"),
                     vd_sub,
@@ -272,8 +247,8 @@ fn render_android_root_page(
                 (
                     1,
                     2,
-                    Color32::from_rgb(0x0D, 0x94, 0x88),
-                    Color32::WHITE,
+                    c2_bg,
+                    c2_fg,
                     Icon::AndroidTune,
                     t(lang, "画质与帧率", "Video & Frame Rate"),
                     video_sub,
@@ -282,8 +257,8 @@ fn render_android_root_page(
                 (
                     1,
                     3,
-                    Color32::from_rgb(0xEA, 0x58, 0x0C),
-                    Color32::WHITE,
+                    c3_bg,
+                    c3_fg,
                     Icon::AndroidVolume,
                     t(lang, "声音与控制", "Sound & Controls"),
                     audio_sub.to_string(),
@@ -292,8 +267,8 @@ fn render_android_root_page(
                 (
                     1,
                     4,
-                    Color32::from_rgb(0x7C, 0x3A, 0xED),
-                    Color32::WHITE,
+                    c4_bg,
+                    c4_fg,
                     Icon::Camera,
                     t(lang, "摄像头投屏", "Camera Streaming"),
                     cam_sub,
@@ -302,8 +277,8 @@ fn render_android_root_page(
                 (
                     2,
                     5,
-                    Color32::from_rgb(0x5F, 0x63, 0x68),
-                    Color32::WHITE,
+                    c5_bg,
+                    c5_fg,
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
@@ -884,44 +859,68 @@ fn render_vd_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bool 
                     studio_toggle(ui, p, &mut app.config.virtual_display.flex_display).changed();
             },
         );
-        card.row(
-            t(lang, "默认分辨率 (宽 × 高)", "Default Resolution"),
-            Some(t(
-                lang,
-                "默认 460 × 960，点「互换」可切横屏",
-                "Default 460 × 960; click Swap for landscape",
-            )),
-            |ui| {
-                ui.horizontal(|ui| {
-                    if ui.small_button(t(lang, "互换", "Swap")).clicked() {
+        card.block(|ui| {
+            ui.label(
+                RichText::new(t(lang, "默认分辨率 (宽 × 高)", "Default Resolution (W × H)"))
+                    .size(super::theme::type_scale::BODY)
+                    .color(p.text_primary),
+            );
+            ui.label(
+                RichText::new(t(
+                    lang,
+                    "默认 460 × 960，支持横竖屏快速切换",
+                    "Default 460 × 960; swap for landscape or portrait",
+                ))
+                .size(super::theme::type_scale::LABEL)
+                .color(p.text_muted),
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut app.config.virtual_display.default_width)
+                            .range(240..=3840)
+                            .speed(4),
+                    )
+                    .changed();
+                ui.label(
+                    RichText::new("×")
+                        .size(super::theme::type_scale::BODY)
+                        .color(p.text_muted),
+                );
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut app.config.virtual_display.default_height)
+                            .range(240..=3840)
+                            .speed(4),
+                    )
+                    .changed();
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    if studio_button(
+                        ui,
+                        p,
+                        t(lang, "互换", "Swap"),
+                        None,
+                        ButtonVariant::Secondary,
+                        true,
+                    )
+                    .clicked()
+                    {
                         std::mem::swap(
                             &mut app.config.virtual_display.default_width,
                             &mut app.config.virtual_display.default_height,
                         );
                         changed = true;
                     }
-                    changed |= ui
-                        .add(
-                            egui::DragValue::new(&mut app.config.virtual_display.default_height)
-                                .range(240..=3840)
-                                .speed(4),
-                        )
-                        .changed();
-                    ui.label("×");
-                    changed |= ui
-                        .add(
-                            egui::DragValue::new(&mut app.config.virtual_display.default_width)
-                                .range(240..=3840)
-                                .speed(4),
-                        )
-                        .changed();
                 });
-            },
-        );
+            });
+        });
         card.row(
             "DPI",
             Some(t(lang, "默认 190 DPI", "Default 190 DPI")),
             |ui| {
+                ui.spacing_mut().slider_width = 115.0;
                 changed |= ui
                     .add(egui::Slider::new(
                         &mut app.config.virtual_display.default_dpi,
@@ -1142,11 +1141,30 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
     settings_card(ui, p, |card| {
         card.block(|ui| {
             egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
                 for entry in app.logs.iter().rev().take(120) {
                     let col = match entry.level {
-                        LogLevel::Error => p.danger,
-                        LogLevel::Warn => p.warning,
-                        LogLevel::Success => p.success,
+                        LogLevel::Error => {
+                            if p.is_dark {
+                                Color32::from_rgb(0xE2, 0x9A, 0x9D)
+                            } else {
+                                Color32::from_rgb(0xA6, 0x4B, 0x4B)
+                            }
+                        }
+                        LogLevel::Warn => {
+                            if p.is_dark {
+                                Color32::from_rgb(0xDF, 0xB8, 0x7A)
+                            } else {
+                                Color32::from_rgb(0x94, 0x68, 0x24)
+                            }
+                        }
+                        LogLevel::Success => {
+                            if p.is_dark {
+                                Color32::from_rgb(0x88, 0xC6, 0xA2)
+                            } else {
+                                Color32::from_rgb(0x2F, 0x73, 0x50)
+                            }
+                        }
                         LogLevel::Info => p.text_secondary,
                     };
                     ui.label(

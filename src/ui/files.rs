@@ -575,36 +575,6 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                             }
                         }
                     });
-
-                    // Bottom Native Android Gesture Home Indicator Pill
-                    let pill_area = Rect::from_min_max(
-                        Pos2::new(sheet_rect.left(), sheet_rect.bottom() - 26.0),
-                        sheet_rect.max,
-                    );
-                    let pill_resp = ui.interact(
-                        pill_area,
-                        egui::Id::new("android_files_home_pill"),
-                        Sense::click(),
-                    );
-                    let pill_col = if pill_resp.hovered() {
-                        p.text_secondary
-                    } else if p.is_dark {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 95)
-                    } else {
-                        Color32::from_rgba_unmultiplied(20, 24, 34, 80)
-                    };
-                    let pill_rect = Rect::from_center_size(
-                        Pos2::new(pill_area.center().x, pill_area.center().y + 1.0),
-                        Vec2::new(112.0, 4.5),
-                    );
-                    ui.painter()
-                        .rect_filled(pill_rect, CornerRadius::same(3), pill_col);
-                    if pill_resp.hovered() {
-                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if pill_resp.clicked() {
-                        close_sheet = true;
-                    }
                 });
         });
 
