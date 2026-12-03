@@ -12,7 +12,7 @@ use crate::i18n::t;
 use crate::scrcpy::AndroidAppInfo;
 use crate::ui::icons::{draw_android_settings_app_icon, draw_icon, Icon};
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{studio_button, ButtonVariant};
+use crate::ui::widgets::{studio_button, studio_checkbox, ButtonVariant};
 
 pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     if app.settings_open || app.active_tab != ActiveTab::Deck {
@@ -484,7 +484,7 @@ fn render_collapsed_controls(
     };
     ui.painter().rect(
         pr,
-        CornerRadius::same(16),
+        CornerRadius::same(24),
         bg,
         Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
@@ -1743,39 +1743,96 @@ pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
         return;
     };
     let lang = app.config.language;
-    let mut open = true;
     let mut save = false;
     let mut reset = false;
+    let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
-    egui::Window::new(format!("{} · {}", name, t(lang, "专属画面参数", "App Display Params")))
-        .open(&mut open)
+    let screen = ctx.screen_rect();
+    egui::Area::new(egui::Id::new("app_override_scrim"))
+        .order(Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(
+                screen,
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 140 } else { 85 }),
+            );
+            if resp.clicked() {
+                cancel = true;
+            }
+        });
+
+    egui::Window::new("app_override_dialog")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
+        .order(Order::Foreground)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-        .fixed_size(Vec2::new(360.0, 320.0))
+        .frame(
+            Frame::new()
+                .fill(p.surface)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .corner_radius(CornerRadius::same(28))
+                .shadow(p.toast_shadow)
+                .inner_margin(Margin::same(22)),
+        )
+        .fixed_size(Vec2::new(360.0, 0.0))
         .show(ctx, |ui| {
+            ui.set_width(320.0);
+            ui.label(
+                RichText::new(format!("{} · {}", name, t(lang, "专属画面参数", "Display Params")))
+                    .size(super::theme::type_scale::TITLE_LG)
+                    .strong()
+                    .color(p.text_primary),
+            );
+            ui.add_space(12.0);
             ui.horizontal(|ui| {
-                ui.label(t(lang, "分辨率 (宽×高)", "Resolution (W × H)"));
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    RichText::new(t(lang, "分辨率", "Resolution"))
+                        .size(super::theme::type_scale::BODY)
+                        .color(p.text_primary),
+                );
                 ui.add(egui::DragValue::new(&mut ov.width).range(240..=3840).speed(4));
                 ui.label("×");
                 ui.add(egui::DragValue::new(&mut ov.height).range(240..=3840).speed(4));
-                if ui.small_button(t(lang, "互换", "Swap")).clicked() {
-                    std::mem::swap(&mut ov.width, &mut ov.height);
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if studio_button(ui, p, t(lang, "互换", "Swap"), None, ButtonVariant::Secondary, true)
+                        .clicked()
+                    {
+                        std::mem::swap(&mut ov.width, &mut ov.height);
+                    }
+                });
             });
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label("DPI");
-                ui.add(egui::DragValue::new(&mut ov.dpi).range(80..=640));
+                ui.label(
+                    RichText::new("DPI")
+                        .size(super::theme::type_scale::BODY)
+                        .color(p.text_primary),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(egui::DragValue::new(&mut ov.dpi).range(80..=640));
+                });
             });
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(t(lang, "码率 (Mbps)", "Bitrate (Mbps)"));
-                ui.add(egui::DragValue::new(&mut ov.video_bit_rate_mbps).range(2..=64));
+                ui.label(
+                    RichText::new(t(lang, "码率 (Mbps)", "Bitrate (Mbps)"))
+                        .size(super::theme::type_scale::BODY)
+                        .color(p.text_primary),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(egui::DragValue::new(&mut ov.video_bit_rate_mbps).range(2..=64));
+                });
             });
-            ui.checkbox(&mut ov.flex_display, t(lang, "跟随窗口动态缩放", "Follow window size"));
-            ui.checkbox(&mut ov.enable_audio, t(lang, "开启声音", "Enable audio"));
-            ui.checkbox(&mut ov.always_on_top, t(lang, "窗口置顶", "Always on top"));
+            ui.add_space(10.0);
+            studio_checkbox(ui, p, &mut ov.flex_display, t(lang, "跟随窗口动态缩放", "Follow window size"));
+            studio_checkbox(ui, p, &mut ov.enable_audio, t(lang, "开启声音", "Enable audio"));
+            studio_checkbox(ui, p, &mut ov.always_on_top, t(lang, "窗口置顶", "Always on top"));
 
-            ui.add_space(12.0);
+            ui.add_space(16.0);
             ui.horizontal(|ui| {
                 if studio_button(ui, p, t(lang, "恢复默认", "Reset"), None, ButtonVariant::Subtle, true)
                     .clicked()
@@ -1783,6 +1840,7 @@ pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
                     reset = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     if studio_button(
                         ui,
                         p,
@@ -1794,6 +1852,11 @@ pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
                     .clicked()
                     {
                         save = true;
+                    }
+                    if studio_button(ui, p, t(lang, "取消", "Cancel"), None, ButtonVariant::Subtle, true)
+                        .clicked()
+                    {
+                        cancel = true;
                     }
                 });
             });
@@ -1808,7 +1871,7 @@ pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
         app.config.app_overrides.remove(&pkg);
         app.save_config();
         app.editing_app_override = None;
-    } else if !open {
+    } else if cancel {
         app.editing_app_override = None;
     } else {
         app.editing_app_override = Some((pkg, name, ov));

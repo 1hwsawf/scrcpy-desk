@@ -174,7 +174,7 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
     visuals.faint_bg_color = p.surface_subtle;
     visuals.extreme_bg_color = p.input_bg;
     visuals.code_bg_color = p.surface_subtle;
-    visuals.window_corner_radius = CornerRadius::same(14);
+    visuals.window_corner_radius = CornerRadius::same(24);
     visuals.window_stroke = Stroke::new(1.0_f32, p.border_strong);
     visuals.window_shadow = p.toast_shadow;
     visuals.popup_shadow = p.toast_shadow;
@@ -185,31 +185,31 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
     visuals.widgets.noninteractive.weak_bg_fill = p.surface_subtle;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text_secondary);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(9);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(14);
 
     visuals.widgets.inactive.bg_fill = p.surface_subtle;
     visuals.widgets.inactive.weak_bg_fill = p.surface_subtle;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(9);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(14);
 
     visuals.widgets.hovered.bg_fill = p.surface_hover;
     visuals.widgets.hovered.weak_bg_fill = p.surface_hover;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(9);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(14);
     visuals.widgets.hovered.expansion = 0.0;
 
     visuals.widgets.active.bg_fill = p.accent_soft;
     visuals.widgets.active.weak_bg_fill = p.accent_soft;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent_border);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.accent_text);
-    visuals.widgets.active.corner_radius = CornerRadius::same(9);
+    visuals.widgets.active.corner_radius = CornerRadius::same(14);
     visuals.widgets.active.expansion = 0.0;
 
     visuals.widgets.open.bg_fill = p.surface_elevated;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.accent_border);
-    visuals.widgets.open.corner_radius = CornerRadius::same(9);
+    visuals.widgets.open.corner_radius = CornerRadius::same(14);
 
     ctx.set_visuals(visuals);
 

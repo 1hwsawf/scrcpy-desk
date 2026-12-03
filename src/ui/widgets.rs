@@ -113,7 +113,7 @@ pub fn studio_button_sized(
 
     if ui.is_rect_visible(draw_rect) {
         let painter = ui.painter();
-        let radius = if height >= 40.0 { 10 } else { 8 };
+        let radius = (height * 0.5).round() as u8;
         painter.rect(draw_rect, CornerRadius::same(radius), bg, stroke, StrokeKind::Inside);
 
         let content_w = galley.size().x + icon_w;
@@ -140,7 +140,7 @@ pub fn studio_button_sized(
 }
 
 pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
-    let desired = Vec2::new(38.0, 21.0);
+    let desired = Vec2::new(46.0, 26.0);
     let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -152,26 +152,36 @@ pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
 
     let how_on = ui.ctx().animate_bool_responsive(resp.id, *on);
     if ui.is_rect_visible(rect) {
-        let bg = egui::lerp(
+        let track_off = p.surface_elevated;
+        let bg: Color32 = egui::lerp(
+            egui::Rgba::from(track_off)..=egui::Rgba::from(p.accent),
+            how_on,
+        )
+        .into();
+        let border_col: Color32 = egui::lerp(
             egui::Rgba::from(p.border_strong)..=egui::Rgba::from(p.accent),
             how_on,
-        );
-        let bg_color: Color32 = bg.into();
+        )
+        .into();
         let radius = rect.height() * 0.5;
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(radius as u8), bg_color);
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(radius as u8),
+            bg,
+            Stroke::new(1.5_f32, border_col),
+            StrokeKind::Inside,
+        );
 
-        let knob_radius = radius - 3.0;
+        // Material 3 Expressive thumb: grows smoothly from 7.0px (off) to 9.5px (on)
+        let knob_radius = egui::lerp(7.0..=9.5, how_on);
         let knob_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
-        let knob_col = if p.is_dark {
-            egui::lerp(
-                egui::Rgba::from(p.text_secondary)..=egui::Rgba::from(p.accent_btn_ink),
-                how_on,
-            )
-            .into()
-        } else {
-            Color32::WHITE
-        };
+        let off_knob = if p.is_dark { p.text_secondary } else { p.text_muted };
+        let on_knob = if p.is_dark { p.accent_btn_ink } else { Color32::WHITE };
+        let knob_col: Color32 = egui::lerp(
+            egui::Rgba::from(off_knob)..=egui::Rgba::from(on_knob),
+            how_on,
+        )
+        .into();
         ui.painter()
             .circle_filled(Pos2::new(knob_x, rect.center().y), knob_radius, knob_col);
     }

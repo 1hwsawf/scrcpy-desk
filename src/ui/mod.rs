@@ -1146,30 +1146,65 @@ fn render_alias_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette)
         return;
     };
     let lang = app.config.language;
-    let mut open = true;
     let mut save = false;
     let mut clear = false;
+    let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
-    egui::Window::new(t(lang, "重命名设备", "Rename Device"))
-        .open(&mut open)
+    let screen = ctx.screen_rect();
+    egui::Area::new(egui::Id::new("rename_device_scrim"))
+        .order(Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(
+                screen,
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 140 } else { 85 }),
+            );
+            if resp.clicked() {
+                cancel = true;
+            }
+        });
+
+    egui::Window::new("rename_device_dialog")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
+        .order(Order::Foreground)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-        .fixed_size(Vec2::new(340.0, 150.0))
+        .frame(
+            Frame::new()
+                .fill(p.surface)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .corner_radius(CornerRadius::same(28))
+                .shadow(p.toast_shadow)
+                .inner_margin(Margin::same(22)),
+        )
+        .fixed_size(Vec2::new(340.0, 0.0))
         .show(ctx, |ui| {
+            ui.set_width(300.0);
             ui.label(
-                RichText::new(t(lang, "自定义显示名称：", "Custom display name:"))
-                    .size(12.5)
+                RichText::new(t(lang, "重命名设备", "Rename Device"))
+                    .size(theme::type_scale::TITLE_LG)
+                    .strong()
+                    .color(p.text_primary),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(t(lang, "自定义显示名称", "Custom display name"))
+                    .size(theme::type_scale::LABEL)
                     .color(p.text_secondary),
             );
             ui.add_space(6.0);
             let te = ui.add(
-                egui::TextEdit::singleline(&mut app.alias_draft).desired_width(f32::INFINITY),
+                egui::TextEdit::singleline(&mut app.alias_draft)
+                    .desired_width(f32::INFINITY)
+                    .margin(Margin::symmetric(12, 8)),
             );
             if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 save = true;
             }
-            ui.add_space(12.0);
+            ui.add_space(16.0);
             ui.horizontal(|ui| {
                 if studio_button(ui, p, t(lang, "恢复默认", "Reset"), None, ButtonVariant::Subtle, true)
                     .clicked()
@@ -1177,6 +1212,7 @@ fn render_alias_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette)
                     clear = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     if studio_button(
                         ui,
                         p,
@@ -1188,6 +1224,11 @@ fn render_alias_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette)
                     .clicked()
                     {
                         save = true;
+                    }
+                    if studio_button(ui, p, t(lang, "取消", "Cancel"), None, ButtonVariant::Subtle, true)
+                        .clicked()
+                    {
+                        cancel = true;
                     }
                 });
             });
@@ -1206,7 +1247,7 @@ fn render_alias_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette)
         app.config.device_aliases.remove(&serial);
         app.save_config();
         app.editing_alias_serial = None;
-    } else if !open {
+    } else if cancel {
         app.editing_alias_serial = None;
     }
 }
