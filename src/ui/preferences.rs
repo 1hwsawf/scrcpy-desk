@@ -18,6 +18,8 @@ use crate::ui::widgets::{studio_button, studio_slider, studio_toggle, ButtonVari
 pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     let anim = app.settings_anim;
     if !app.settings_open && anim <= 0.002 {
+        app.settings_subpage = None;
+        app.settings_direct_subpage = false;
         return;
     }
 
@@ -285,7 +287,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.0.19",
+                        "{} · v0.1.0",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -1191,7 +1193,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
 
 fn render_about_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
     let lang = app.config.language;
-    section_title(ui, p, "Scrcpy Desk v0.0.19");
+    section_title(ui, p, "Scrcpy Desk v0.1.0");
     settings_card(ui, p, |card| {
         card.block(|ui| {
             ui.label(

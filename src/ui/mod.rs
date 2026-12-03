@@ -825,13 +825,14 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
     if let Some((pos, serial, app_info)) = app.app_context_menu.clone() {
         let menu_w = 216.0_f32;
         let menu_h = 186.0_f32;
-        // Prefer placing bubble right above the icon (like Pixel Launcher image_2.png); fall back below if near top
+        // Center bubble above the app icon so the pointer arrow sits directly over the icon's top center
         let place_above = pos.y - menu_h - 14.0 >= screen.top() + 12.0;
-        let clamped_x = pos.x.clamp(screen.left() + 12.0, (screen.right() - menu_w - 12.0).max(screen.left() + 12.0));
+        let clamped_x = (pos.x - menu_w * 0.5)
+            .clamp(screen.left() + 12.0, (screen.right() - menu_w - 12.0).max(screen.left() + 12.0));
         let clamped_y = if place_above {
             pos.y - menu_h - 10.0 + slide_y
         } else {
-            (pos.y + 10.0 + slide_y).min((screen.bottom() - menu_h - 12.0).max(screen.top() + 12.0))
+            (pos.y + 44.0 + slide_y).min((screen.bottom() - menu_h - 12.0).max(screen.top() + 12.0))
         };
         let clamped = Pos2::new(clamped_x, clamped_y);
         let mut close = false;

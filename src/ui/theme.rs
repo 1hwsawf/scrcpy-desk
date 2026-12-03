@@ -1,15 +1,16 @@
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Shadow, Stroke, Visuals};
 use crate::config::ThemeMode;
 
-/// Unified Android 17 / Material 3 Expressive typographic scale.
+/// Exact M3 Expressive typographic scale (`tokens.md`: Headline small 24, Title large 22, Title medium 16, Body/Label 14, Body small 12, Label small 11).
 #[allow(dead_code)]
 pub mod type_scale {
+    pub const HEADLINE: f32 = 24.0;
     pub const DISPLAY: f32 = 22.0;
-    pub const TITLE_LG: f32 = 17.0;
-    pub const TITLE_MD: f32 = 15.0;
-    pub const BODY: f32 = 13.5;
-    pub const LABEL: f32 = 12.5;
-    pub const CAPTION: f32 = 11.5;
+    pub const TITLE_LG: f32 = 22.0;
+    pub const TITLE_MD: f32 = 16.0;
+    pub const BODY: f32 = 14.0;
+    pub const LABEL: f32 = 12.0;
+    pub const CAPTION: f32 = 11.0;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -17,7 +18,7 @@ pub mod type_scale {
 pub struct Palette {
     pub is_dark: bool,
 
-    // Android 17 Material 3 Expressive Tonal Surfaces
+    // M3 Expressive Tone-Based Surfaces (surface -> containerLow -> container -> containerHigh)
     pub canvas: Color32,
     pub header: Color32,
     pub surface: Color32,
@@ -26,24 +27,26 @@ pub struct Palette {
     pub surface_elevated: Color32,
     pub input_bg: Color32,
 
-    // Crisp 1px Structural Borders
+    // Structural Borders (outlineVariant for cards/dividers, outline for interactive bounds)
     pub border: Color32,
     pub border_strong: Color32,
 
-    // Softened Typography (WCAG AA >= 4.5:1)
+    // Typography (onSurface / onSurfaceVariant)
     pub text_primary: Color32,
     pub text_secondary: Color32,
     pub text_muted: Color32,
 
-    // Accent Tokens
+    // Accent Tokens (Primary / PrimaryContainer / Tertiary)
     pub accent: Color32,
     pub accent_hover: Color32,
     pub accent_btn_ink: Color32,
     pub accent_soft: Color32,
     pub accent_border: Color32,
     pub accent_text: Color32,
+    pub tertiary_soft: Color32,
+    pub tertiary_text: Color32,
 
-    // Semantic Colors (Softened for Dark Mode, WCAG AA >= 4.5:1)
+    // Semantic Colors
     pub success: Color32,
     pub success_soft: Color32,
     pub warning: Color32,
@@ -65,88 +68,92 @@ impl Palette {
         }
     }
 
-    /// Android 17 Material 3 Expressive (Light Theme)
+    /// M3 Expressive Light Scheme (tone-based surfaces + indigo-blue primary + plum tertiary)
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            canvas: Color32::from_rgb(0xEF, 0xF2, 0xF8),           // M3 Expressive cool surface
-            header: Color32::from_rgb(0xFF, 0xFF, 0xFF),           // surface-container-lowest
-            surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),          // surface-container-lowest
-            surface_hover: Color32::from_rgb(0xDA, 0xE2, 0xF0),    // surface-container-high
-            surface_subtle: Color32::from_rgb(0xEE, 0xF2, 0xF9),   // surface-container-low
-            surface_elevated: Color32::from_rgb(0xE4, 0xE7, 0xEF), // surface-container
+            canvas: Color32::from_rgb(0xF6, 0xF7, 0xFC),           // surface
+            header: Color32::from_rgb(0xFF, 0xFF, 0xFF),           // surfaceContainerLowest
+            surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),          // surfaceContainerLowest
+            surface_subtle: Color32::from_rgb(0xF0, 0xF1, 0xF8),   // surfaceContainerLow
+            surface_elevated: Color32::from_rgb(0xE8, 0xEA, 0xF4), // surfaceContainer
+            surface_hover: Color32::from_rgb(0xE0, 0xE3, 0xEF),    // surfaceContainerHigh
             input_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
 
-            border: Color32::from_rgb(0xD8, 0xDF, 0xEC),           // outline-variant (soft)
-            border_strong: Color32::from_rgb(0x74, 0x77, 0x7F),    // M3 outline matching switch border
+            border: Color32::from_rgb(0xC5, 0xC6, 0xD0),           // outlineVariant
+            border_strong: Color32::from_rgb(0x75, 0x77, 0x80),    // outline
 
-            text_primary: Color32::from_rgb(0x1A, 0x1C, 0x20),     // on-surface
-            text_secondary: Color32::from_rgb(0x44, 0x47, 0x4F),   // on-surface-variant
-            text_muted: Color32::from_rgb(0x6E, 0x71, 0x79),       // outline
+            text_primary: Color32::from_rgb(0x19, 0x1B, 0x22),     // onSurface
+            text_secondary: Color32::from_rgb(0x44, 0x46, 0x4F),   // onSurfaceVariant
+            text_muted: Color32::from_rgb(0x75, 0x77, 0x80),       // outline
 
-            accent: Color32::from_rgb(0x0B, 0x57, 0xD0),           // Android 17 primary blue
-            accent_hover: Color32::from_rgb(0x1B, 0x6E, 0xF3),     // primary hover
+            accent: Color32::from_rgb(0x39, 0x5B, 0xA9),           // M3 Expressive primary
+            accent_hover: Color32::from_rgb(0x2D, 0x4C, 0x94),
             accent_btn_ink: Color32::WHITE,
-            accent_soft: Color32::from_rgb(0xD3, 0xE3, 0xFD),      // primary-container
-            accent_border: Color32::from_rgb(0x7C, 0xAC, 0xF8),
-            accent_text: Color32::from_rgb(0x08, 0x42, 0xA0),      // on-primary-container
+            accent_soft: Color32::from_rgb(0xDA, 0xE2, 0xFF),      // primaryContainer
+            accent_border: Color32::from_rgb(0x8E, 0xA6, 0xEC),
+            accent_text: Color32::from_rgb(0x00, 0x19, 0x46),      // onPrimaryContainer
+            tertiary_soft: Color32::from_rgb(0xFF, 0xD8, 0xE8),    // tertiaryContainer
+            tertiary_text: Color32::from_rgb(0x31, 0x11, 0x1D),    // onTertiaryContainer
 
             success: Color32::from_rgb(0x14, 0x6C, 0x2E),
             success_soft: Color32::from_rgb(0xC4, 0xEE, 0xD0),
             warning: Color32::from_rgb(0x9A, 0x5B, 0x00),
             warning_soft: Color32::from_rgb(0xFF, 0xE0, 0xB2),
-            danger: Color32::from_rgb(0xB3, 0x26, 0x1E),           // M3 error
-            danger_hover: Color32::from_rgb(0x8C, 0x1D, 0x18),
-            danger_soft: Color32::from_rgb(0xF9, 0xDE, 0xDC),      // M3 error-container
+            danger: Color32::from_rgb(0xBA, 0x1A, 0x1A),           // error
+            danger_hover: Color32::from_rgb(0x93, 0x00, 0x0A),
+            danger_soft: Color32::from_rgb(0xFF, 0xDA, 0xD6),      // errorContainer
 
             card_shadow: Shadow {
-                offset: [0, 3],
-                blur: 14,
+                offset: [0, 2],
+                blur: 12,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(26, 28, 32, 12),
+                color: Color32::from_rgba_unmultiplied(25, 27, 34, 12),
             },
             toast_shadow: Shadow {
                 offset: [0, 8],
                 blur: 24,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(26, 28, 32, 28),
+                color: Color32::from_rgba_unmultiplied(25, 27, 34, 28),
             },
         }
     }
 
-    /// Android 17 Material 3 Expressive (Dark Theme)
+    /// M3 Expressive Dark Scheme (tone-based surfaces + soft periwinkle primary + rose tertiary)
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            canvas: Color32::from_rgb(0x11, 0x13, 0x18),           // M3 Expressive dark surface
-            header: Color32::from_rgb(0x1B, 0x1E, 0x24),           // surface-container-low
-            surface: Color32::from_rgb(0x1B, 0x1E, 0x24),          // surface-container-low
-            surface_subtle: Color32::from_rgb(0x23, 0x27, 0x30),   // surface-container
-            surface_hover: Color32::from_rgb(0x34, 0x3A, 0x47),    // surface-container-highest
-            surface_elevated: Color32::from_rgb(0x2B, 0x30, 0x3B), // surface-container-high
-            input_bg: Color32::from_rgb(0x23, 0x27, 0x30),
+            canvas: Color32::from_rgb(0x12, 0x13, 0x18),           // surface
+            header: Color32::from_rgb(0x1A, 0x1B, 0x21),           // surfaceContainerLow
+            surface: Color32::from_rgb(0x1A, 0x1B, 0x21),          // surfaceContainerLow
+            surface_subtle: Color32::from_rgb(0x1E, 0x20, 0x27),   // surfaceContainer
+            surface_elevated: Color32::from_rgb(0x28, 0x2A, 0x31), // surfaceContainerHigh
+            surface_hover: Color32::from_rgb(0x33, 0x35, 0x3D),    // surfaceContainerHighest
+            input_bg: Color32::from_rgb(0x1E, 0x20, 0x27),
 
-            border: Color32::from_rgb(0x32, 0x37, 0x42),
-            border_strong: Color32::from_rgb(0x45, 0x4B, 0x58),
+            border: Color32::from_rgb(0x44, 0x46, 0x4F),           // outlineVariant
+            border_strong: Color32::from_rgb(0x8F, 0x90, 0x9A),    // outline
 
-            text_primary: Color32::from_rgb(0xE3, 0xE6, 0xEE),     // on-surface
-            text_secondary: Color32::from_rgb(0xC4, 0xC7, 0xD0),   // on-surface-variant
-            text_muted: Color32::from_rgb(0x8E, 0x91, 0x9B),       // outline
+            text_primary: Color32::from_rgb(0xE3, 0xE2, 0xE9),     // onSurface
+            text_secondary: Color32::from_rgb(0xC5, 0xC6, 0xD0),   // onSurfaceVariant
+            text_muted: Color32::from_rgb(0x8F, 0x90, 0x9A),       // outline
 
-            accent: Color32::from_rgb(0xA8, 0xC7, 0xFA),           // Android 17 dark primary
-            accent_hover: Color32::from_rgb(0xC2, 0xD7, 0xFC),
-            accent_btn_ink: Color32::from_rgb(0x06, 0x2E, 0x6F),   // on-primary
-            accent_soft: Color32::from_rgb(0x1E, 0x3A, 0x68),      // primary-container
-            accent_border: Color32::from_rgb(0x4C, 0x75, 0xB8),
-            accent_text: Color32::from_rgb(0xA8, 0xC7, 0xFA),
+            accent: Color32::from_rgb(0xB2, 0xC5, 0xFF),           // M3 Expressive dark primary
+            accent_hover: Color32::from_rgb(0xCA, 0xD8, 0xFF),
+            accent_btn_ink: Color32::from_rgb(0x00, 0x2C, 0x71),   // onPrimary
+            accent_soft: Color32::from_rgb(0x20, 0x42, 0x8F),      // primaryContainer
+            accent_border: Color32::from_rgb(0x5B, 0x78, 0xC7),
+            accent_text: Color32::from_rgb(0xDA, 0xE2, 0xFF),      // onPrimaryContainer
+            tertiary_soft: Color32::from_rgb(0x5B, 0x3D, 0x57),    // tertiaryContainer
+            tertiary_text: Color32::from_rgb(0xFF, 0xD7, 0xF5),    // onTertiaryContainer
 
             success: Color32::from_rgb(0x6D, 0xD5, 0x8C),
             success_soft: Color32::from_rgb(0x14, 0x36, 0x21),
             warning: Color32::from_rgb(0xFF, 0xB7, 0x4D),
             warning_soft: Color32::from_rgb(0x46, 0x2C, 0x04),
-            danger: Color32::from_rgb(0xF2, 0xB8, 0xB5),           // M3 dark error
-            danger_hover: Color32::from_rgb(0xF9, 0xDE, 0xDC),
-            danger_soft: Color32::from_rgb(0x60, 0x14, 0x10),      // M3 dark error-container
+            danger: Color32::from_rgb(0xFF, 0xB4, 0xAB),           // error
+            danger_hover: Color32::from_rgb(0xFF, 0xDA, 0xD6),
+            danger_soft: Color32::from_rgb(0x93, 0x00, 0x0A),      // errorContainer
 
             card_shadow: Shadow::NONE,
             toast_shadow: Shadow {

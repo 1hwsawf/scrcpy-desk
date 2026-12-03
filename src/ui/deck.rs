@@ -600,7 +600,7 @@ fn compute_grid_metrics(avail_w: f32) -> (usize, f32) {
 
 fn render_favorites_only_row(
     app: &mut ScrcpyDeskApp,
-    ctx: &egui::Context,
+    _ctx: &egui::Context,
     ui: &mut egui::Ui,
     p: &Palette,
     serial: &str,
@@ -635,9 +635,7 @@ fn render_favorites_only_row(
                 launch_app = Some((fav.package.clone(), fav.name.clone()));
             }
             if resp.secondary_clicked() {
-                let pos = ctx
-                    .pointer_interact_pos()
-                    .unwrap_or(Pos2::new(resp.rect.center().x, resp.rect.bottom()));
+                let pos = Pos2::new(resp.rect.center().x, resp.rect.top() + 4.0);
                 open_ctx = Some((
                     pos,
                     AndroidAppInfo {
@@ -892,9 +890,7 @@ fn render_expanded_app_drawer(
                                 launch_app = Some((fav.package.clone(), fav.name.clone()));
                             }
                             if resp.secondary_clicked() {
-                                let pos = ctx
-                                    .pointer_interact_pos()
-                                    .unwrap_or(Pos2::new(resp.rect.center().x, resp.rect.bottom()));
+                                let pos = Pos2::new(resp.rect.center().x, resp.rect.top() + 4.0);
                                 open_ctx = Some((
                                     pos,
                                     AndroidAppInfo {
@@ -945,9 +941,7 @@ fn render_expanded_app_drawer(
                                     launch_app = Some((rec.package.clone(), rec.name.clone()));
                                 }
                                 if resp.secondary_clicked() {
-                                    let pos = ctx
-                                        .pointer_interact_pos()
-                                        .unwrap_or(Pos2::new(resp.rect.center().x, resp.rect.bottom()));
+                                    let pos = Pos2::new(resp.rect.center().x, resp.rect.top() + 4.0);
                                     open_ctx = Some((
                                         pos,
                                         AndroidAppInfo {
@@ -1020,9 +1014,7 @@ fn render_expanded_app_drawer(
                                 launch_app = Some((rec.package.clone(), rec.name.clone()));
                             }
                             if resp.secondary_clicked() {
-                                let pos = ctx
-                                    .pointer_interact_pos()
-                                    .unwrap_or(Pos2::new(resp.rect.center().x, resp.rect.bottom()));
+                                let pos = Pos2::new(resp.rect.center().x, resp.rect.top() + 4.0);
                                 open_ctx = Some((
                                     pos,
                                     AndroidAppInfo {
@@ -1140,9 +1132,7 @@ fn render_expanded_app_drawer(
                                 launch_app = Some((info.package.clone(), info.name.clone()));
                             }
                             if resp.secondary_clicked() {
-                                let pos = ctx
-                                    .pointer_interact_pos()
-                                    .unwrap_or(Pos2::new(resp.rect.center().x, resp.rect.bottom()));
+                                let pos = Pos2::new(resp.rect.center().x, resp.rect.top() + 4.0);
                                 open_ctx = Some((pos, info.clone()));
                             }
                         }

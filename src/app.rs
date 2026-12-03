@@ -880,8 +880,6 @@ impl ScrcpyDeskApp {
 
     pub fn close_settings(&mut self) {
         self.settings_open = false;
-        self.settings_subpage = None;
-        self.settings_direct_subpage = false;
         self.settings_search.clear();
     }
 

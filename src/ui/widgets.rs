@@ -113,7 +113,12 @@ pub fn studio_button_sized(
 
     if ui.is_rect_visible(draw_rect) {
         let painter = ui.painter();
-        let radius = (height * 0.5).round() as u8;
+        let rest_r = (height * 0.5).round() as u8;
+        let radius = if enabled && resp.is_pointer_button_down_on() {
+            12
+        } else {
+            rest_r
+        };
         painter.rect(draw_rect, CornerRadius::same(radius), bg, stroke, StrokeKind::Inside);
 
         let content_w = galley.size().x + icon_w;
