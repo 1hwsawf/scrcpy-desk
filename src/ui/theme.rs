@@ -54,91 +54,89 @@ impl Palette {
         }
     }
 
-    /// Swiss Cool White + Deep Cobalt (Light Theme — Unchanged)
+    /// Pixel Material You + M3 Expressive (Light Theme)
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            canvas: Color32::from_rgb(0xF3, 0xF5, 0xF9),
-            header: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            surface_hover: Color32::from_rgb(0xF8, 0xFA, 0xFC),
-            surface_subtle: Color32::from_rgb(0xF1, 0xF5, 0xF9),
-            surface_elevated: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            input_bg: Color32::from_rgb(0xF8, 0xFA, 0xFC),
+            canvas: Color32::from_rgb(0xF9, 0xF9, 0xFF),           // light-surface
+            header: Color32::from_rgb(0xFF, 0xFF, 0xFF),           // light-surface-container-lowest
+            surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),          // light-surface-container-lowest
+            surface_hover: Color32::from_rgb(0xE7, 0xE8, 0xEE),    // light-surface-container-high
+            surface_subtle: Color32::from_rgb(0xF3, 0xF3, 0xFA),   // light-surface-container-low
+            surface_elevated: Color32::from_rgb(0xED, 0xED, 0xF4), // light-surface-container
+            input_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
 
-            border: Color32::from_rgb(0xE2, 0xE8, 0xF0),
-            border_strong: Color32::from_rgb(0xCB, 0xD5, 0xE1),
+            border: Color32::from_rgb(0xDF, 0xE2, 0xEF),           // light-surface-variant
+            border_strong: Color32::from_rgb(0xC3, 0xC6, 0xD2),    // light-outline-variant
 
-            text_primary: Color32::from_rgb(0x0F, 0x17, 0x2A),
-            text_secondary: Color32::from_rgb(0x47, 0x55, 0x69),
-            text_muted: Color32::from_rgb(0x64, 0x74, 0x8B),
+            text_primary: Color32::from_rgb(0x19, 0x1C, 0x20),     // light-on-surface
+            text_secondary: Color32::from_rgb(0x42, 0x47, 0x51),   // light-on-surface-variant
+            text_muted: Color32::from_rgb(0x73, 0x77, 0x82),       // light-outline
 
-            accent: Color32::from_rgb(0x1D, 0x4E, 0xD8),
-            accent_hover: Color32::from_rgb(0x1E, 0x40, 0xAF),
+            accent: Color32::from_rgb(0x01, 0x46, 0x8E),           // light-primary
+            accent_hover: Color32::from_rgb(0x2B, 0x5E, 0xA7),     // light-primary-container
             accent_btn_ink: Color32::WHITE,
-            accent_soft: Color32::from_rgb(0xEF, 0xF6, 0xFF),
-            accent_border: Color32::from_rgb(0x25, 0x63, 0xEB),
-            accent_text: Color32::from_rgb(0x1D, 0x4E, 0xD8),
+            accent_soft: Color32::from_rgb(0xCA, 0xDA, 0xFE),      // light-secondary-container
+            accent_border: Color32::from_rgb(0x2B, 0x5E, 0xA7),    // light-primary-container
+            accent_text: Color32::from_rgb(0x01, 0x46, 0x8E),      // light-primary
 
-            success: Color32::from_rgb(0x16, 0xA3, 0x4A),
+            success: Color32::from_rgb(0x1E, 0x8E, 0x3E),
             success_soft: Color32::from_rgb(0xDC, 0xFC, 0xE7),
-            warning: Color32::from_rgb(0xB4, 0x53, 0x09),
-            warning_soft: Color32::from_rgb(0xFE, 0xF3, 0xC7),
-            danger: Color32::from_rgb(0xDC, 0x26, 0x26),
-            danger_hover: Color32::from_rgb(0xB9, 0x1C, 0x1C),
-            danger_soft: Color32::from_rgb(0xFE, 0xE2, 0xE2),
+            warning: Color32::from_rgb(0x8F, 0x4E, 0x00),          // light-tertiary-container
+            warning_soft: Color32::from_rgb(0xFF, 0xD0, 0xAA),
+            danger: Color32::from_rgb(0xBA, 0x1A, 0x1A),           // light-error
+            danger_hover: Color32::from_rgb(0x93, 0x00, 0x0A),
+            danger_soft: Color32::from_rgb(0xFF, 0xDA, 0xD6),      // light-error-container
 
             card_shadow: Shadow {
                 offset: [0, 3],
                 blur: 14,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(15, 23, 42, 13),
+                color: Color32::from_rgba_unmultiplied(25, 28, 32, 14),
             },
             toast_shadow: Shadow {
                 offset: [0, 8],
                 blur: 24,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(15, 23, 42, 28),
+                color: Color32::from_rgba_unmultiplied(25, 28, 32, 32),
             },
         }
     }
 
-    /// Redesigned Elevated Dark Theme (Near-Black Charcoal + Softened WCAG AA Accents)
-    /// Elevation ladder: #121418 (L0) -> #1A1D24 (L1) -> #22262F (L2) -> #282D37 (L3)
+    /// Material You + M3 Expressive (Dark Theme)
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            canvas: Color32::from_rgb(0x12, 0x14, 0x18),           // L0: near-black charcoal (NOT #000000)
-            header: Color32::from_rgb(0x1A, 0x1D, 0x24),           // L1: elevated header
-            surface: Color32::from_rgb(0x1A, 0x1D, 0x24),          // L1: primary cards & grouped sections
-            surface_subtle: Color32::from_rgb(0x22, 0x26, 0x2F),   // L2: inset wells, spec tiles, inputs
-            surface_hover: Color32::from_rgb(0x26, 0x2B, 0x35),    // L2.5: subtle hover lift
-            surface_elevated: Color32::from_rgb(0x28, 0x2D, 0x37), // L3: floating menus, popups, active thumbs
-            input_bg: Color32::from_rgb(0x22, 0x26, 0x2F),         // L2: full-width input surfaces
+            canvas: Color32::from_rgb(0x11, 0x13, 0x18),           // dark-surface
+            header: Color32::from_rgb(0x19, 0x1C, 0x20),           // dark-surface-container-low
+            surface: Color32::from_rgb(0x19, 0x1C, 0x20),          // dark-surface-container-low
+            surface_subtle: Color32::from_rgb(0x1E, 0x20, 0x24),   // dark-surface-container
+            surface_hover: Color32::from_rgb(0x28, 0x2A, 0x2F),    // dark-surface-container-high
+            surface_elevated: Color32::from_rgb(0x28, 0x2A, 0x2F), // dark-surface-container-high
+            input_bg: Color32::from_rgb(0x1E, 0x20, 0x24),
 
-            border: Color32::from_rgb(0x29, 0x2E, 0x39),           // Crisp subtle 1px structural border
-            border_strong: Color32::from_rgb(0x36, 0x3D, 0x4B),    // Elevated 1px border for L2/L3
+            border: Color32::from_rgb(0x33, 0x35, 0x3A),           // dark-surface-container-highest
+            border_strong: Color32::from_rgb(0x42, 0x47, 0x51),    // dark-outline-variant
 
-            text_primary: Color32::from_rgb(0xE6, 0xE8, 0xEC),     // Softened off-white (~15.1:1 on #121418)
-            text_secondary: Color32::from_rgb(0xA1, 0xA7, 0xB4),   // Muted silver (~7.4:1 on #121418)
-            text_muted: Color32::from_rgb(0x7E, 0x85, 0x94),       // Tertiary gray (~4.9:1 on #121418, WCAG AA)
+            text_primary: Color32::from_rgb(0xE2, 0xE2, 0xE9),     // dark-on-surface
+            text_secondary: Color32::from_rgb(0xC3, 0xC6, 0xD2),   // dark-on-surface-variant
+            text_muted: Color32::from_rgb(0x8D, 0x91, 0x9C),       // dark-outline
 
-            accent: Color32::from_rgb(0x6A, 0x96, 0xEE),           // Softened desaturated cobalt fill
-            accent_hover: Color32::from_rgb(0x7C, 0xA7, 0xF8),     // Lighter soft hover cobalt
-            accent_btn_ink: Color32::from_rgb(0x0F, 0x14, 0x1E),   // Deep ink on soft cobalt (~6.0:1 contrast)
-            accent_soft: Color32::from_rgb(0x20, 0x29, 0x3B),      // Calm tinted selection surface
-            accent_border: Color32::from_rgb(0x4E, 0x6F, 0xAD),    // Soft accent border
-            accent_text: Color32::from_rgb(0x7C, 0xA7, 0xF8),      // Soft periwinkle text (~6.9:1 on #1A1D24)
+            accent: Color32::from_rgb(0xAA, 0xC7, 0xFF),           // dark-primary
+            accent_hover: Color32::from_rgb(0xC8, 0xD9, 0xFF),
+            accent_btn_ink: Color32::from_rgb(0x00, 0x2F, 0x64),   // dark-on-primary
+            accent_soft: Color32::from_rgb(0x37, 0x47, 0x64),      // dark-secondary-container
+            accent_border: Color32::from_rgb(0x4E, 0x6F, 0xAD),
+            accent_text: Color32::from_rgb(0xAA, 0xC7, 0xFF),
 
-            success: Color32::from_rgb(0x6C, 0xD4, 0x9B),          // Softened emerald (~9.2:1)
+            success: Color32::from_rgb(0x6C, 0xD4, 0x9B),
             success_soft: Color32::from_rgb(0x1B, 0x2C, 0x25),
-            warning: Color32::from_rgb(0xEA, 0xB6, 0x6A),          // Softened warm amber (~8.9:1)
-            warning_soft: Color32::from_rgb(0x2E, 0x27, 0x1B),
-            danger: Color32::from_rgb(0xEE, 0x83, 0x88),           // Softened coral (~6.7:1)
-            danger_hover: Color32::from_rgb(0xF4, 0x98, 0x9C),
-            danger_soft: Color32::from_rgb(0x31, 0x20, 0x24),
+            warning: Color32::from_rgb(0xFF, 0xB7, 0x7A),          // dark-tertiary
+            warning_soft: Color32::from_rgb(0x4C, 0x27, 0x00),
+            danger: Color32::from_rgb(0xFF, 0xB4, 0xAB),           // dark-error
+            danger_hover: Color32::from_rgb(0xFF, 0xDA, 0xD6),
+            danger_soft: Color32::from_rgb(0x93, 0x00, 0x0A),      // dark-error-container
 
-            // Rely primarily on lightness + 1px borders; keep shadows restrained
             card_shadow: Shadow::NONE,
             toast_shadow: Shadow {
                 offset: [0, 8],

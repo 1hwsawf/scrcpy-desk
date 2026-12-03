@@ -208,6 +208,7 @@ pub struct ScrcpyDeskApp {
 
     // Live 10s screen preview state (with silent black-screen guard)
     pub preview_textures: HashMap<String, TextureHandle>,
+    pub wallpaper_texture: Option<TextureHandle>,
     pub last_preview_fetch: Instant,
     pub is_fetching_preview: bool,
 
@@ -371,6 +372,7 @@ impl ScrcpyDeskApp {
             last_refresh: now - Duration::from_secs(600),
             auto_wifi_attempted: HashSet::new(),
             preview_textures: HashMap::new(),
+            wallpaper_texture: None,
             last_preview_fetch: now - Duration::from_secs(60),
             is_fetching_preview: false,
             live_fps: HashMap::new(),
@@ -809,6 +811,23 @@ impl ScrcpyDeskApp {
 
     pub fn has_online_device(&self) -> bool {
         self.devices.iter().any(|d| d.state == DeviceState::Online)
+    }
+
+    pub fn ensure_wallpaper_texture(&mut self, ctx: &egui::Context) -> Option<&TextureHandle> {
+        if self.wallpaper_texture.is_none() {
+            const BYTES: &[u8] = include_bytes!("../assets/pixel_wallpaper.jpg");
+            if let Ok(img) = image::load_from_memory(BYTES) {
+                let rgba = img.to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let color_img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                self.wallpaper_texture = Some(ctx.load_texture(
+                    "pixel_material_you_wallpaper",
+                    color_img,
+                    TextureOptions::LINEAR,
+                ));
+            }
+        }
+        self.wallpaper_texture.as_ref()
     }
 
     pub fn selected_device(&self) -> Option<&DeviceInfo> {

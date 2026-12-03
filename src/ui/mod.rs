@@ -22,11 +22,15 @@ use crate::paths;
 use crate::ui::icons::{draw_icon, Icon};
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
-    fluent_menu_frame, fluent_menu_item, fluent_menu_separator, studio_button, ButtonVariant,
+    fluent_menu_frame, fluent_menu_item, fluent_menu_item_tinted, fluent_menu_separator,
+    studio_button, ButtonVariant,
 };
 
 pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
-    // 1. Full-bleed Portrait Canvas (Smooth GPU Gradient + Proportional Live Screenshot)
+    // Ensure Material You wallpaper texture is loaded
+    app.ensure_wallpaper_texture(ctx);
+
+    // 1. Full-bleed Portrait Canvas (Material You Wallpaper + Proportional Live Screenshot)
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.canvas).inner_margin(Margin::ZERO))
         .show(ctx, |ui| {
@@ -50,7 +54,7 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     // 3. Full-Window Native Android 15 `投屏设置` App Overlay (animated 100% edge-to-edge)
     preferences::render_fullscreen_settings(app, ctx, p);
 
-    // 4. Device Dropdown Popover
+    // 4. Device Switcher Modal Dialog (设备菜单三)
     if app.device_dropdown_open && !app.settings_open {
         render_device_dropdown(app, ctx, p);
     }
@@ -84,33 +88,51 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     }
 }
 
-/// Renders a band-free GPU vertex-color gradient backdrop + proportional live screenshot.
-/// Landscape screenshots (`width > height`) are rendered Aspect-Fit centered (never stretched or clipped!).
+/// Renders the Pixel Material You wavy wallpaper + optional proportional live screenshot.
 fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: &Palette) {
     let painter = ui.painter();
 
-    // C1: Smooth GPU vertex-interpolated gradient Mesh (ZERO horizontal banding!)
-    let top_c = if p.is_dark {
-        Color32::from_rgb(0x3B, 0x4F, 0x7A)
+    // Base Material You wavy wallpaper (or smooth fallback gradient)
+    if let Some(wp) = &app.wallpaper_texture {
+        let ts = wp.size_vec2();
+        if ts.x > 1.0 && ts.y > 1.0 {
+            let scale = (rect.width() / ts.x).max(rect.height() / ts.y);
+            let draw_w = ts.x * scale;
+            let draw_h = ts.y * scale;
+            let uv_w = (rect.width() / draw_w).clamp(0.0, 1.0);
+            let uv_h = (rect.height() / draw_h).clamp(0.0, 1.0);
+            let uv = Rect::from_min_max(
+                Pos2::new((1.0 - uv_w) * 0.5, (1.0 - uv_h) * 0.5),
+                Pos2::new(1.0 - (1.0 - uv_w) * 0.5, 1.0 - (1.0 - uv_h) * 0.5),
+            );
+            painter.image(wp.id(), rect, uv, Color32::WHITE);
+        }
     } else {
-        Color32::from_rgb(0x47, 0x5E, 0x8F)
-    };
-    let mid_c = Color32::from_rgb(0x6C, 0x5B, 0x8F);
-    let bot_c = Color32::from_rgb(0xC9, 0x8A, 0x7A);
-    let mid_y = rect.top() + rect.height() * 0.5;
+        let top_c = Color32::from_rgb(0xB8, 0xCC, 0xDC);
+        let mid_c = Color32::from_rgb(0xA6, 0xBE, 0xB5);
+        let bot_c = Color32::from_rgb(0xE8, 0xD2, 0xBF);
+        let mid_y = rect.top() + rect.height() * 0.5;
+        let mut grad = Mesh::default();
+        grad.colored_vertex(rect.left_top(), top_c);
+        grad.colored_vertex(rect.right_top(), top_c);
+        grad.colored_vertex(Pos2::new(rect.left(), mid_y), mid_c);
+        grad.colored_vertex(Pos2::new(rect.right(), mid_y), mid_c);
+        grad.colored_vertex(rect.left_bottom(), bot_c);
+        grad.colored_vertex(rect.right_bottom(), bot_c);
+        grad.add_triangle(0, 1, 2);
+        grad.add_triangle(1, 3, 2);
+        grad.add_triangle(2, 3, 4);
+        grad.add_triangle(3, 5, 4);
+        painter.add(Shape::mesh(grad));
+    }
 
-    let mut grad = Mesh::default();
-    grad.colored_vertex(rect.left_top(), top_c);
-    grad.colored_vertex(rect.right_top(), top_c);
-    grad.colored_vertex(Pos2::new(rect.left(), mid_y), mid_c);
-    grad.colored_vertex(Pos2::new(rect.right(), mid_y), mid_c);
-    grad.colored_vertex(rect.left_bottom(), bot_c);
-    grad.colored_vertex(rect.right_bottom(), bot_c);
-    grad.add_triangle(0, 1, 2);
-    grad.add_triangle(1, 3, 2);
-    grad.add_triangle(2, 3, 4);
-    grad.add_triangle(3, 5, 4);
-    painter.add(Shape::mesh(grad));
+    // Subtle surface veil matching `bg-light-surface/20` (or dark mode dim)
+    let veil = if p.is_dark {
+        Color32::from_rgba_unmultiplied(0x11, 0x13, 0x18, 125)
+    } else {
+        Color32::from_rgba_unmultiplied(0xF9, 0xF9, 0xFF, 48)
+    };
+    painter.rect_filled(rect, CornerRadius::ZERO, veil);
 
     let preview_tex = app
         .selected_serial
@@ -121,7 +143,7 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
         let ts = tex.size_vec2();
         if ts.x > 1.0 && ts.y > 1.0 {
             if ts.x > ts.y {
-                // A1: Landscape phone screenshot -> strict Aspect-Fit centered in upper visible stage!
+                // Landscape phone screenshot -> strict Aspect-Fit centered in upper visible stage
                 let stage = Rect::from_min_max(
                     Pos2::new(rect.left() + 14.0, rect.top() + 62.0),
                     Pos2::new(rect.right() - 14.0, (rect.bottom() - 256.0).max(rect.top() + 200.0)),
@@ -156,67 +178,45 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
                 painter.image(tex.id(), rect, uv, Color32::WHITE);
             }
         }
-    } else {
-        // Subtle live clock & date centered in upper wallpaper area
-        let now = chrono::Local::now();
-        let time_str = now.format("%H:%M").to_string();
-        let date_str = if app.config.language.is_en() {
-            now.format("%b %d · %A").to_string()
-        } else {
-            now.format("%m月%d日").to_string()
-        };
-        painter.text(
-            Pos2::new(rect.center().x, rect.top() + 148.0),
-            Align2::CENTER_CENTER,
-            &time_str,
-            FontId::proportional(58.0),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 238),
-        );
-        painter.text(
-            Pos2::new(rect.center().x, rect.top() + 198.0),
-            Align2::CENTER_CENTER,
-            &date_str,
-            FontId::proportional(15.0),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 200),
-        );
     }
-
-    // Smooth GPU top scrim so glass header buttons stay legible over bright screenshots
-    let mut scrim = Mesh::default();
-    let scrim_bot = rect.top() + 92.0;
-    let sc_top = Color32::from_rgba_unmultiplied(10, 12, 18, 105);
-    let sc_bot = Color32::from_rgba_unmultiplied(10, 12, 18, 0);
-    scrim.colored_vertex(rect.left_top(), sc_top);
-    scrim.colored_vertex(rect.right_top(), sc_top);
-    scrim.colored_vertex(Pos2::new(rect.left(), scrim_bot), sc_bot);
-    scrim.colored_vertex(Pos2::new(rect.right(), scrim_bot), sc_bot);
-    scrim.add_triangle(0, 1, 2);
-    scrim.add_triangle(1, 3, 2);
-    painter.add(Shape::mesh(scrim));
 }
 
-/// Top floating glass bar:
-/// Left = Device Switcher Pill (with crisp vector ChevronDown — ZERO tofu □!)
-/// Right = [Day/Night Toggle] then [iOS Battery Pill] (no CN/EN button — language moved to Settings!)
+/// Top floating Material You bar:
+/// Left = Device Switcher Pill (`Redmi 23049RAD8C` + green dot + chevron)
+/// Right = [Day/Night Toggle] then [Battery Pill]
 fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, p: &Palette) {
     let lang = app.config.language;
     let bar_rect = Rect::from_min_max(
-        Pos2::new(full.left() + 14.0, full.top() + 12.0),
-        Pos2::new(full.right() - 14.0, full.top() + 48.0),
+        Pos2::new(full.left() + 14.0, full.top() + 14.0),
+        Pos2::new(full.right() - 14.0, full.top() + 54.0),
     );
 
-    let glass_bg = Color32::from_rgba_unmultiplied(18, 20, 24, 155);
-    let glass_hover = Color32::from_rgba_unmultiplied(32, 36, 44, 185);
-    let glass_border = Color32::from_rgba_unmultiplied(255, 255, 255, 42);
+    let (glass_bg, glass_hover, glass_ink, glass_muted, glass_border) = if p.is_dark {
+        (
+            Color32::from_rgba_unmultiplied(0x1E, 0x20, 0x24, 215),
+            Color32::from_rgba_unmultiplied(0x28, 0x2A, 0x2F, 235),
+            Color32::from_rgb(0xE2, 0xE2, 0xE9),
+            Color32::from_rgb(0xC3, 0xC6, 0xD2),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 32),
+        )
+    } else {
+        (
+            Color32::from_rgba_unmultiplied(255, 255, 255, 232),
+            Color32::from_rgba_unmultiplied(243, 243, 250, 245),
+            Color32::from_rgb(0x19, 0x1C, 0x20),
+            Color32::from_rgb(0x42, 0x47, 0x51),
+            Color32::from_rgba_unmultiplied(25, 28, 32, 20),
+        )
+    };
 
     let mut trigger_theme: Option<Pos2> = None;
     let mut toggle_dev_menu = false;
 
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect), |ui| {
         ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 7.0;
+            ui.spacing_mut().item_spacing.x = 8.0;
 
-            // Left: Device Selector Pill (vector ChevronDown — zero tofu!)
+            // Left: Device Selector AssistChip Pill
             let selected = app.selected_device().cloned();
             let (dev_label, dot_color) = match &selected {
                 Some(dev) => {
@@ -227,29 +227,29 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
                         name
                     };
                     let dot = if app.is_device_mirroring(&dev.serial) {
-                        Color32::from_rgb(0x8A, 0xB4, 0xF8)
+                        p.accent
                     } else {
                         match dev.state {
-                            DeviceState::Online => Color32::from_rgb(0x81, 0xC9, 0x95),
-                            DeviceState::Unauthorized => Color32::from_rgb(0xFD, 0xD6, 0x63),
-                            _ => Color32::from_rgb(0xF2, 0x8B, 0x82),
+                            DeviceState::Online => p.success,
+                            DeviceState::Unauthorized => Color32::from_rgb(0xE3, 0x74, 0x00),
+                            _ => p.danger,
                         }
                     };
                     (short, dot)
                 }
                 None => (
                     t(lang, "未连接设备", "No Device").to_string(),
-                    Color32::from_rgb(0x9E, 0xA4, 0xB0),
+                    p.text_muted,
                 ),
             };
 
             let galley = ui.painter().layout_no_wrap(
                 dev_label.clone(),
-                FontId::proportional(12.5),
-                Color32::WHITE,
+                FontId::proportional(13.0),
+                glass_ink,
             );
-            let pill_w = (galley.size().x + 48.0).clamp(112.0, (bar_rect.width() - 120.0).max(112.0));
-            let (pr, presp) = ui.allocate_exact_size(Vec2::new(pill_w, 34.0), Sense::click());
+            let pill_w = (galley.size().x + 52.0).clamp(118.0, (bar_rect.width() - 124.0).max(118.0));
+            let (pr, presp) = ui.allocate_exact_size(Vec2::new(pill_w, 38.0), Sense::click());
             let pbg = if presp.hovered() || app.device_dropdown_open {
                 glass_hover
             } else {
@@ -257,25 +257,25 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
             };
             ui.painter().rect(
                 pr,
-                CornerRadius::same(17),
+                CornerRadius::same(19),
                 pbg,
                 Stroke::new(1.0_f32, glass_border),
                 StrokeKind::Inside,
             );
             ui.painter()
-                .circle_filled(Pos2::new(pr.left() + 14.0, pr.center().y), 4.0, dot_color);
+                .circle_filled(Pos2::new(pr.left() + 16.0, pr.center().y), 4.0, dot_color);
             ui.painter().text(
-                Pos2::new(pr.left() + 24.0, pr.center().y),
+                Pos2::new(pr.left() + 27.0, pr.center().y),
                 Align2::LEFT_CENTER,
                 &dev_label,
-                FontId::proportional(12.5),
-                Color32::WHITE,
+                FontId::proportional(13.0),
+                glass_ink,
             );
             draw_icon(
                 ui.painter(),
-                Rect::from_center_size(Pos2::new(pr.right() - 14.0, pr.center().y), Vec2::splat(13.0)),
+                Rect::from_center_size(Pos2::new(pr.right() - 15.0, pr.center().y), Vec2::splat(14.0)),
                 Icon::ChevronDown,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 200),
+                glass_muted,
             );
             if presp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -284,22 +284,22 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
                 toggle_dev_menu = true;
             }
 
-            // Right side (right_to_left): Battery on FAR RIGHT, Day/Night to its LEFT!
+            // Right side (right_to_left): Battery pill on FAR RIGHT, Day/Night circle to its LEFT
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
+                ui.spacing_mut().item_spacing.x = 8.0;
 
-                // 1. Apple iOS-style Battery Pill (far right)
+                // 1. Material You Battery Pill (far right)
                 if let Some(dev) = &selected {
                     if let Some(lvl) = dev.battery_level {
-                        let (br, bresp) = ui.allocate_exact_size(Vec2::new(56.0, 34.0), Sense::hover());
+                        let (br, bresp) = ui.allocate_exact_size(Vec2::new(62.0, 38.0), Sense::hover());
                         ui.painter().rect(
                             br,
-                            CornerRadius::same(10),
+                            CornerRadius::same(19),
                             glass_bg,
                             Stroke::new(1.0_f32, glass_border),
                             StrokeKind::Inside,
                         );
-                        draw_ios_battery(ui.painter(), br.center(), lvl, dev.is_charging);
+                        draw_ios_battery(ui.painter(), br.center(), lvl, dev.is_charging, glass_muted);
                         let tip = if dev.is_charging {
                             format!(
                                 "{} · {}% ({})",
@@ -314,11 +314,11 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
                     }
                 }
 
-                // 2. Day/Night Theme Toggle (left of Battery)
-                let (tr, tresp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+                // 2. Day/Night Theme Toggle (circular frosted button)
+                let (tr, tresp) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
                 ui.painter().rect(
                     tr,
-                    CornerRadius::same(10),
+                    CornerRadius::same(19),
                     if tresp.hovered() { glass_hover } else { glass_bg },
                     Stroke::new(1.0_f32, glass_border),
                     StrokeKind::Inside,
@@ -326,9 +326,9 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
                 let theme_icon = if p.is_dark { Icon::Moon } else { Icon::Sun };
                 draw_icon(
                     ui.painter(),
-                    Rect::from_center_size(tr.center(), Vec2::splat(16.5)),
+                    Rect::from_center_size(tr.center(), Vec2::splat(17.5)),
                     theme_icon,
-                    Color32::WHITE,
+                    glass_ink,
                 );
                 if tresp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -352,9 +352,8 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
 }
 
 /// Apple iOS-style horizontal battery pill with crisp shadowed percentage text inside (C3).
-fn draw_ios_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: bool) {
+fn draw_ios_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: bool, outline: Color32) {
     let body = Rect::from_center_size(Pos2::new(center.x - 1.5, center.y), Vec2::new(36.0, 17.0));
-    let outline = Color32::from_rgba_unmultiplied(255, 255, 255, 220);
     painter.rect_stroke(body, CornerRadius::same(5), Stroke::new(1.4_f32, outline), StrokeKind::Inside);
 
     let cap = Rect::from_min_size(
@@ -448,122 +447,339 @@ fn draw_drop_overlay(app: &ScrcpyDeskApp, ui: &egui::Ui, full: Rect, p: &Palette
 
 fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     let lang = app.config.language;
+    let screen = ctx.screen_rect();
     let mut close = false;
     let mut select_serial: Option<String> = None;
     let mut rename_serial: Option<(String, String)> = None;
     let mut remove_serial: Option<String> = None;
     let mut open_wireless = false;
     let mut do_refresh = false;
-    let mw = 248.0_f32;
 
-    let area_resp = egui::Area::new(egui::Id::new("device_switcher_dropdown"))
+    // Subtle dim scrim behind the modal dialog
+    egui::Area::new(egui::Id::new("device_switcher_scrim"))
         .order(Order::Foreground)
-        .fixed_pos(Pos2::new(14.0, 54.0))
+        .fixed_pos(screen.min)
         .show(ctx, |ui| {
-            fluent_menu_frame(p).show(ui, |ui| {
-                ui.set_min_width(mw);
-                ui.set_max_width(276.0);
+            let (sr, sresp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            let scrim_col = if p.is_dark {
+                Color32::from_rgba_unmultiplied(0, 0, 0, 140)
+            } else {
+                Color32::from_rgba_unmultiplied(25, 28, 32, 76)
+            };
+            ui.painter().rect_filled(sr, CornerRadius::ZERO, scrim_col);
+            if sresp.clicked() {
+                close = true;
+            }
+        });
 
-                let devices = app.devices.clone();
-                if devices.is_empty() {
-                    ui.label(
-                        RichText::new(t(lang, "暂无已连接设备", "No connected devices"))
-                            .size(12.0)
-                            .color(p.text_muted),
-                    );
-                } else {
-                    for dev in &devices {
-                        let name = app.device_display_name(dev);
-                        let is_sel = app.selected_serial.as_deref() == Some(dev.serial.as_str());
-                        let hint = if is_sel { "当前" } else { dev.connection.label() };
-                        if fluent_menu_item(ui, p, mw, Some(Icon::Smartphone), &name, hint, false, true)
-                            .clicked()
-                        {
-                            select_serial = Some(dev.serial.clone());
-                            close = true;
+    let dlg_w = (screen.width() - 32.0).clamp(280.0, 396.0);
+    let devices = app.devices.clone();
+
+    egui::Area::new(egui::Id::new("device_switcher_dialog_v9"))
+        .order(Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(p.surface_hover)
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    Color32::from_rgba_unmultiplied(
+                        p.border_strong.r(),
+                        p.border_strong.g(),
+                        p.border_strong.b(),
+                        80,
+                    ),
+                ))
+                .corner_radius(CornerRadius::same(28))
+                .shadow(p.toast_shadow)
+                .inner_margin(Margin::same(16))
+                .show(ui, |ui| {
+                    ui.set_width(dlg_w - 32.0);
+                    let inner_w = dlg_w - 32.0;
+
+                    // Dialog Header: Title + Subtitle + Circular Refresh Button
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(
+                                RichText::new(t(lang, "切换或管理设备", "Switch or Manage Devices"))
+                                    .size(18.5)
+                                    .strong()
+                                    .color(p.text_primary),
+                            );
+                            let count_txt = if lang.is_en() {
+                                format!("{} device(s) available", devices.len())
+                            } else {
+                                format!("已发现 {} 台可用设备", devices.len())
+                            };
+                            ui.label(
+                                RichText::new(count_txt)
+                                    .size(12.0)
+                                    .color(p.text_secondary),
+                            );
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (rr, rresp) =
+                                ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
+                            let rbg = if rresp.hovered() {
+                                p.accent_soft
+                            } else {
+                                p.surface
+                            };
+                            ui.painter().circle_filled(rr.center(), 20.0, rbg);
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(rr.center(), Vec2::splat(18.0)),
+                                Icon::Refresh,
+                                p.text_primary,
+                            );
+                            if rresp.hovered() {
+                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if rresp
+                                .on_hover_text(t(lang, "立即刷新设备", "Refresh devices"))
+                                .clicked()
+                            {
+                                do_refresh = true;
+                            }
+                        });
+                    });
+
+                    ui.add_space(12.0);
+
+                    // Android Output-Switcher Style Device Pill Tiles
+                    if devices.is_empty() {
+                        Frame::new()
+                            .fill(p.surface)
+                            .corner_radius(CornerRadius::same(24))
+                            .inner_margin(Margin::symmetric(16, 14))
+                            .show(ui, |ui| {
+                                ui.set_width((inner_w - 32.0).max(160.0));
+                                ui.label(
+                                    RichText::new(t(lang, "暂无已连接设备", "No connected devices"))
+                                        .size(13.0)
+                                        .color(p.text_muted),
+                                );
+                            });
+                    } else {
+                        for dev in &devices {
+                            let name = app.device_display_name(dev);
+                            let is_sel = app.selected_serial.as_deref() == Some(dev.serial.as_str());
+                            let (dr, dresp) =
+                                ui.allocate_exact_size(Vec2::new(inner_w, 52.0), Sense::click());
+                            let tile_bg = if is_sel {
+                                p.accent_soft
+                            } else if dresp.hovered() {
+                                p.surface_elevated
+                            } else {
+                                p.surface
+                            };
+                            let tile_fg = if is_sel && !p.is_dark {
+                                Color32::from_rgb(0x1E, 0x31, 0x52)
+                            } else {
+                                p.text_primary
+                            };
+                            ui.painter()
+                                .rect_filled(dr, CornerRadius::same(26), tile_bg);
+
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(
+                                    Pos2::new(dr.left() + 24.0, dr.center().y),
+                                    Vec2::splat(18.0),
+                                ),
+                                Icon::Smartphone,
+                                if is_sel { tile_fg } else { p.text_secondary },
+                            );
+
+                            let short_name: String = if name.chars().count() > 20 {
+                                format!("{}…", name.chars().take(19).collect::<String>())
+                            } else {
+                                name
+                            };
+                            ui.painter().text(
+                                Pos2::new(dr.left() + 44.0, dr.center().y),
+                                Align2::LEFT_CENTER,
+                                &short_name,
+                                FontId::proportional(14.5),
+                                tile_fg,
+                            );
+
+                            if is_sel {
+                                let badge_center = Pos2::new(dr.right() - 22.0, dr.center().y);
+                                ui.painter().circle_filled(badge_center, 9.0, p.accent);
+                                draw_icon(
+                                    ui.painter(),
+                                    Rect::from_center_size(badge_center, Vec2::splat(11.0)),
+                                    Icon::Check,
+                                    p.accent_btn_ink,
+                                );
+                                ui.painter().text(
+                                    Pos2::new(dr.right() - 37.0, dr.center().y),
+                                    Align2::RIGHT_CENTER,
+                                    t(lang, "当前", "Active"),
+                                    FontId::proportional(12.0),
+                                    tile_fg,
+                                );
+                            } else {
+                                let kind_lbl = dev.connection.label();
+                                let pill_r = Rect::from_center_size(
+                                    Pos2::new(dr.right() - 30.0, dr.center().y),
+                                    Vec2::new(40.0, 22.0),
+                                );
+                                ui.painter().rect_filled(
+                                    pill_r,
+                                    CornerRadius::same(11),
+                                    p.surface_elevated,
+                                );
+                                ui.painter().text(
+                                    pill_r.center(),
+                                    Align2::CENTER_CENTER,
+                                    kind_lbl,
+                                    FontId::proportional(11.0),
+                                    p.text_secondary,
+                                );
+                            }
+
+                            if dresp.hovered() {
+                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if dresp.clicked() {
+                                select_serial = Some(dev.serial.clone());
+                                close = true;
+                            }
+                            ui.add_space(6.0);
                         }
                     }
-                }
 
-                fluent_menu_separator(ui, p, mw);
+                    // Current Device Quick Actions: [重命名设备] [断开连接]
+                    if let Some(dev) = app.selected_device().cloned() {
+                        ui.add_space(6.0);
+                        let cur_name = app.device_display_name(&dev);
+                        let half_w = (inner_w - 8.0) * 0.5;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
 
-                if let Some(dev) = app.selected_device().cloned() {
-                    let cur_name = app.device_display_name(&dev);
-                    if fluent_menu_item(
-                        ui,
-                        p,
-                        mw,
-                        Some(Icon::Edit),
-                        t(lang, "重命名当前设备", "Rename device"),
-                        "",
-                        false,
-                        true,
-                    )
-                    .clicked()
-                    {
-                        rename_serial = Some((dev.serial.clone(), cur_name));
+                            let (rn_r, rn_resp) =
+                                ui.allocate_exact_size(Vec2::new(half_w, 42.0), Sense::click());
+                            ui.painter().rect_filled(
+                                rn_r,
+                                CornerRadius::same(21),
+                                if rn_resp.hovered() { p.surface_elevated } else { p.surface },
+                            );
+                            let rn_lbl = t(lang, "重命名设备", "Rename");
+                            let rn_g = ui.painter().layout_no_wrap(
+                                rn_lbl.to_string(),
+                                FontId::proportional(13.0),
+                                p.text_primary,
+                            );
+                            let rn_sx = rn_r.center().x - (16.0 + 6.0 + rn_g.size().x) * 0.5;
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(
+                                    Pos2::new(rn_sx + 8.0, rn_r.center().y),
+                                    Vec2::splat(15.0),
+                                ),
+                                Icon::Edit,
+                                p.text_secondary,
+                            );
+                            ui.painter().text(
+                                Pos2::new(rn_sx + 22.0, rn_r.center().y),
+                                Align2::LEFT_CENTER,
+                                rn_lbl,
+                                FontId::proportional(13.0),
+                                p.text_primary,
+                            );
+                            if rn_resp.hovered() {
+                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if rn_resp.clicked() {
+                                rename_serial = Some((dev.serial.clone(), cur_name));
+                                close = true;
+                            }
+
+                            let (dc_r, dc_resp) =
+                                ui.allocate_exact_size(Vec2::new(half_w, 42.0), Sense::click());
+                            ui.painter()
+                                .rect_filled(dc_r, CornerRadius::same(21), p.danger_soft);
+                            let dc_lbl = t(lang, "断开连接", "Disconnect");
+                            let dc_g = ui.painter().layout_no_wrap(
+                                dc_lbl.to_string(),
+                                FontId::proportional(13.0),
+                                p.danger,
+                            );
+                            let dc_sx = dc_r.center().x - (16.0 + 6.0 + dc_g.size().x) * 0.5;
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(
+                                    Pos2::new(dc_sx + 8.0, dc_r.center().y),
+                                    Vec2::splat(15.0),
+                                ),
+                                Icon::Unplug,
+                                p.danger,
+                            );
+                            ui.painter().text(
+                                Pos2::new(dc_sx + 22.0, dc_r.center().y),
+                                Align2::LEFT_CENTER,
+                                dc_lbl,
+                                FontId::proportional(13.0),
+                                p.danger,
+                            );
+                            if dc_resp.hovered() {
+                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if dc_resp.clicked() {
+                                remove_serial = Some(dev.serial.clone());
+                                close = true;
+                            }
+                        });
+                    }
+
+                    ui.add_space(10.0);
+
+                    // Primary Add Wireless Device Action Pill
+                    let (add_r, add_resp) =
+                        ui.allocate_exact_size(Vec2::new(inner_w, 46.0), Sense::click());
+                    ui.painter().rect_filled(
+                        add_r,
+                        CornerRadius::same(23),
+                        if add_resp.hovered() { p.accent_hover } else { p.accent },
+                    );
+                    let add_lbl = t(lang, "添加无线设备 / 扫码连接", "Add Wireless / QR Pair");
+                    let add_g = ui.painter().layout_no_wrap(
+                        add_lbl.to_string(),
+                        FontId::proportional(13.5),
+                        p.accent_btn_ink,
+                    );
+                    let add_sx = add_r.center().x - (18.0 + 8.0 + add_g.size().x) * 0.5;
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_center_size(
+                            Pos2::new(add_sx + 9.0, add_r.center().y),
+                            Vec2::splat(17.0),
+                        ),
+                        Icon::Plus,
+                        p.accent_btn_ink,
+                    );
+                    ui.painter().text(
+                        Pos2::new(add_sx + 26.0, add_r.center().y),
+                        Align2::LEFT_CENTER,
+                        add_lbl,
+                        FontId::proportional(13.5),
+                        p.accent_btn_ink,
+                    );
+                    if add_resp.hovered() {
+                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if add_resp.clicked() {
+                        open_wireless = true;
                         close = true;
                     }
-                    if fluent_menu_item(
-                        ui,
-                        p,
-                        mw,
-                        Some(Icon::Unplug),
-                        t(lang, "断开当前设备", "Disconnect device"),
-                        "",
-                        true,
-                        true,
-                    )
-                    .clicked()
-                    {
-                        remove_serial = Some(dev.serial.clone());
-                        close = true;
-                    }
-                    fluent_menu_separator(ui, p, mw);
-                }
-
-                if fluent_menu_item(
-                    ui,
-                    p,
-                    mw,
-                    Some(Icon::Plus),
-                    t(lang, "添加无线设备 / 扫码连接", "Add wireless / QR pair"),
-                    "",
-                    false,
-                    true,
-                )
-                .clicked()
-                {
-                    open_wireless = true;
-                    close = true;
-                }
-                if fluent_menu_item(
-                    ui,
-                    p,
-                    mw,
-                    Some(Icon::Refresh),
-                    t(lang, "立即刷新设备", "Refresh devices"),
-                    "",
-                    false,
-                    true,
-                )
-                .clicked()
-                {
-                    do_refresh = true;
-                    close = true;
-                }
-            });
+                });
         });
 
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         close = true;
-    } else if ctx.input(|i| i.pointer.primary_clicked() || i.pointer.secondary_clicked()) {
-        if let Some(pos) = ctx.pointer_interact_pos() {
-            let top_pill = Rect::from_min_max(Pos2::new(10.0, 8.0), Pos2::new(260.0, 52.0));
-            if !area_resp.response.rect.contains(pos) && !top_pill.contains(pos) {
-                close = true;
-            }
-        }
     }
 
     if close {
@@ -631,27 +847,51 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                 ui.multiply_opacity(ease.max(0.08));
                 fluent_menu_frame(p).show(ui, |ui| {
                     ui.set_min_width(mw);
-                    // Clean menu header with app name
+                    // M3 App Menu Header with small rounded-sm icon badge + app name
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
+                        let (badge_r, _) =
+                            ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+                        if let Some(icon_tex) = app.app_icons.get(&app_info.package) {
+                            ui.painter().image(
+                                icon_tex.id(),
+                                badge_r,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        } else {
+                            ui.painter().rect_filled(
+                                badge_r,
+                                CornerRadius::same(7),
+                                p.accent_hover,
+                            );
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(badge_r.center(), Vec2::splat(15.0)),
+                                Icon::Smartphone,
+                                Color32::WHITE,
+                            );
+                        }
+                        ui.add_space(6.0);
                         ui.label(
                             RichText::new(&app_info.name)
-                                .size(11.5)
+                                .size(13.5)
                                 .strong()
-                                .color(p.text_muted),
+                                .color(p.text_primary),
                         );
                     });
                     fluent_menu_separator(ui, p, mw);
 
-                    if fluent_menu_item(
+                    if fluent_menu_item_tinted(
                         ui,
                         p,
                         mw,
                         Some(Icon::Monitor),
+                        Some(p.accent),
                         t(lang, "虚拟显示器打开", "Open in Virtual Display"),
                         "",
                         false,
-                        true,
+                        false,
                     )
                     .clicked()
                     {
@@ -671,7 +911,7 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                         t(lang, "自定义画面参数", "Customize display params"),
                         if has_custom { "已自定" } else { "" },
                         false,
-                        true,
+                        false,
                     )
                     .clicked()
                     {
@@ -693,7 +933,7 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                         t(lang, "创建桌面快捷方式", "Create desktop shortcut"),
                         "",
                         false,
-                        true,
+                        false,
                     )
                     .clicked()
                     {
@@ -706,7 +946,16 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                     } else {
                         t(lang, "添加到常用应用", "Pin to favorites")
                     };
-                    if fluent_menu_item(ui, p, mw, Some(Icon::Bookmark), pin_label, "", false, true)
+                    if fluent_menu_item(
+                        ui,
+                        p,
+                        mw,
+                        Some(Icon::Bookmark),
+                        pin_label,
+                        "",
+                        false,
+                        is_pinned,
+                    )
                         .clicked()
                     {
                         let added = app

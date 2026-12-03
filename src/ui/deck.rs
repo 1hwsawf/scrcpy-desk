@@ -23,8 +23,8 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
     let sheet_h = collapsed_h + (expanded_h - collapsed_h) * anim;
 
     let sheet_rect = Rect::from_min_max(
-        Pos2::new(screen.left() + 10.0, screen.bottom() - 10.0 - sheet_h),
-        Pos2::new(screen.right() - 10.0, screen.bottom() - 10.0),
+        Pos2::new(screen.left(), screen.bottom() - sheet_h),
+        Pos2::new(screen.right(), screen.bottom()),
     );
 
     // Audit #9: Compact per-window session pills floating right above the collapsed sheet
@@ -111,9 +111,22 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
             ui.set_max_size(sheet_rect.size());
 
             Frame::new()
-                .fill(p.canvas)
-                .stroke(Stroke::new(1.0_f32, p.border_strong))
-                .corner_radius(CornerRadius::same(24))
+                .fill(p.surface_subtle)
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    Color32::from_rgba_unmultiplied(
+                        p.border_strong.r(),
+                        p.border_strong.g(),
+                        p.border_strong.b(),
+                        65,
+                    ),
+                ))
+                .corner_radius(CornerRadius {
+                    nw: 28,
+                    ne: 28,
+                    sw: 0,
+                    se: 0,
+                })
                 .shadow(p.toast_shadow)
                 .inner_margin(Margin::symmetric(16, 10))
                 .show(ui, |ui| {
@@ -209,14 +222,14 @@ fn render_collapsed_controls(
     let is_running = !serial.is_empty() && app.is_device_mirroring(&serial);
     let fps = app.live_fps.get(&serial).copied();
 
-    // 1. 3-way Segmented Mode Switch
+    // 1. M3 Pill Segmented Mode Switch
     let seg_w = ui.available_width();
-    let (seg_rect, _) = ui.allocate_exact_size(Vec2::new(seg_w, 38.0), Sense::hover());
+    let (seg_rect, _) = ui.allocate_exact_size(Vec2::new(seg_w, 40.0), Sense::hover());
     ui.painter().rect(
         seg_rect,
-        CornerRadius::same(12),
+        CornerRadius::same(20),
         p.surface,
-        Stroke::new(1.0_f32, p.border),
+        Stroke::new(1.0_f32, p.border_strong),
         StrokeKind::Inside,
     );
     let modes = [
@@ -224,29 +237,57 @@ fn render_collapsed_controls(
         (LaunchMode::VirtualDisplay, t(lang, "虚拟屏", "Virtual")),
         (LaunchMode::Camera, t(lang, "摄像头", "Camera")),
     ];
-    let item_w = (seg_rect.width() - 6.0) / 3.0;
+    let item_w = (seg_rect.width() - 8.0) / 3.0;
     let mut next_mode = None;
     for (idx, (mode, label)) in modes.iter().enumerate() {
         let r = Rect::from_min_size(
-            Pos2::new(seg_rect.left() + 3.0 + idx as f32 * item_w, seg_rect.top() + 3.0),
-            Vec2::new(item_w, seg_rect.height() - 6.0),
+            Pos2::new(seg_rect.left() + 4.0 + idx as f32 * item_w, seg_rect.top() + 4.0),
+            Vec2::new(item_w, seg_rect.height() - 8.0),
         );
         let resp = ui.interact(r, ui.id().with(("seg_mode", idx)), Sense::click());
         let active = app.config.launch_mode == *mode;
         if active {
             ui.painter()
-                .rect_filled(r, CornerRadius::same(9), p.surface_elevated);
+                .rect_filled(r, CornerRadius::same(16), p.accent_soft);
         } else if resp.hovered() {
             ui.painter()
-                .rect_filled(r, CornerRadius::same(9), p.surface_hover);
+                .rect_filled(r, CornerRadius::same(16), p.surface_elevated);
         }
-        ui.painter().text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            *label,
-            FontId::proportional(13.0),
-            if active { p.text_primary } else { p.text_secondary },
-        );
+        let text_col = if active && !p.is_dark {
+            Color32::from_rgb(0x1E, 0x31, 0x52)
+        } else if active {
+            p.text_primary
+        } else {
+            p.text_secondary
+        };
+        if active {
+            let galley = ui
+                .painter()
+                .layout_no_wrap((*label).to_string(), FontId::proportional(13.0), text_col);
+            let total_w = 13.0 + 4.0 + galley.size().x;
+            let sx = r.center().x - total_w * 0.5;
+            draw_icon(
+                ui.painter(),
+                Rect::from_center_size(Pos2::new(sx + 6.5, r.center().y), Vec2::splat(13.0)),
+                Icon::Check,
+                text_col,
+            );
+            ui.painter().text(
+                Pos2::new(sx + 17.0, r.center().y),
+                Align2::LEFT_CENTER,
+                *label,
+                FontId::proportional(13.0),
+                text_col,
+            );
+        } else {
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                *label,
+                FontId::proportional(13.0),
+                text_col,
+            );
+        }
         if resp.hovered() {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -261,11 +302,11 @@ fn render_collapsed_controls(
 
     ui.add_space(10.0);
 
-    // 2. Primary CTA Row: [▶ 启动投屏 / ■ 停止 · 120 FPS] + [⚙ 设置] + [📁 文件]
+    // 2. Primary CTA Row: [▶ 启动投屏 / ■ 停止 · 120 FPS] + [📁 文件]
     let row_w = ui.available_width();
-    let btn_h = 44.0_f32;
-    let icon_btn_w = 44.0_f32;
-    let primary_w = (row_w - icon_btn_w * 2.0 - 16.0).max(120.0);
+    let btn_h = 46.0_f32;
+    let icon_btn_w = 46.0_f32;
+    let primary_w = (row_w - icon_btn_w - 8.0).max(140.0);
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -297,7 +338,7 @@ fn render_collapsed_controls(
                 _ => t(lang, "启动投屏", "Start Mirror").to_string(),
             };
             let bg_c = if !is_online {
-                p.surface_subtle
+                p.surface_hover
             } else if presp.hovered() {
                 p.accent_hover
             } else {
@@ -317,7 +358,7 @@ fn render_collapsed_controls(
         };
         ui.painter().rect(
             pr,
-            CornerRadius::same(13),
+            CornerRadius::same(23),
             bg,
             Stroke::new(1.0_f32, border),
             StrokeKind::Inside,
@@ -353,34 +394,26 @@ fn render_collapsed_controls(
             }
         }
 
-        if square_action_btn(
-            ui,
-            p,
-            icon_btn_w,
-            btn_h,
-            Icon::AndroidGear,
-            app.settings_open,
-            t(lang, "投屏设置", "Desk Settings"),
-        )
-        .clicked()
-        {
-            if app.settings_open {
-                app.close_settings();
-            } else {
-                app.open_settings();
-            }
-        }
-
-        if square_action_btn(
-            ui,
-            p,
-            icon_btn_w,
-            btn_h,
+        // Circular Folder Action Button (rounded-full)
+        let (fr, fresp) = ui.allocate_exact_size(Vec2::new(icon_btn_w, btn_h), Sense::click());
+        let fbg = if fresp.hovered() {
+            p.accent_soft
+        } else {
+            p.surface_hover
+        };
+        ui.painter().circle_filled(fr.center(), btn_h * 0.5, fbg);
+        draw_icon(
+            ui.painter(),
+            Rect::from_center_size(fr.center(), Vec2::splat(19.0)),
             Icon::Folder,
-            false,
-            t(lang, "文件管理", "File Manager"),
-        )
-        .clicked()
+            p.text_primary,
+        );
+        if fresp.hovered() {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if fresp
+            .on_hover_text(t(lang, "文件管理", "File Manager"))
+            .clicked()
         {
             app.switch_tab(ActiveTab::Files);
         }
@@ -393,6 +426,7 @@ fn render_collapsed_controls(
     render_favorites_only_row(app, ctx, ui, p, &serial, is_online, cell_w);
 }
 
+#[allow(dead_code)]
 fn square_action_btn(
     ui: &mut egui::Ui,
     p: &Palette,

@@ -41,7 +41,7 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
     let bg = if p.is_dark {
         Color32::from_rgba_unmultiplied(0x11, 0x13, 0x18, alpha)
     } else {
-        Color32::from_rgba_unmultiplied(0xFA, 0xFA, 0xFC, alpha)
+        Color32::from_rgba_unmultiplied(0xF3, 0xF3, 0xFA, alpha)
     };
 
     let area_rect = Rect::from_min_size(
@@ -124,7 +124,7 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
     let _ = lang;
 }
 
-/// Native Android 15 Pixel Settings Root Screen (Large Title + Pill Search + 6 Material Categories).
+/// M3 Expressive Grouped Tonal Cards Settings Root Screen (`设置方案二`).
 fn render_android_root_page(
     app: &mut ScrcpyDeskApp,
     ui: &mut Ui,
@@ -132,23 +132,24 @@ fn render_android_root_page(
     viewport_h: f32,
 ) -> bool {
     let lang = app.config.language;
-    let mut changed = false;
+    let changed = false;
 
     Frame::new()
         .inner_margin(Margin {
-            left: 18,
-            right: 18,
-            top: 12,
+            left: 16,
+            right: 16,
+            top: 10,
             bottom: 30,
         })
         .show(ui, |ui| {
-            // Top Native Android Back Arrow Row
+            // Single-row M3 Expressive Top App Bar: [←] [投屏设置]
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 let (back_r, back_resp) =
-                    ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+                    ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
                 if back_resp.hovered() {
                     ui.painter()
-                        .circle_filled(back_r.center(), 18.0, p.surface_hover);
+                        .circle_filled(back_r.center(), 20.0, p.surface_hover);
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 draw_icon(
@@ -160,41 +161,43 @@ fn render_android_root_page(
                 if back_resp.clicked() {
                     app.close_settings();
                 }
+
+                ui.label(
+                    RichText::new(t(lang, "投屏设置", "Desk Settings"))
+                        .size(22.0)
+                        .strong()
+                        .color(p.text_primary),
+                );
             });
 
-            ui.add_space(6.0);
+            ui.add_space(10.0);
 
-            // Large Bold Pixel Android 15 Title — distinct from the Android phone's own "设置"!
-            ui.label(
-                RichText::new(t(lang, "投屏设置", "Desk Settings"))
-                    .size(30.0)
-                    .strong()
-                    .color(p.text_primary),
-            );
-
-            ui.add_space(12.0);
-
-            // Native Android 15 Rounded Pill Search Bar
-            let search_bg = if p.is_dark {
-                Color32::from_rgb(0x1E, 0x22, 0x2B)
-            } else {
-                Color32::from_rgb(0xEB, 0xEE, 0xF5)
-            };
+            // Pure white pill Search Bar (`搜索投屏设置...`)
             Frame::new()
-                .fill(search_bg)
+                .fill(p.surface)
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    Color32::from_rgba_unmultiplied(
+                        p.border_strong.r(),
+                        p.border_strong.g(),
+                        p.border_strong.b(),
+                        55,
+                    ),
+                ))
                 .corner_radius(CornerRadius::same(22))
-                .inner_margin(Margin::symmetric(14, 9))
+                .shadow(p.card_shadow)
+                .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let (ic_r, _) =
-                            ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                        draw_icon(ui.painter(), ic_r, Icon::Search, p.text_muted);
-                        ui.add_space(6.0);
+                            ui.allocate_exact_size(Vec2::splat(17.0), Sense::hover());
+                        draw_icon(ui.painter(), ic_r, Icon::Search, p.text_secondary);
+                        ui.add_space(8.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut app.settings_search)
                                 .frame(false)
-                                .desired_width((ui.available_width() - 24.0).max(120.0))
-                                .hint_text(t(lang, "搜索投屏设置…", "Search desk settings…")),
+                                .desired_width((ui.available_width() - 28.0).max(120.0))
+                                .hint_text(t(lang, "搜索投屏设置...", "Search desk settings...")),
                         );
                         if !app.settings_search.is_empty() {
                             let (clr_r, clr_resp) =
@@ -207,9 +210,9 @@ fn render_android_root_page(
                     });
                 });
 
-            ui.add_space(12.0);
+            ui.add_space(14.0);
 
-            // Live dynamic summaries for each native Android category
+            // Live dynamic summaries for each category
             let vd_sub = format!(
                 "{}×{} · {} DPI · {}",
                 app.config.virtual_display.default_width,
@@ -243,54 +246,76 @@ fn render_android_root_page(
                 app.config.camera.fps
             );
 
-            let categories: [(usize, Color32, Icon, &str, String, &str); 6] = [
+            let badge_bg = p.accent_soft;
+            let badge_fg = if p.is_dark {
+                Color32::from_rgb(0xA5, 0xB5, 0xD7)
+            } else {
+                Color32::from_rgb(0x50, 0x5F, 0x7D)
+            };
+            let neutral_bg = p.surface_elevated;
+            let neutral_fg = p.text_secondary;
+
+            // (group_id, idx, circle_bg, icon_fg, icon, title, subtitle, keywords)
+            let categories: [(usize, usize, Color32, Color32, Icon, &str, String, &str); 6] = [
                 (
                     0,
-                    Color32::from_rgb(0x1A, 0x73, 0xE8),
+                    0,
+                    badge_bg,
+                    badge_fg,
                     Icon::AndroidGear,
                     t(lang, "常规与连接", "General & Connection"),
                     t(lang, "语言、无线 ADB、托盘与通知转发", "Language, Wi-Fi ADB, tray & notifications").to_string(),
                     "general language theme tray wifi notification 常规 语言 主题 托盘 无线 通知",
                 ),
                 (
+                    0,
                     1,
-                    Color32::from_rgb(0x4F, 0x46, 0xE5),
+                    badge_bg,
+                    badge_fg,
                     Icon::AndroidCast,
                     t(lang, "虚拟显示器", "Virtual Display"),
                     vd_sub,
                     "virtual display resolution dpi flex letterbox override 虚拟 分辨率 缩放 专属",
                 ),
                 (
+                    1,
                     2,
-                    Color32::from_rgb(0x0D, 0x94, 0x88),
+                    badge_bg,
+                    badge_fg,
                     Icon::AndroidTune,
                     t(lang, "画质与帧率", "Video & Frame Rate"),
                     video_sub,
                     "video bitrate fps codec h264 h265 av1 画质 码率 帧率 编码",
                 ),
                 (
+                    1,
                     3,
-                    Color32::from_rgb(0xEA, 0x58, 0x0C),
+                    badge_bg,
+                    badge_fg,
                     Icon::AndroidVolume,
                     t(lang, "声音与控制", "Sound & Controls"),
                     audio_sub.to_string(),
                     "audio sound top fps sleep 音频 声音 置顶 休眠 帧率",
                 ),
                 (
+                    1,
                     4,
-                    Color32::from_rgb(0x7C, 0x3A, 0xED),
+                    badge_bg,
+                    badge_fg,
                     Icon::Camera,
                     t(lang, "摄像头投屏", "Camera Streaming"),
                     cam_sub,
                     "camera front back mic 摄像头 镜头 麦克风",
                 ),
                 (
+                    2,
                     5,
-                    Color32::from_rgb(0x5F, 0x63, 0x68),
+                    neutral_bg,
+                    neutral_fg,
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · Scrcpy Desk v0.0.8",
+                        "{} · v0.0.8",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -298,27 +323,62 @@ fn render_android_root_page(
             ];
 
             let q = app.settings_search.trim().to_ascii_lowercase();
-            let scroll_max_h = (viewport_h - 196.0).max(240.0);
+            let scroll_max_h = (viewport_h - 154.0).max(240.0);
 
             egui::ScrollArea::vertical()
-                .id_salt("android_settings_root_scroll_v8")
+                .id_salt("android_settings_root_scroll_v9")
                 .max_height(scroll_max_h)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let mut matched_any = false;
-                    for (idx, circle_col, icon, title, subtitle, keywords) in &categories {
-                        if !q.is_empty()
-                            && !title.to_ascii_lowercase().contains(&q)
-                            && !subtitle.to_ascii_lowercase().contains(&q)
-                            && !keywords.contains(&q)
-                        {
+
+                    for group_id in 0..=2usize {
+                        let group_items: Vec<_> = categories
+                            .iter()
+                            .filter(|(gid, _, _, _, _, title, subtitle, keywords)| {
+                                *gid == group_id
+                                    && (q.is_empty()
+                                        || title.to_ascii_lowercase().contains(&q)
+                                        || subtitle.to_ascii_lowercase().contains(&q)
+                                        || keywords.contains(&q))
+                            })
+                            .collect();
+
+                        if group_items.is_empty() {
                             continue;
                         }
                         matched_any = true;
-                        if render_android_category_row(ui, p, *circle_col, *icon, title, subtitle) {
-                            app.settings_subpage = Some(*idx);
-                            app.settings_subpage_anim = 0.0;
-                        }
+
+                        Frame::new()
+                            .fill(p.surface)
+                            .corner_radius(CornerRadius::same(24))
+                            .inner_margin(Margin::symmetric(0, 2))
+                            .show(ui, |ui| {
+                                let card_w = ui.available_width();
+                                ui.set_width(card_w);
+                                for (i, (_, idx, c_bg, c_fg, icon, title, subtitle, _)) in
+                                    group_items.iter().enumerate()
+                                {
+                                    if i > 0 {
+                                        let (sep_r, _) = ui.allocate_exact_size(
+                                            Vec2::new(card_w, 1.0),
+                                            Sense::hover(),
+                                        );
+                                        ui.painter().line_segment(
+                                            [sep_r.left_center(), sep_r.right_center()],
+                                            Stroke::new(1.0_f32, p.surface_elevated),
+                                        );
+                                    }
+                                    if render_android_category_row(
+                                        ui, p, *c_bg, *c_fg, *icon, title, subtitle,
+                                    ) {
+                                        app.settings_subpage = Some(*idx);
+                                        app.settings_subpage_anim = 0.0;
+                                    }
+                                }
+                            });
+
+                        ui.add_space(14.0);
                     }
 
                     if !matched_any {
@@ -331,38 +391,6 @@ fn render_android_root_page(
                             );
                         });
                     }
-
-                    // Bottom Quick Toggles (Android 15 convenience strip when not searching)
-                    if q.is_empty() {
-                        ui.add_space(10.0);
-                        let sep_r = ui
-                            .allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover())
-                            .0;
-                        ui.painter().line_segment(
-                            [Pos2::new(sep_r.left() + 8.0, sep_r.center().y), Pos2::new(sep_r.right() - 8.0, sep_r.center().y)],
-                            Stroke::new(1.0_f32, p.border),
-                        );
-                        ui.add_space(10.0);
-                        ui.label(
-                            RichText::new(t(lang, "快捷开关", "Quick Toggles"))
-                                .size(11.5)
-                                .strong()
-                                .color(p.text_muted),
-                        );
-                        ui.add_space(6.0);
-                        changed |= render_compact_quick_toggle(
-                            ui,
-                            p,
-                            t(lang, "有线接入自动转无线", "Auto Wi-Fi on USB"),
-                            &mut app.config.auto_wifi_on_usb,
-                        );
-                        changed |= render_compact_quick_toggle(
-                            ui,
-                            p,
-                            t(lang, "转发手机通知到桌面", "Phone Notification Bridge"),
-                            &mut app.config.notifications_enabled,
-                        );
-                    }
                 });
         });
 
@@ -372,34 +400,35 @@ fn render_android_root_page(
 fn render_android_category_row(
     ui: &mut Ui,
     p: &Palette,
-    circle_col: Color32,
+    circle_bg: Color32,
+    icon_fg: Color32,
     icon: Icon,
     title: &str,
     subtitle: &str,
 ) -> bool {
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 64.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 68.0), Sense::click());
 
     if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(16), p.surface_hover);
+            .rect_filled(rect, CornerRadius::same(14), p.surface_subtle);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    // Native Android Material circular icon badge (40px diameter)
-    let icon_center = Pos2::new(rect.left() + 26.0, rect.center().y);
-    ui.painter().circle_filled(icon_center, 20.0, circle_col);
+    // M3 Expressive circular icon badge (40px diameter)
+    let icon_center = Pos2::new(rect.left() + 34.0, rect.center().y);
+    ui.painter().circle_filled(icon_center, 20.0, circle_bg);
     draw_icon(
         ui.painter(),
-        Rect::from_center_size(icon_center, Vec2::splat(20.0)),
+        Rect::from_center_size(icon_center, Vec2::splat(19.0)),
         icon,
-        Color32::WHITE,
+        icon_fg,
     );
 
-    // Title + muted subtitle
-    let text_x = rect.left() + 58.0;
+    // Title + muted subtitle (no right-side disclosure chevron per M3 Expressive spec)
+    let text_x = rect.left() + 68.0;
     ui.painter().text(
-        Pos2::new(text_x, rect.center().y - 9.0),
+        Pos2::new(text_x, rect.center().y - 9.5),
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(15.0),
@@ -409,20 +438,14 @@ fn render_android_category_row(
         Pos2::new(text_x, rect.center().y + 10.5),
         Align2::LEFT_CENTER,
         subtitle,
-        FontId::proportional(11.8),
-        p.text_muted,
+        FontId::proportional(12.0),
+        p.text_secondary,
     );
-
-    // Right disclosure chevron
-    let chev_rect = Rect::from_center_size(
-        Pos2::new(rect.right() - 16.0, rect.center().y),
-        Vec2::splat(16.0),
-    );
-    draw_icon(ui.painter(), chev_rect, Icon::ChevronRight, p.text_muted);
 
     resp.clicked()
 }
 
+#[allow(dead_code)]
 fn render_compact_quick_toggle(
     ui: &mut Ui,
     p: &Palette,

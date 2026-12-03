@@ -194,17 +194,22 @@ pub fn studio_text_edit(
     )
 }
 
-/// Sleek, Light/Dark theme-adapted Fluent context menu container (Level 3 elevated surface).
+/// Material 3 standard elevated popup menu container.
 pub fn fluent_menu_frame(p: &Palette) -> Frame {
     Frame::new()
         .fill(p.surface_elevated)
-        .stroke(Stroke::new(1.0_f32, p.border_strong))
-        .corner_radius(CornerRadius::same(13))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(
+            p.border_strong.r(),
+            p.border_strong.g(),
+            p.border_strong.b(),
+            100,
+        )))
+        .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::same(6))
         .shadow(p.toast_shadow)
 }
 
-/// Crisp hoverable row inside a Fluent context menu with optional icon and right-aligned shortcut hint.
+/// Crisp hoverable row inside a Material 3 popup menu with optional icon and right-aligned hint.
 pub fn fluent_menu_item(
     ui: &mut Ui,
     p: &Palette,
@@ -215,7 +220,21 @@ pub fn fluent_menu_item(
     accent: bool,
     danger: bool,
 ) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 31.0), Sense::click());
+    fluent_menu_item_tinted(ui, p, width, icon, None, label, hint, accent, danger)
+}
+
+pub fn fluent_menu_item_tinted(
+    ui: &mut Ui,
+    p: &Palette,
+    width: f32,
+    icon: Option<Icon>,
+    icon_tint: Option<Color32>,
+    label: &str,
+    hint: &str,
+    accent: bool,
+    danger: bool,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
     let hovered = resp.hovered();
 
     let (bg, fg, hint_fg) = if danger {
@@ -228,10 +247,10 @@ pub fn fluent_menu_item(
         if hovered {
             (p.accent, p.accent_btn_ink, p.accent_btn_ink)
         } else {
-            (p.accent_soft, p.accent_text, p.accent_text)
+            (p.accent_soft, p.text_primary, p.text_secondary)
         }
     } else if hovered {
-        (p.accent_soft, p.accent_text, p.accent_text)
+        (p.accent_soft, p.text_primary, p.text_secondary)
     } else {
         (Color32::TRANSPARENT, p.text_primary, p.text_muted)
     };
@@ -241,13 +260,18 @@ pub fn fluent_menu_item(
         if bg != Color32::TRANSPARENT {
             painter.rect_filled(rect, CornerRadius::same(8), bg);
         }
-        let mut x = rect.left() + 10.0;
+        let mut x = rect.left() + 12.0;
         if let Some(ic) = icon {
-            let ic_rect = Rect::from_center_size(Pos2::new(x + 7.0, rect.center().y), Vec2::splat(14.0));
-            draw_icon(painter, ic_rect, ic, fg);
-            x += 22.0;
+            let ic_rect = Rect::from_center_size(Pos2::new(x + 8.0, rect.center().y), Vec2::splat(16.0));
+            let ic_col = if danger || hovered {
+                fg
+            } else {
+                icon_tint.unwrap_or(p.text_secondary)
+            };
+            draw_icon(painter, ic_rect, ic, ic_col);
+            x += 26.0;
         }
-        let font = FontId::proportional(12.5);
+        let font = FontId::proportional(13.5);
         let galley = painter.layout_no_wrap(label.to_string(), font, fg);
         painter.galley(Pos2::new(x, rect.center().y - galley.size().y * 0.5), galley, fg);
 
