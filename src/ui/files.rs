@@ -15,10 +15,7 @@ use crate::ui::widgets::{studio_button, ButtonVariant};
 pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     let lang = app.config.language;
     let screen = ctx.screen_rect();
-    let sheet_rect = Rect::from_min_max(
-        Pos2::new(screen.left() + 10.0, screen.top() + 62.0),
-        Pos2::new(screen.right() - 10.0, screen.bottom() - 10.0),
-    );
+    let sheet_rect = screen;
 
     let selected = app.selected_device().cloned();
     let is_online = selected
@@ -26,7 +23,12 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
         .is_some_and(|d| d.state == DeviceState::Online);
     let serial = selected.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
 
-    // Keyboard shortcuts: F2 Rename / Delete selected entry
+    // Keyboard shortcuts: Esc back / F2 Rename / Delete selected entry
+    let mut close_sheet = ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        && app.fm_renaming.is_none()
+        && !app.fm_show_new_folder
+        && app.file_context_menu.is_none();
+
     if app.fm_renaming.is_none() && !app.fm_show_new_folder {
         if let Some(sel_path) = app.fm_selected_path.clone() {
             if let Some(entry) = app.fm_entries.iter().find(|e| e.full_path == sel_path).cloned() {
@@ -39,7 +41,6 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
         }
     }
 
-    let mut close_sheet = false;
     let mut nav_dir: Option<String> = None;
     let mut open_entry: Option<RemoteFileEntry> = None;
     let mut install_apk: Option<RemoteFileEntry> = None;
@@ -49,6 +50,12 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
     let mut batch_download = false;
     let mut batch_delete = false;
 
+    let full_bg = if p.is_dark {
+        Color32::from_rgb(0x11, 0x13, 0x18)
+    } else {
+        Color32::from_rgb(0xF3, 0xF3, 0xFA)
+    };
+
     egui::Area::new(egui::Id::new("files_sheet_v6"))
         .order(Order::Middle)
         .fixed_pos(sheet_rect.min)
@@ -57,45 +64,39 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
             ui.set_max_size(sheet_rect.size());
 
             Frame::new()
-                .fill(p.canvas)
-                .stroke(Stroke::new(1.0_f32, p.border_strong))
-                .corner_radius(CornerRadius::same(24))
-                .shadow(p.toast_shadow)
-                .inner_margin(Margin::symmetric(14, 10))
+                .fill(full_bg)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::ZERO)
+                .inner_margin(Margin {
+                    left: 16,
+                    right: 16,
+                    top: 10,
+                    bottom: 26,
+                })
                 .show(ui, |ui| {
-                    let inner = sheet_rect.size() - Vec2::new(28.0, 20.0);
+                    let inner = sheet_rect.size() - Vec2::new(32.0, 36.0);
                     ui.set_min_size(inner);
                     ui.set_max_size(inner);
 
-                    // 1. Drag Handle
-                    let (hr, hresp) =
-                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 14.0), Sense::click_and_drag());
-                    ui.painter().rect_filled(
-                        Rect::from_center_size(hr.center(), Vec2::new(38.0, 4.0)),
-                        CornerRadius::same(2),
-                        p.border_strong,
-                    );
-                    if hresp.clicked() || (hresp.dragged() && hresp.drag_delta().y > 10.0) {
-                        close_sheet = true;
-                    }
-
-                    // 2. Header Row: [<] 文件管理   [⊞/≡] [↻]
+                    // 1. Full-Window Top App Bar: [←] 文件管理   [⊞/≡] [↻]
                     ui.horizontal(|ui| {
-                        let (br, bresp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                        let (br, bresp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
                         if bresp.hovered() {
                             ui.painter()
-                                .rect_filled(br, CornerRadius::same(8), p.surface_hover);
+                                .circle_filled(br.center(), 20.0, p.surface_hover);
                             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                         draw_icon(
                             ui.painter(),
-                            Rect::from_center_size(br.center(), Vec2::splat(16.0)),
-                            Icon::Back,
+                            Rect::from_center_size(br.center(), Vec2::splat(20.0)),
+                            Icon::ArrowBack,
                             p.text_primary,
                         );
                         if bresp.clicked() {
                             close_sheet = true;
                         }
+
+                        ui.add_space(4.0);
 
                         if app.fm_multi_select {
                             ui.label(
@@ -104,14 +105,14 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                                     t(lang, "已选择", "Selected"),
                                     app.fm_selected_paths.len()
                                 ))
-                                .size(15.0)
+                                .size(20.0)
                                 .strong()
                                 .color(p.text_primary),
                             );
                         } else {
                             ui.label(
                                 RichText::new(t(lang, "文件管理", "File Manager"))
-                                    .size(15.0)
+                                    .size(20.0)
                                     .strong()
                                     .color(p.text_primary),
                             );
@@ -574,6 +575,36 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                             }
                         }
                     });
+
+                    // Bottom Native Android Gesture Home Indicator Pill
+                    let pill_area = Rect::from_min_max(
+                        Pos2::new(sheet_rect.left(), sheet_rect.bottom() - 26.0),
+                        sheet_rect.max,
+                    );
+                    let pill_resp = ui.interact(
+                        pill_area,
+                        egui::Id::new("android_files_home_pill"),
+                        Sense::click(),
+                    );
+                    let pill_col = if pill_resp.hovered() {
+                        p.text_secondary
+                    } else if p.is_dark {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 95)
+                    } else {
+                        Color32::from_rgba_unmultiplied(20, 24, 34, 80)
+                    };
+                    let pill_rect = Rect::from_center_size(
+                        Pos2::new(pill_area.center().x, pill_area.center().y + 1.0),
+                        Vec2::new(112.0, 4.5),
+                    );
+                    ui.painter()
+                        .rect_filled(pill_rect, CornerRadius::same(3), pill_col);
+                    if pill_resp.hovered() {
+                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if pill_resp.clicked() {
+                        close_sheet = true;
+                    }
                 });
         });
 

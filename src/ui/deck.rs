@@ -31,9 +31,10 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
 
     if is_wide {
         // Large-screen Dual-Pane Workspace:
-        // Left Pane (356px): Top device/battery bar + open space + bottom controls
+        // Left Pane (356px): Top bar & live screenshot stay open above; frosted control deck at bottom
+        let ctrl_h = 236.0_f32;
         let left_rect = Rect::from_min_max(
-            Pos2::new(screen.left() + 16.0, screen.top() + 16.0),
+            Pos2::new(screen.left() + 16.0, (screen.bottom() - 16.0 - ctrl_h).max(screen.top() + 80.0)),
             Pos2::new(screen.left() + 372.0, screen.bottom() - 16.0),
         );
         egui::Area::new(egui::Id::new("wide_left_deck_v10"))
@@ -52,9 +53,6 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                         let inner_sz = left_rect.size() - Vec2::splat(32.0);
                         ui.set_min_size(inner_sz);
                         ui.set_max_size(inner_sz);
-                        // Push controls to bottom, leaving clean open space under top bar
-                        let spacer_h = (inner_sz.y - 216.0).max(60.0);
-                        ui.add_space(spacer_h);
                         render_collapsed_controls(app, ctx, ui, p);
                     });
             });
@@ -524,14 +522,14 @@ fn render_favorites_only_row(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
 
-        // 1. `文件管理` styled as an app tile, positioned to the LEFT of `投屏设置`
-        if draw_files_app_tile(ui, p, t(lang, "文件管理", "Files"), cell_w).clicked() {
-            open_files_app = true;
-        }
-
-        // 2. Native built-in `投屏设置` app tile
+        // 1. Native built-in `投屏设置` app tile
         if draw_settings_app_tile(ui, p, t(lang, "投屏设置", "Desk Settings"), cell_w).clicked() {
             open_settings_app = true;
+        }
+
+        // 2. `文件管理` styled as an app tile, positioned to the RIGHT of `投屏设置`
+        if draw_files_app_tile(ui, p, t(lang, "文件管理", "Files"), cell_w).clicked() {
+            open_files_app = true;
         }
 
         for fav in favs.iter().take(1) {
@@ -1159,8 +1157,13 @@ fn draw_files_app_tile(
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click());
     if resp.hovered() {
+        let hover_bg = if p.is_dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+        } else {
+            Color32::from_rgba_unmultiplied(15, 23, 42, 12)
+        };
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(12), p.surface_hover);
+            .rect_filled(rect, CornerRadius::same(14), hover_bg);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let icon_rect = Rect::from_center_size(
@@ -1213,8 +1216,13 @@ fn draw_settings_app_tile(
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click());
     if resp.hovered() {
+        let hover_bg = if p.is_dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+        } else {
+            Color32::from_rgba_unmultiplied(15, 23, 42, 12)
+        };
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(12), p.surface_hover);
+            .rect_filled(rect, CornerRadius::same(14), hover_bg);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let icon_rect = Rect::from_center_size(
@@ -1269,7 +1277,11 @@ fn draw_add_tile(ui: &mut egui::Ui, p: &Palette, label: &str, width: f32) -> egu
         box_rect,
         CornerRadius::same(13),
         if aresp.hovered() {
-            p.surface_hover
+            if p.is_dark {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+            } else {
+                Color32::from_rgba_unmultiplied(15, 23, 42, 12)
+            }
         } else {
             Color32::TRANSPARENT
         },
@@ -1310,8 +1322,13 @@ fn draw_app_tile(
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click_and_drag());
     if resp.hovered() {
+        let hover_bg = if p.is_dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+        } else {
+            Color32::from_rgba_unmultiplied(15, 23, 42, 12)
+        };
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(12), p.surface_hover);
+            .rect_filled(rect, CornerRadius::same(14), hover_bg);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 

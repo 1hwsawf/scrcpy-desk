@@ -519,26 +519,31 @@ fn render_android_subpage(
             });
 
             ui.add_space(8.0);
-            let scroll_max_h = (viewport_h - 102.0).max(260.0);
+            let scroll_max_h = (ui.available_height() - 12.0).max(200.0);
 
             egui::ScrollArea::vertical()
                 .id_salt(("android_settings_sub_scroll_v8", sub_idx))
                 .max_height(scroll_max_h)
                 .auto_shrink([false, false])
-                .show(ui, |ui| match sub_idx {
-                    0 => changed |= render_general_section(app, ui, p),
-                    1 => changed |= render_vd_section(app, ui, p),
-                    2 => changed |= render_video_section(app, ui, p),
-                    3 => changed |= render_audio_controls_section(app, ui, p),
-                    4 => changed |= render_camera_section(app, ui, p),
-                    _ => {
-                        changed |= render_logs_env_section(app, ui, p);
-                        ui.add_space(12.0);
-                        render_about_section(app, ui, p);
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    match sub_idx {
+                        0 => changed |= render_general_section(app, ui, p),
+                        1 => changed |= render_vd_section(app, ui, p),
+                        2 => changed |= render_video_section(app, ui, p),
+                        3 => changed |= render_audio_controls_section(app, ui, p),
+                        4 => changed |= render_camera_section(app, ui, p),
+                        _ => {
+                            changed |= render_logs_env_section(app, ui, p);
+                            ui.add_space(12.0);
+                            render_about_section(app, ui, p);
+                        }
                     }
+                    ui.add_space(28.0);
                 });
         });
 
+    let _ = viewport_h;
     changed
 }
 

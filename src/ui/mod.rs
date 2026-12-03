@@ -142,41 +142,41 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
     if let Some(tex) = preview_tex {
         let ts = tex.size_vec2();
         if ts.x > 1.0 && ts.y > 1.0 {
-            if ts.x > ts.y {
-                // Landscape phone screenshot -> strict Aspect-Fit centered in upper visible stage
-                let stage = Rect::from_min_max(
-                    Pos2::new(rect.left() + 14.0, rect.top() + 62.0),
-                    Pos2::new(rect.right() - 14.0, (rect.bottom() - 256.0).max(rect.top() + 200.0)),
-                );
-                let scale = (stage.width() / ts.x).min(stage.height() / ts.y);
-                let draw_size = Vec2::new(ts.x * scale, ts.y * scale);
-                let draw_rect = Rect::from_center_size(stage.center(), draw_size);
-                painter.rect(
-                    draw_rect.expand(2.0),
-                    CornerRadius::same(14),
-                    Color32::from_rgba_unmultiplied(0, 0, 0, 90),
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 45)),
-                    StrokeKind::Outside,
-                );
-                painter.image(
-                    tex.id(),
-                    draw_rect,
-                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+            let stage = if rect.width() >= 680.0 {
+                // Wide mode: center inside Left Control Pane's open stage above controls
+                Rect::from_min_max(
+                    Pos2::new(rect.left() + 34.0, rect.top() + 80.0),
+                    Pos2::new(rect.left() + 354.0, (rect.bottom() - 242.0).max(rect.top() + 200.0)),
+                )
             } else {
-                // Portrait phone screenshot -> proportional cover without stretching
-                let scale = (rect.width() / ts.x).max(rect.height() / ts.y);
-                let draw_w = ts.x * scale;
-                let draw_h = ts.y * scale;
-                let uv_w = (rect.width() / draw_w).clamp(0.0, 1.0);
-                let uv_h = (rect.height() / draw_h).clamp(0.0, 1.0);
-                let uv = Rect::from_min_max(
-                    Pos2::new((1.0 - uv_w) * 0.5, (1.0 - uv_h) * 0.5),
-                    Pos2::new(1.0 - (1.0 - uv_w) * 0.5, 1.0 - (1.0 - uv_h) * 0.5),
-                );
-                painter.image(tex.id(), rect, uv, Color32::WHITE);
-            }
+                // Portrait mode: center strictly between top bar and bottom sheet
+                Rect::from_min_max(
+                    Pos2::new(rect.left() + 20.0, rect.top() + 64.0),
+                    Pos2::new(rect.right() - 20.0, (rect.bottom() - 262.0).max(rect.top() + 200.0)),
+                )
+            };
+            let scale = (stage.width() / ts.x).min(stage.height() / ts.y);
+            let draw_size = Vec2::new(ts.x * scale, ts.y * scale);
+            let draw_rect = Rect::from_center_size(stage.center(), draw_size);
+
+            // Soft elevation shadow + subtle rounded frame around centered live screenshot
+            painter.rect_filled(
+                draw_rect.translate(Vec2::new(0.0, 4.0)).expand(2.0),
+                CornerRadius::same(18),
+                Color32::from_rgba_unmultiplied(15, 23, 42, 42),
+            );
+            painter.image(
+                tex.id(),
+                draw_rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            painter.rect_stroke(
+                draw_rect,
+                CornerRadius::same(14),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 110)),
+                StrokeKind::Inside,
+            );
         }
     }
 }
@@ -305,7 +305,12 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
                             Stroke::new(1.0_f32, glass_border),
                             StrokeKind::Inside,
                         );
-                        draw_ios_battery(ui.painter(), br.center(), lvl, dev.is_charging, glass_muted);
+                        let bat_outline = if p.is_dark {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 210)
+                        } else {
+                            Color32::from_rgba_unmultiplied(15, 23, 42, 175)
+                        };
+                        draw_ios_battery(ui.painter(), br.center(), lvl, dev.is_charging, bat_outline);
                         let tip = if dev.is_charging {
                             format!(
                                 "{} · {}% ({})",
