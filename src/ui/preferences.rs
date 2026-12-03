@@ -29,7 +29,7 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
         && (ctx.input(|i| i.key_pressed(egui::Key::Escape))
             || ctx.input(|i| i.pointer.secondary_clicked()))
     {
-        if app.settings_subpage.is_some() {
+        if app.settings_subpage.is_some() && !app.settings_direct_subpage {
             app.settings_subpage = None;
         } else {
             app.close_settings();
@@ -285,7 +285,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.0.18",
+                        "{} · v0.0.19",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -488,7 +488,11 @@ fn render_android_subpage(
                     p.text_primary,
                 );
                 if back_resp.clicked() {
-                    app.settings_subpage = None;
+                    if app.settings_direct_subpage {
+                        app.close_settings();
+                    } else {
+                        app.settings_subpage = None;
+                    }
                 }
                 ui.label(
                     RichText::new(title)
@@ -547,7 +551,7 @@ fn settings_card(ui: &mut Ui, p: &Palette, add_contents: impl FnOnce(&mut Settin
         .corner_radius(CornerRadius::same(24))
         .inner_margin(Margin::symmetric(16, 6))
         .show(ui, |ui| {
-            ui.set_width((ui.available_width() - 32.0).max(180.0));
+            ui.set_width(ui.available_width().max(180.0));
             let mut card = SettingsCard {
                 ui,
                 p,
@@ -1187,7 +1191,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
 
 fn render_about_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
     let lang = app.config.language;
-    section_title(ui, p, "Scrcpy Desk v0.0.18");
+    section_title(ui, p, "Scrcpy Desk v0.0.19");
     settings_card(ui, p, |card| {
         card.block(|ui| {
             ui.label(

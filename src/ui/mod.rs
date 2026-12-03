@@ -823,7 +823,17 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
 
     // 1. App Icon Context Menu
     if let Some((pos, serial, app_info)) = app.app_context_menu.clone() {
-        let clamped = smart_menu_pos(pos, mw + 16.0, 198.0, screen, slide_y);
+        let menu_w = 216.0_f32;
+        let menu_h = 186.0_f32;
+        // Prefer placing bubble right above the icon (like Pixel Launcher image_2.png); fall back below if near top
+        let place_above = pos.y - menu_h - 14.0 >= screen.top() + 12.0;
+        let clamped_x = pos.x.clamp(screen.left() + 12.0, (screen.right() - menu_w - 12.0).max(screen.left() + 12.0));
+        let clamped_y = if place_above {
+            pos.y - menu_h - 10.0 + slide_y
+        } else {
+            (pos.y + 10.0 + slide_y).min((screen.bottom() - menu_h - 12.0).max(screen.top() + 12.0))
+        };
+        let clamped = Pos2::new(clamped_x, clamped_y);
         let mut close = false;
         let is_pinned = app
             .config
@@ -832,140 +842,164 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
             .any(|a| a.package == app_info.package);
         let has_custom = app.config.app_overrides.contains_key(&app_info.package);
 
+        let bubble_bg = if p.is_dark {
+            Color32::from_rgb(0x28, 0x2C, 0x36)
+        } else {
+            Color32::from_rgb(0xEC, 0xEF, 0xF7)
+        };
+
         let area_resp = egui::Area::new(egui::Id::new("app_icon_ctx_menu_v7"))
             .order(Order::Foreground)
             .fixed_pos(clamped)
             .show(ctx, |ui| {
                 ui.multiply_opacity(ease.max(0.08));
-                fluent_menu_frame(p).show(ui, |ui| {
-                    ui.set_min_width(mw);
-                    // M3 App Menu Header with small rounded-sm icon badge + app name
-                    ui.horizontal(|ui| {
-                        ui.add_space(10.0);
-                        let (badge_r, _) =
-                            ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-                        if let Some(icon_tex) = app.app_icons.get(&app_info.package) {
-                            ui.painter().image(
-                                icon_tex.id(),
-                                badge_r,
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
+                let frame_resp = Frame::new()
+                    .fill(bubble_bg)
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        if p.is_dark {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
                         } else {
-                            ui.painter().rect_filled(
-                                badge_r,
-                                CornerRadius::same(7),
-                                p.accent_hover,
+                            Color32::from_rgba_unmultiplied(26, 28, 32, 18)
+                        },
+                    ))
+                    .corner_radius(CornerRadius::same(24))
+                    .shadow(p.toast_shadow)
+                    .inner_margin(Margin::symmetric(6, 8))
+                    .show(ui, |ui| {
+                        ui.set_min_width(menu_w - 12.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+
+                        let items: [(Icon, &str, bool); 4] = [
+                            (
+                                Icon::Monitor,
+                                t(lang, "虚拟显示器打开", "Open in Virtual Display"),
+                                false,
+                            ),
+                            (
+                                Icon::Sliders,
+                                if has_custom {
+                                    t(lang, "画面参数（已自定）", "Display Params (Custom)")
+                                } else {
+                                    t(lang, "自定义画面参数", "Display Params")
+                                },
+                                false,
+                            ),
+                            (
+                                Icon::Upload,
+                                t(lang, "添加到主屏幕", "Create Shortcut"),
+                                false,
+                            ),
+                            (
+                                Icon::Bookmark,
+                                if is_pinned {
+                                    t(lang, "移出常用应用", "Remove from Favorites")
+                                } else {
+                                    t(lang, "添加到常用应用", "Add to Favorites")
+                                },
+                                is_pinned,
+                            ),
+                        ];
+
+                        for (idx, (ic, lbl, active_tint)) in items.iter().enumerate() {
+                            let (r, resp) = ui.allocate_exact_size(
+                                Vec2::new(menu_w - 12.0, 40.0),
+                                Sense::click(),
                             );
+                            if resp.hovered() {
+                                ui.painter().rect_filled(
+                                    r,
+                                    CornerRadius::same(14),
+                                    if p.is_dark {
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+                                    } else {
+                                        Color32::from_rgba_unmultiplied(11, 87, 208, 20)
+                                    },
+                                );
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            let ic_col = if *active_tint { p.accent } else { p.text_primary };
                             draw_icon(
                                 ui.painter(),
-                                Rect::from_center_size(badge_r.center(), Vec2::splat(15.0)),
-                                Icon::Smartphone,
-                                Color32::WHITE,
+                                Rect::from_center_size(
+                                    Pos2::new(r.left() + 24.0, r.center().y),
+                                    Vec2::splat(18.0),
+                                ),
+                                *ic,
+                                ic_col,
                             );
+                            ui.painter().text(
+                                Pos2::new(r.left() + 48.0, r.center().y),
+                                Align2::LEFT_CENTER,
+                                *lbl,
+                                FontId::proportional(theme::type_scale::BODY),
+                                p.text_primary,
+                            );
+                            if resp.clicked() {
+                                match idx {
+                                    0 => {
+                                        app.start_app_session(
+                                            &serial,
+                                            LaunchMode::VirtualDisplay,
+                                            Some((&app_info.package, &app_info.name)),
+                                            false,
+                                        );
+                                    }
+                                    1 => {
+                                        let existing = app
+                                            .config
+                                            .app_overrides
+                                            .get(&app_info.package)
+                                            .cloned()
+                                            .unwrap_or_default();
+                                        app.editing_app_override = Some((
+                                            app_info.package.clone(),
+                                            app_info.name.clone(),
+                                            existing,
+                                        ));
+                                    }
+                                    2 => {
+                                        app.create_app_desktop_shortcut(&serial, &app_info);
+                                    }
+                                    _ => {
+                                        let added = app.config.toggle_pinned_tray_app(
+                                            &app_info.package,
+                                            &app_info.name,
+                                        );
+                                        app.save_config();
+                                        app.push_toast(
+                                            LogLevel::Info,
+                                            if added {
+                                                format!("已添加到常用应用：{}", app_info.name)
+                                            } else {
+                                                format!("已移出常用应用：{}", app_info.name)
+                                            },
+                                            None,
+                                        );
+                                    }
+                                }
+                                close = true;
+                            }
                         }
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new(&app_info.name)
-                                .size(13.5)
-                                .strong()
-                                .color(p.text_primary),
-                        );
                     });
-                    fluent_menu_separator(ui, p, mw);
 
-                    if fluent_menu_item_tinted(
-                        ui,
-                        p,
-                        mw,
-                        Some(Icon::Monitor),
-                        Some(p.accent),
-                        t(lang, "虚拟显示器打开", "Open in Virtual Display"),
-                        "",
-                        false,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        app.start_app_session(
-                            &serial,
-                            LaunchMode::VirtualDisplay,
-                            Some((&app_info.package, &app_info.name)),
-                            false,
-                        );
-                        close = true;
-                    }
-                    if fluent_menu_item(
-                        ui,
-                        p,
-                        mw,
-                        Some(Icon::Sliders),
-                        t(lang, "自定义画面参数", "Customize display params"),
-                        if has_custom { "已自定" } else { "" },
-                        false,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        let existing = app
-                            .config
-                            .app_overrides
-                            .get(&app_info.package)
-                            .cloned()
-                            .unwrap_or_default();
-                        app.editing_app_override =
-                            Some((app_info.package.clone(), app_info.name.clone(), existing));
-                        close = true;
-                    }
-                    if fluent_menu_item(
-                        ui,
-                        p,
-                        mw,
-                        Some(Icon::Upload),
-                        t(lang, "创建桌面快捷方式", "Create desktop shortcut"),
-                        "",
-                        false,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        app.create_app_desktop_shortcut(&serial, &app_info);
-                        close = true;
-                    }
-                    fluent_menu_separator(ui, p, mw);
-                    let pin_label = if is_pinned {
-                        t(lang, "移出常用应用", "Unpin from favorites")
-                    } else {
-                        t(lang, "添加到常用应用", "Pin to favorites")
-                    };
-                    if fluent_menu_item(
-                        ui,
-                        p,
-                        mw,
-                        Some(Icon::Bookmark),
-                        pin_label,
-                        "",
-                        false,
-                        is_pinned,
-                    )
-                        .clicked()
-                    {
-                        let added = app
-                            .config
-                            .toggle_pinned_tray_app(&app_info.package, &app_info.name);
-                        app.save_config();
-                        app.push_toast(
-                            LogLevel::Info,
-                            if added {
-                                format!("已添加到常用应用：{}", app_info.name)
-                            } else {
-                                format!("已移出常用应用：{}", app_info.name)
-                            },
-                            None,
-                        );
-                        close = true;
-                    }
-                });
+                // Speech-bubble pointer triangle matching Pixel Launcher (image_2.png)
+                let br = frame_resp.response.rect;
+                let tip_x = pos.x.clamp(br.left() + 26.0, br.right() - 26.0);
+                let tri = if place_above {
+                    vec![
+                        Pos2::new(tip_x - 7.0, br.bottom() - 1.0),
+                        Pos2::new(tip_x + 7.0, br.bottom() - 1.0),
+                        Pos2::new(tip_x, br.bottom() + 7.0),
+                    ]
+                } else {
+                    vec![
+                        Pos2::new(tip_x - 7.0, br.top() + 1.0),
+                        Pos2::new(tip_x + 7.0, br.top() + 1.0),
+                        Pos2::new(tip_x, br.top() - 7.0),
+                    ]
+                };
+                ui.painter().add(Shape::convex_polygon(tri, bubble_bg, Stroke::NONE));
             });
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {

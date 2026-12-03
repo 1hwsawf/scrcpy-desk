@@ -539,6 +539,7 @@ fn render_collapsed_controls(
         };
         app.open_settings();
         app.settings_subpage = Some(target_sub);
+        app.settings_direct_subpage = true;
         app.settings_subpage_anim = 0.0;
     }
 
@@ -611,23 +612,11 @@ fn render_favorites_only_row(
     let mut launch_app: Option<(String, String)> = None;
     let mut open_ctx: Option<(Pos2, AndroidAppInfo)> = None;
     let mut open_manage = false;
-    let mut open_settings_app = false;
-    let mut open_files_app = false;
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
 
-        // 1. Native built-in `投屏设置` app tile
-        if draw_settings_app_tile(ui, p, t(lang, "投屏设置", "Desk Settings"), cell_w).clicked() {
-            open_settings_app = true;
-        }
-
-        // 2. `文件管理` styled as an app tile, positioned to the RIGHT of `投屏设置`
-        if draw_files_app_tile(ui, p, t(lang, "文件管理", "Files"), cell_w).clicked() {
-            open_files_app = true;
-        }
-
-        for fav in favs.iter().take(1) {
+        for fav in favs.iter().take(3) {
             if is_online && !serial.is_empty() {
                 app.request_app_icon(serial, &fav.package);
             }
@@ -665,12 +654,6 @@ fn render_favorites_only_row(
         }
     });
 
-    if open_files_app {
-        app.switch_tab(ActiveTab::Files);
-    }
-    if open_settings_app {
-        app.open_settings();
-    }
     if let Some((pkg, name)) = launch_app {
         app.start_app_session(serial, LaunchMode::VirtualDisplay, Some((&pkg, &name)), false);
     }
@@ -716,33 +699,41 @@ fn render_expanded_app_drawer(
         }
     }
 
-    // 1. Rounded Search Bar with crisp vector Search icon (zero tofu!)
+    // 1. Tall Android Pixel Launcher Pill Search Bar (matching image_4.png)
+    let search_bg = if p.is_dark {
+        Color32::from_rgb(0x28, 0x2C, 0x37)
+    } else {
+        p.surface
+    };
     let search_frame = Frame::new()
-        .fill(p.surface)
-        .stroke(Stroke::new(
-            1.2_f32,
-            if app.app_search_focused {
-                p.accent
-            } else {
-                p.border
-            },
-        ))
-        .corner_radius(CornerRadius::same(20))
-        .inner_margin(Margin::symmetric(14, 8));
+        .fill(search_bg)
+        .stroke(if app.app_search_focused {
+            Stroke::new(1.5_f32, p.accent)
+        } else {
+            Stroke::NONE
+        })
+        .corner_radius(CornerRadius::same(24))
+        .inner_margin(Margin::symmetric(16, 12));
 
     let mut clear_search = false;
     let mut record_term: Option<String> = None;
 
     search_frame.show(ui, |ui| {
         ui.horizontal(|ui| {
-            let (ir, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-            draw_icon(ui.painter(), ir, Icon::Search, p.text_muted);
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let (ir, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+            draw_icon(ui.painter(), ir, Icon::Search, p.text_secondary);
 
             let te = ui.add(
                 egui::TextEdit::singleline(&mut app.app_search_filter)
                     .frame(false)
-                    .desired_width((ui.available_width() - 28.0).max(80.0))
-                    .hint_text(t(lang, "搜索应用（按名称或包名）", "Search apps by name or package")),
+                    .font(FontId::proportional(super::theme::type_scale::TITLE_MD))
+                    .desired_width((ui.available_width() - 32.0).max(80.0))
+                    .hint_text(
+                        RichText::new(t(lang, "搜索应用", "Search apps"))
+                            .size(super::theme::type_scale::TITLE_MD)
+                            .color(p.text_muted),
+                    ),
             );
             app.app_search_focused = te.has_focus();
             if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -792,6 +783,7 @@ fn render_expanded_app_drawer(
     let mut open_ctx: Option<(Pos2, AndroidAppInfo)> = None;
     let mut open_manage = false;
     let mut open_settings_app = false;
+    let mut open_files_app = false;
     let mut fav_drop_rect: Option<Rect> = None;
 
     let pointer_down = ctx.input(|i| i.pointer.primary_down());
@@ -875,23 +867,10 @@ fn render_expanded_app_drawer(
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let mut slots_used = 0usize;
 
-                        // Built-in native Android `投屏设置` app tile right inside `常用应用`
-                        if draw_settings_app_tile(
-                            ui,
-                            p,
-                            t(lang, "投屏设置", "Desk Settings"),
-                            cell_w,
-                        )
-                        .clicked()
-                        {
-                            open_settings_app = true;
-                        }
-                        slots_used += 1;
-
                         let max_favs = if recents.is_empty() || cols <= 4 {
-                            cols.saturating_sub(2).max(1)
+                            cols.saturating_sub(1).max(1)
                         } else {
-                            (cols / 2).saturating_sub(1).max(1)
+                            (cols / 2).max(1)
                         };
 
                         for fav in favs.iter().take(max_favs) {
@@ -983,6 +962,32 @@ fn render_expanded_app_drawer(
                     });
                 });
                 fav_drop_rect = Some(fav_resp.response.rect.expand(10.0));
+
+                // Dedicated `Scrcpy` category in App List (`文件管理` + `投屏设置`)
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new("Scrcpy")
+                        .size(super::theme::type_scale::LABEL)
+                        .strong()
+                        .color(p.accent),
+                );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if draw_files_app_tile(ui, p, t(lang, "文件管理", "Files"), cell_w).clicked() {
+                        open_files_app = true;
+                    }
+                    if draw_settings_app_tile(
+                        ui,
+                        p,
+                        t(lang, "投屏设置", "Desk Settings"),
+                        cell_w,
+                    )
+                    .clicked()
+                    {
+                        open_settings_app = true;
+                    }
+                });
 
                 // Audit #5: On 420px portrait width, render `最近打开` cleanly in a compact row right below Favorites!
                 if !recents.is_empty() && !showed_recents_inline {
@@ -1225,6 +1230,9 @@ fn render_expanded_app_drawer(
         app.drag_hold_candidate = None;
     }
 
+    if open_files_app {
+        app.switch_tab(ActiveTab::Files);
+    }
     if open_settings_app {
         app.open_settings();
     }

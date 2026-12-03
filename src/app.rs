@@ -175,6 +175,7 @@ pub struct ScrcpyDeskApp {
     pub settings_open: bool,
     pub settings_anim: f32,
     pub settings_subpage: Option<usize>,
+    pub settings_direct_subpage: bool,
     pub settings_subpage_anim: f32,
     pub settings_search: String,
     pub device_dropdown_open: bool,
@@ -351,6 +352,7 @@ impl ScrcpyDeskApp {
             settings_open: false,
             settings_anim: 0.0,
             settings_subpage: None,
+            settings_direct_subpage: false,
             settings_subpage_anim: 0.0,
             settings_search: String::new(),
             device_dropdown_open: false,
@@ -871,6 +873,7 @@ impl ScrcpyDeskApp {
         self.device_dropdown_open = false;
         self.settings_open = true;
         self.settings_subpage = None;
+        self.settings_direct_subpage = false;
         self.settings_subpage_anim = 0.0;
         self.settings_search.clear();
     }
@@ -878,6 +881,7 @@ impl ScrcpyDeskApp {
     pub fn close_settings(&mut self) {
         self.settings_open = false;
         self.settings_subpage = None;
+        self.settings_direct_subpage = false;
         self.settings_search.clear();
     }
 
