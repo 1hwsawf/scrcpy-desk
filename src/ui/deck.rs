@@ -397,7 +397,7 @@ fn render_collapsed_controls(
             item_rects[idx].center(),
             Align2::CENTER_CENTER,
             *label,
-            FontId::proportional(13.0),
+            FontId::proportional(super::theme::type_scale::BODY),
             text_col,
         );
     }
@@ -497,7 +497,7 @@ fn render_collapsed_controls(
     );
     let galley = ui
         .painter()
-        .layout_no_wrap(label.clone(), FontId::proportional(14.5), ink_anim);
+        .layout_no_wrap(label.clone(), FontId::proportional(super::theme::type_scale::TITLE_MD), ink_anim);
     let total_w = 16.0 + 7.0 + galley.size().x;
     let sx = pr.center().x - total_w * 0.5;
     let cy = pr.center().y + cta_dy;
@@ -511,7 +511,7 @@ fn render_collapsed_controls(
         Pos2::new(sx + 23.0, cy),
         Align2::LEFT_CENTER,
         &label,
-        FontId::proportional(14.5),
+        FontId::proportional(super::theme::type_scale::TITLE_MD),
         ink_anim,
     );
     if presp.hovered() && (is_online || is_running) {

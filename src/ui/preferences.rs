@@ -307,7 +307,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.0.12",
+                        "{} · v0.0.15",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -344,7 +344,7 @@ fn render_android_root_page(
                         Frame::new()
                             .fill(p.surface)
                             .corner_radius(CornerRadius::same(24))
-                            .inner_margin(Margin::symmetric(0, 2))
+                            .inner_margin(Margin::symmetric(0, 4))
                             .show(ui, |ui| {
                                 let card_w = ui.available_width();
                                 ui.set_width(card_w);
@@ -357,7 +357,10 @@ fn render_android_root_page(
                                             Sense::hover(),
                                         );
                                         ui.painter().line_segment(
-                                            [sep_r.left_center(), sep_r.right_center()],
+                                            [
+                                                Pos2::new(sep_r.left() + 68.0, sep_r.center().y),
+                                                Pos2::new(sep_r.right() - 16.0, sep_r.center().y),
+                                            ],
                                             Stroke::new(1.0_f32, p.surface_elevated),
                                         );
                                     }
@@ -370,7 +373,7 @@ fn render_android_root_page(
                                 }
                             });
 
-                        ui.add_space(14.0);
+                        ui.add_space(12.0);
                     }
 
                     if !matched_any {
@@ -378,7 +381,7 @@ fn render_android_root_page(
                         ui.vertical_centered(|ui| {
                             ui.label(
                                 RichText::new(t(lang, "未找到匹配的设置项", "No matching settings"))
-                                    .size(13.0)
+                                    .size(super::theme::type_scale::BODY)
                                     .color(p.text_muted),
                             );
                         });
@@ -403,11 +406,11 @@ fn render_android_category_row(
 
     if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(14), p.surface_subtle);
+            .rect_filled(rect, CornerRadius::same(18), p.surface_subtle);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    // M3 Expressive circular icon badge (40px diameter)
+    // Android 17 M3 Expressive circular icon badge (40px diameter)
     let icon_center = Pos2::new(rect.left() + 34.0, rect.center().y);
     ui.painter().circle_filled(icon_center, 20.0, circle_bg);
     draw_icon(
@@ -417,21 +420,27 @@ fn render_android_category_row(
         icon_fg,
     );
 
-    // Title + muted subtitle (no right-side disclosure chevron per M3 Expressive spec)
+    // Title + muted subtitle + subtle trailing chevron
     let text_x = rect.left() + 68.0;
     ui.painter().text(
-        Pos2::new(text_x, rect.center().y - 9.5),
+        Pos2::new(text_x, rect.center().y - 10.0),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(15.0),
+        FontId::proportional(super::theme::type_scale::TITLE_MD),
         p.text_primary,
     );
     ui.painter().text(
-        Pos2::new(text_x, rect.center().y + 10.5),
+        Pos2::new(text_x, rect.center().y + 10.0),
         Align2::LEFT_CENTER,
         subtitle,
-        FontId::proportional(12.0),
+        FontId::proportional(super::theme::type_scale::LABEL),
         p.text_secondary,
+    );
+    draw_icon(
+        ui.painter(),
+        Rect::from_center_size(Pos2::new(rect.right() - 22.0, rect.center().y), Vec2::splat(14.0)),
+        Icon::ChevronRight,
+        p.text_muted,
     );
 
     resp.clicked()
@@ -455,7 +464,7 @@ fn render_compact_quick_toggle(
     changed
 }
 
-/// Native Android 15 Subpage with `←` Top App Bar and full-height scrollable content.
+/// Native Android 17 Subpage with `←` Top App Bar and grouped Material 3 Expressive cards.
 fn render_android_subpage(
     app: &mut ScrcpyDeskApp,
     ui: &mut Ui,
@@ -479,7 +488,7 @@ fn render_android_subpage(
         .inner_margin(Margin {
             left: 16,
             right: 16,
-            top: 6,
+            top: 10,
             bottom: 8,
         })
         .show(ui, |ui| {
@@ -504,7 +513,7 @@ fn render_android_subpage(
                 }
                 ui.label(
                     RichText::new(title)
-                        .size(22.0)
+                        .size(super::theme::type_scale::DISPLAY)
                         .strong()
                         .color(p.text_primary),
                 );
@@ -519,25 +528,17 @@ fn render_android_subpage(
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    Frame::new()
-                        .fill(p.surface)
-                        .corner_radius(CornerRadius::same(24))
-                        .inner_margin(Margin::symmetric(16, 12))
-                        .show(ui, |ui| {
-                            ui.set_width((ui.available_width() - 32.0).max(180.0));
-                            match sub_idx {
-                                0 => changed |= render_general_section(app, ui, p),
-                                1 => changed |= render_vd_section(app, ui, p),
-                                2 => changed |= render_video_section(app, ui, p),
-                                3 => changed |= render_audio_controls_section(app, ui, p),
-                                4 => changed |= render_camera_section(app, ui, p),
-                                _ => {
-                                    changed |= render_logs_env_section(app, ui, p);
-                                    ui.add_space(12.0);
-                                    render_about_section(app, ui, p);
-                                }
-                            }
-                        });
+                    match sub_idx {
+                        0 => changed |= render_general_section(app, ui, p),
+                        1 => changed |= render_vd_section(app, ui, p),
+                        2 => changed |= render_video_section(app, ui, p),
+                        3 => changed |= render_audio_controls_section(app, ui, p),
+                        4 => changed |= render_camera_section(app, ui, p),
+                        _ => {
+                            changed |= render_logs_env_section(app, ui, p);
+                            render_about_section(app, ui, p);
+                        }
+                    }
                     ui.add_space(24.0);
                 });
         });
@@ -547,43 +548,94 @@ fn render_android_subpage(
 }
 
 fn section_title(ui: &mut Ui, p: &Palette, title: &str) {
-    ui.add_space(8.0);
-    ui.label(
-        RichText::new(title)
-            .size(12.5)
-            .strong()
-            .color(p.accent),
-    );
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        ui.add_space(14.0);
+        ui.label(
+            RichText::new(title)
+                .size(super::theme::type_scale::LABEL)
+                .strong()
+                .color(p.accent),
+        );
+    });
     ui.add_space(6.0);
 }
 
-fn setting_row(
-    ui: &mut Ui,
-    p: &Palette,
-    title: &str,
-    subtitle: Option<&str>,
-    control: impl FnOnce(&mut Ui),
-) {
-    let avail = ui.available_width();
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.set_max_width((avail - 135.0).max(140.0));
-            ui.label(RichText::new(title).size(14.0).color(p.text_primary));
-            if let Some(sub) = subtitle {
-                ui.label(RichText::new(sub).size(11.5).color(p.text_muted));
-            }
+fn settings_card(ui: &mut Ui, p: &Palette, add_contents: impl FnOnce(&mut SettingsCard<'_>)) {
+    Frame::new()
+        .fill(p.surface)
+        .corner_radius(CornerRadius::same(24))
+        .inner_margin(Margin::symmetric(16, 6))
+        .show(ui, |ui| {
+            ui.set_width((ui.available_width() - 32.0).max(180.0));
+            let mut card = SettingsCard {
+                ui,
+                p,
+                first: true,
+            };
+            add_contents(&mut card);
         });
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            control(ui);
+}
+
+struct SettingsCard<'a> {
+    ui: &'a mut Ui,
+    p: &'a Palette,
+    first: bool,
+}
+
+impl<'a> SettingsCard<'a> {
+    fn divider_if_needed(&mut self) {
+        if !self.first {
+            let (r, _) = self
+                .ui
+                .allocate_exact_size(Vec2::new(self.ui.available_width(), 1.0), Sense::hover());
+            self.ui.painter().line_segment(
+                [Pos2::new(r.left(), r.center().y), Pos2::new(r.right(), r.center().y)],
+                Stroke::new(1.0_f32, self.p.surface_elevated),
+            );
+        }
+        self.first = false;
+    }
+
+    fn row(
+        &mut self,
+        title: &str,
+        subtitle: Option<&str>,
+        control: impl FnOnce(&mut Ui),
+    ) {
+        self.divider_if_needed();
+        self.ui.add_space(8.0);
+        let avail = self.ui.available_width();
+        self.ui.horizontal(|ui| {
+            ui.set_min_height(if subtitle.is_some() { 42.0 } else { 32.0 });
+            ui.vertical(|ui| {
+                ui.set_max_width((avail - 110.0).max(150.0));
+                ui.label(
+                    RichText::new(title)
+                        .size(super::theme::type_scale::BODY)
+                        .color(self.p.text_primary),
+                );
+                if let Some(sub) = subtitle {
+                    ui.label(
+                        RichText::new(sub)
+                            .size(super::theme::type_scale::LABEL)
+                            .color(self.p.text_muted),
+                    );
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                control(ui);
+            });
         });
-    });
-    ui.add_space(6.0);
-    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().line_segment(
-        [Pos2::new(r.left(), r.center().y), Pos2::new(r.right(), r.center().y)],
-        Stroke::new(1.0_f32, p.surface_elevated),
-    );
-    ui.add_space(6.0);
+        self.ui.add_space(8.0);
+    }
+
+    fn block(&mut self, add_contents: impl FnOnce(&mut Ui)) {
+        self.divider_if_needed();
+        self.ui.add_space(8.0);
+        add_contents(self.ui);
+        self.ui.add_space(8.0);
+    }
 }
 
 fn render_general_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bool {
@@ -591,126 +643,122 @@ fn render_general_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> 
     let mut changed = false;
 
     section_title(ui, p, t(lang, "界面与语言", "Appearance & Language"));
-    setting_row(ui, p, t(lang, "界面语言", "Language"), None, |ui| {
-        egui::ComboBox::from_id_salt("set_lang_cb")
-            .selected_text(match app.config.language {
-                Language::Zh => "简体中文",
-                Language::En => "English",
-            })
-            .show_ui(ui, |ui| {
-                changed |= ui
-                    .selectable_value(&mut app.config.language, Language::Zh, "简体中文")
-                    .changed();
-                changed |= ui
-                    .selectable_value(&mut app.config.language, Language::En, "English")
-                    .changed();
-            });
-    });
-    setting_row(ui, p, t(lang, "主题外观", "Theme"), None, |ui| {
-        egui::ComboBox::from_id_salt("set_theme_cb")
-            .selected_text(match app.config.theme {
-                ThemeMode::Dark => t(lang, "深色", "Dark"),
-                ThemeMode::Light => t(lang, "浅色", "Light"),
-            })
-            .show_ui(ui, |ui| {
-                changed |= ui
-                    .selectable_value(
-                        &mut app.config.theme,
-                        ThemeMode::Dark,
-                        t(lang, "深色", "Dark"),
-                    )
-                    .changed();
-                changed |= ui
-                    .selectable_value(
-                        &mut app.config.theme,
-                        ThemeMode::Light,
-                        t(lang, "浅色", "Light"),
-                    )
-                    .changed();
-            });
-    });
-
-    section_title(ui, p, t(lang, "窗口与连接行为", "Window & Connection"));
-    setting_row(
-        ui,
-        p,
-        t(lang, "点击关闭按钮时", "Close button behavior"),
-        Some(t(
-            lang,
-            "最小化到托盘后支持右键菜单与左键直连",
-            "Minimize to Windows system tray",
-        )),
-        |ui| {
-            egui::ComboBox::from_id_salt("set_close_cb")
-                .selected_text(match app.config.close_action {
-                    CloseAction::Ask => t(lang, "每次询问", "Ask"),
-                    CloseAction::MinimizeToTray => t(lang, "最小化到托盘", "Tray"),
-                    CloseAction::Quit => t(lang, "直接退出", "Quit"),
+    settings_card(ui, p, |card| {
+        card.row(t(lang, "界面语言", "Language"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_lang_cb")
+                .selected_text(match app.config.language {
+                    Language::Zh => "简体中文",
+                    Language::En => "English",
+                })
+                .show_ui(ui, |ui| {
+                    changed |= ui
+                        .selectable_value(&mut app.config.language, Language::Zh, "简体中文")
+                        .changed();
+                    changed |= ui
+                        .selectable_value(&mut app.config.language, Language::En, "English")
+                        .changed();
+                });
+        });
+        card.row(t(lang, "主题外观", "Theme"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_theme_cb")
+                .selected_text(match app.config.theme {
+                    ThemeMode::Dark => t(lang, "深色", "Dark"),
+                    ThemeMode::Light => t(lang, "浅色", "Light"),
                 })
                 .show_ui(ui, |ui| {
                     changed |= ui
                         .selectable_value(
-                            &mut app.config.close_action,
-                            CloseAction::Ask,
-                            t(lang, "每次询问", "Ask every time"),
+                            &mut app.config.theme,
+                            ThemeMode::Dark,
+                            t(lang, "深色", "Dark"),
                         )
                         .changed();
                     changed |= ui
                         .selectable_value(
-                            &mut app.config.close_action,
-                            CloseAction::MinimizeToTray,
-                            t(lang, "最小化到托盘", "Minimize to tray"),
-                        )
-                        .changed();
-                    changed |= ui
-                        .selectable_value(
-                            &mut app.config.close_action,
-                            CloseAction::Quit,
-                            t(lang, "直接退出", "Quit directly"),
+                            &mut app.config.theme,
+                            ThemeMode::Light,
+                            t(lang, "浅色", "Light"),
                         )
                         .changed();
                 });
-        },
-    );
-    setting_row(
-        ui,
-        p,
-        t(lang, "有线接入自动转无线", "Auto-enable Wi-Fi on USB"),
-        Some(t(
-            lang,
-            "插上数据线自动执行 tcpip:5555 并连接无线",
-            "Automatically enable tcpip:5555 over Wi-Fi",
-        )),
-        |ui| {
-            changed |= studio_toggle(ui, p, &mut app.config.auto_wifi_on_usb).changed();
-        },
-    );
-    setting_row(
-        ui,
-        p,
-        t(lang, "转发手机通知到桌面", "Forward phone notifications"),
-        Some(t(
-            lang,
-            "点击 Windows 通知直接以虚拟屏打开对应应用",
-            "Click toast to launch app in Virtual Display",
-        )),
-        |ui| {
-            changed |= studio_toggle(ui, p, &mut app.config.notifications_enabled).changed();
-        },
-    );
-    setting_row(
-        ui,
-        p,
-        t(lang, "背景实时截屏预览 (10s)", "Live background preview (10s)"),
-        Some(t(
-            lang,
-            "手机黑屏时自动保留上一帧",
-            "Preserves previous frame when screen is off",
-        )),
-        |ui| {
-            changed |= studio_toggle(ui, p, &mut app.config.live_preview_enabled).changed();
-        },
-    );
+        });
+    });
+
+    section_title(ui, p, t(lang, "窗口与连接行为", "Window & Connection"));
+    settings_card(ui, p, |card| {
+        card.row(
+            t(lang, "点击关闭按钮时", "Close button behavior"),
+            Some(t(
+                lang,
+                "最小化到托盘后支持右键菜单与左键直连",
+                "Minimize to Windows system tray",
+            )),
+            |ui| {
+                egui::ComboBox::from_id_salt("set_close_cb")
+                    .selected_text(match app.config.close_action {
+                        CloseAction::Ask => t(lang, "每次询问", "Ask"),
+                        CloseAction::MinimizeToTray => t(lang, "最小化到托盘", "Tray"),
+                        CloseAction::Quit => t(lang, "直接退出", "Quit"),
+                    })
+                    .show_ui(ui, |ui| {
+                        changed |= ui
+                            .selectable_value(
+                                &mut app.config.close_action,
+                                CloseAction::Ask,
+                                t(lang, "每次询问", "Ask every time"),
+                            )
+                            .changed();
+                        changed |= ui
+                            .selectable_value(
+                                &mut app.config.close_action,
+                                CloseAction::MinimizeToTray,
+                                t(lang, "最小化到托盘", "Minimize to tray"),
+                            )
+                            .changed();
+                        changed |= ui
+                            .selectable_value(
+                                &mut app.config.close_action,
+                                CloseAction::Quit,
+                                t(lang, "直接退出", "Quit directly"),
+                            )
+                            .changed();
+                    });
+            },
+        );
+        card.row(
+            t(lang, "有线接入自动转无线", "Auto-enable Wi-Fi on USB"),
+            Some(t(
+                lang,
+                "插上数据线自动执行 tcpip:5555 并连接无线",
+                "Automatically enable tcpip:5555 over Wi-Fi",
+            )),
+            |ui| {
+                changed |= studio_toggle(ui, p, &mut app.config.auto_wifi_on_usb).changed();
+            },
+        );
+        card.row(
+            t(lang, "转发手机通知到桌面", "Forward phone notifications"),
+            Some(t(
+                lang,
+                "点击 Windows 通知直接以虚拟屏打开对应应用",
+                "Click toast to launch app in Virtual Display",
+            )),
+            |ui| {
+                changed |= studio_toggle(ui, p, &mut app.config.notifications_enabled).changed();
+            },
+        );
+        card.row(
+            t(lang, "背景实时截屏预览 (10s)", "Live background preview (10s)"),
+            Some(t(
+                lang,
+                "手机黑屏时自动保留上一帧",
+                "Preserves previous frame when screen is off",
+            )),
+            |ui| {
+                changed |= studio_toggle(ui, p, &mut app.config.live_preview_enabled).changed();
+            },
+        );
+    });
 
     changed
 }
@@ -720,65 +768,63 @@ fn render_video_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bo
     let mut changed = false;
 
     section_title(ui, p, t(lang, "画质与帧率", "Video & Frame Rate"));
-    setting_row(
-        ui,
-        p,
-        t(lang, "视频码率 (Mbps)", "Video Bitrate (Mbps)"),
-        None,
-        |ui| {
-            changed |= ui
-                .add(egui::Slider::new(
-                    &mut app.config.mirror.video_bit_rate_mbps,
-                    2..=40,
-                ))
-                .changed();
-        },
-    );
-    let hz_sub = if lang.is_en() {
-        format!("Monitor refresh rate: {} Hz", app.monitor_max_fps)
-    } else {
-        format!("当前显示器刷新率：{} Hz", app.monitor_max_fps)
-    };
-    setting_row(
-        ui,
-        p,
-        t(lang, "最大帧率 (0 = 跟随显示器)", "Max FPS (0 = Monitor)"),
-        Some(&hz_sub),
-        |ui| {
-            egui::ComboBox::from_id_salt("set_fps_cb")
-                .selected_text(if app.config.mirror.max_fps == 0 {
-                    format!("{} ({} Hz)", t(lang, "不限", "Max"), app.monitor_max_fps)
-                } else {
-                    format!("{} FPS", app.config.mirror.max_fps)
-                })
+    settings_card(ui, p, |card| {
+        card.row(
+            t(lang, "视频码率 (Mbps)", "Video Bitrate (Mbps)"),
+            None,
+            |ui| {
+                changed |= ui
+                    .add(egui::Slider::new(
+                        &mut app.config.mirror.video_bit_rate_mbps,
+                        2..=40,
+                    ))
+                    .changed();
+            },
+        );
+        let hz_sub = if lang.is_en() {
+            format!("Monitor refresh rate: {} Hz", app.monitor_max_fps)
+        } else {
+            format!("当前显示器刷新率：{} Hz", app.monitor_max_fps)
+        };
+        card.row(
+            t(lang, "最大帧率 (0 = 跟随显示器)", "Max FPS (0 = Monitor)"),
+            Some(&hz_sub),
+            |ui| {
+                egui::ComboBox::from_id_salt("set_fps_cb")
+                    .selected_text(if app.config.mirror.max_fps == 0 {
+                        format!("{} ({} Hz)", t(lang, "不限", "Max"), app.monitor_max_fps)
+                    } else {
+                        format!("{} FPS", app.config.mirror.max_fps)
+                    })
+                    .show_ui(ui, |ui| {
+                        for val in [0u32, 60, 90, 120, 144, 165, 240] {
+                            let lbl = if val == 0 {
+                                format!("{} ({} Hz)", t(lang, "不限", "Max"), app.monitor_max_fps)
+                            } else {
+                                format!("{} FPS", val)
+                            };
+                            changed |= ui
+                                .selectable_value(&mut app.config.mirror.max_fps, val, lbl)
+                                .changed();
+                        }
+                    });
+            },
+        );
+        card.row(t(lang, "视频编码格式", "Video Codec"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_vcodec_cb")
+                .selected_text(app.config.mirror.video_codec.to_uppercase())
                 .show_ui(ui, |ui| {
-                    for val in [0u32, 60, 90, 120, 144, 165, 240] {
-                        let lbl = if val == 0 {
-                            format!("{} ({} Hz)", t(lang, "不限", "Max"), app.monitor_max_fps)
-                        } else {
-                            format!("{} FPS", val)
-                        };
+                    for c in ["h264", "h265", "av1"] {
                         changed |= ui
-                            .selectable_value(&mut app.config.mirror.max_fps, val, lbl)
+                            .selectable_value(
+                                &mut app.config.mirror.video_codec,
+                                c.to_string(),
+                                c.to_uppercase(),
+                            )
                             .changed();
                     }
                 });
-        },
-    );
-    setting_row(ui, p, t(lang, "视频编码格式", "Video Codec"), None, |ui| {
-        egui::ComboBox::from_id_salt("set_vcodec_cb")
-            .selected_text(app.config.mirror.video_codec.to_uppercase())
-            .show_ui(ui, |ui| {
-                for c in ["h264", "h265", "av1"] {
-                    changed |= ui
-                        .selectable_value(
-                            &mut app.config.mirror.video_codec,
-                            c.to_string(),
-                            c.to_uppercase(),
-                        )
-                        .changed();
-                }
-            });
+        });
     });
 
     changed
@@ -789,33 +835,32 @@ fn render_audio_controls_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palet
     let mut changed = false;
 
     section_title(ui, p, t(lang, "音频与控制", "Audio & Controls"));
-    setting_row(
-        ui,
-        p,
-        t(lang, "启用音频传输", "Enable Audio"),
-        Some(t(
-            lang,
-            "多开虚拟屏时自动仅主窗发声，防止重音",
-            "Auto-mutes secondary windows to prevent echo",
-        )),
-        |ui| {
-            changed |= studio_toggle(ui, p, &mut app.config.mirror.enable_audio).changed();
-        },
-    );
-    setting_row(
-        ui,
-        p,
-        t(lang, "投屏时禁止电脑休眠", "Prevent PC sleep"),
-        None,
-        |ui| {
-            changed |= studio_toggle(ui, p, &mut app.config.mirror.prevent_pc_sleep).changed();
-        },
-    );
-    setting_row(ui, p, t(lang, "窗口置顶", "Always on top"), None, |ui| {
-        changed |= studio_toggle(ui, p, &mut app.config.mirror.always_on_top).changed();
-    });
-    setting_row(ui, p, t(lang, "显示实时帧率", "Show live FPS"), None, |ui| {
-        changed |= studio_toggle(ui, p, &mut app.config.virtual_display.show_live_fps).changed();
+    settings_card(ui, p, |card| {
+        card.row(
+            t(lang, "启用音频传输", "Enable Audio"),
+            Some(t(
+                lang,
+                "多开虚拟屏时自动仅主窗发声，防止重音",
+                "Auto-mutes secondary windows to prevent echo",
+            )),
+            |ui| {
+                changed |= studio_toggle(ui, p, &mut app.config.mirror.enable_audio).changed();
+            },
+        );
+        card.row(
+            t(lang, "投屏时禁止电脑休眠", "Prevent PC sleep"),
+            None,
+            |ui| {
+                changed |= studio_toggle(ui, p, &mut app.config.mirror.prevent_pc_sleep).changed();
+            },
+        );
+        card.row(t(lang, "窗口置顶", "Always on top"), None, |ui| {
+            changed |= studio_toggle(ui, p, &mut app.config.mirror.always_on_top).changed();
+        });
+        card.row(t(lang, "显示实时帧率", "Show live FPS"), None, |ui| {
+            changed |=
+                studio_toggle(ui, p, &mut app.config.virtual_display.show_live_fps).changed();
+        });
     });
 
     changed
@@ -826,83 +871,78 @@ fn render_vd_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bool 
     let mut changed = false;
 
     section_title(ui, p, t(lang, "默认虚拟显示器参数", "Default Virtual Display"));
-    setting_row(
-        ui,
-        p,
-        t(lang, "跟随窗口动态缩放", "Follow window size"),
-        Some(t(
-            lang,
-            "横竖屏始终按比例缩放（Letterbox），不拉伸画面",
-            "Scales proportionally without stretching",
-        )),
-        |ui| {
-            changed |= studio_toggle(ui, p, &mut app.config.virtual_display.flex_display).changed();
-        },
-    );
-    setting_row(
-        ui,
-        p,
-        t(lang, "默认分辨率 (宽 × 高)", "Default Resolution"),
-        Some(t(
-            lang,
-            "默认 460 × 960，点「互换」可切横屏",
-            "Default 460 × 960; click Swap for landscape",
-        )),
-        |ui| {
-            ui.horizontal(|ui| {
-                if ui.small_button(t(lang, "互换", "Swap")).clicked() {
-                    std::mem::swap(
-                        &mut app.config.virtual_display.default_width,
-                        &mut app.config.virtual_display.default_height,
-                    );
-                    changed = true;
-                }
+    settings_card(ui, p, |card| {
+        card.row(
+            t(lang, "跟随窗口动态缩放", "Follow window size"),
+            Some(t(
+                lang,
+                "横竖屏始终按比例缩放（Letterbox），不拉伸画面",
+                "Scales proportionally without stretching",
+            )),
+            |ui| {
+                changed |=
+                    studio_toggle(ui, p, &mut app.config.virtual_display.flex_display).changed();
+            },
+        );
+        card.row(
+            t(lang, "默认分辨率 (宽 × 高)", "Default Resolution"),
+            Some(t(
+                lang,
+                "默认 460 × 960，点「互换」可切横屏",
+                "Default 460 × 960; click Swap for landscape",
+            )),
+            |ui| {
+                ui.horizontal(|ui| {
+                    if ui.small_button(t(lang, "互换", "Swap")).clicked() {
+                        std::mem::swap(
+                            &mut app.config.virtual_display.default_width,
+                            &mut app.config.virtual_display.default_height,
+                        );
+                        changed = true;
+                    }
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut app.config.virtual_display.default_height)
+                                .range(240..=3840)
+                                .speed(4),
+                        )
+                        .changed();
+                    ui.label("×");
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut app.config.virtual_display.default_width)
+                                .range(240..=3840)
+                                .speed(4),
+                        )
+                        .changed();
+                });
+            },
+        );
+        card.row(
+            "DPI",
+            Some(t(lang, "默认 190 DPI", "Default 190 DPI")),
+            |ui| {
                 changed |= ui
-                    .add(
-                        egui::DragValue::new(&mut app.config.virtual_display.default_height)
-                            .range(240..=3840)
-                            .speed(4),
-                    )
+                    .add(egui::Slider::new(
+                        &mut app.config.virtual_display.default_dpi,
+                        80..=640,
+                    ))
                     .changed();
-                ui.label("×");
-                changed |= ui
-                    .add(
-                        egui::DragValue::new(&mut app.config.virtual_display.default_width)
-                            .range(240..=3840)
-                            .speed(4),
-                    )
-                    .changed();
-            });
-        },
-    );
-    setting_row(
-        ui,
-        p,
-        "DPI",
-        Some(t(lang, "默认 190 DPI", "Default 190 DPI")),
-        |ui| {
-            changed |= ui
-                .add(egui::Slider::new(
-                    &mut app.config.virtual_display.default_dpi,
-                    80..=640,
-                ))
+            },
+        );
+        card.row(
+            t(lang, "隐藏系统装饰栏", "Hide system decorations"),
+            None,
+            |ui| {
+                changed |= studio_toggle(
+                    ui,
+                    p,
+                    &mut app.config.virtual_display.no_system_decorations,
+                )
                 .changed();
-        },
-    );
-    setting_row(
-        ui,
-        p,
-        t(lang, "隐藏系统装饰栏", "Hide system decorations"),
-        None,
-        |ui| {
-            changed |= studio_toggle(
-                ui,
-                p,
-                &mut app.config.virtual_display.no_system_decorations,
-            )
-            .changed();
-        },
-    );
+            },
+        );
+    });
 
     section_title(ui, p, t(lang, "应用专属画面参数", "Per-App Custom Overrides"));
     let custom_count = app.config.app_overrides.len();
@@ -911,36 +951,36 @@ fn render_vd_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bool 
     } else {
         format!("已为 {} 个应用配置专属参数", custom_count)
     };
-    setting_row(
-        ui,
-        p,
-        &count_lbl,
-        Some(t(
-            lang,
-            "右键任意应用图标 →「自定义画面参数」可单独设置",
-            "Right-click any app icon → Customize display params",
-        )),
-        |ui| {
-            if studio_button(
-                ui,
-                p,
-                t(lang, "清除", "Clear"),
-                Some(Icon::Trash),
-                ButtonVariant::Danger,
-                custom_count > 0,
-            )
-            .clicked()
-            {
-                app.config.app_overrides.clear();
-                changed = true;
-                app.push_toast(
-                    LogLevel::Info,
-                    t(lang, "已清除全部应用专属画面参数", "Cleared all per-app overrides"),
-                    None,
-                );
-            }
-        },
-    );
+    settings_card(ui, p, |card| {
+        card.row(
+            &count_lbl,
+            Some(t(
+                lang,
+                "右键任意应用图标 →「自定义画面参数」可单独设置",
+                "Right-click any app icon → Customize display params",
+            )),
+            |ui| {
+                if studio_button(
+                    ui,
+                    p,
+                    t(lang, "清除", "Clear"),
+                    Some(Icon::Trash),
+                    ButtonVariant::Danger,
+                    custom_count > 0,
+                )
+                .clicked()
+                {
+                    app.config.app_overrides.clear();
+                    changed = true;
+                    app.push_toast(
+                        LogLevel::Info,
+                        t(lang, "已清除全部应用专属画面参数", "Cleared all per-app overrides"),
+                        None,
+                    );
+                }
+            },
+        );
+    });
 
     changed
 }
@@ -950,59 +990,61 @@ fn render_camera_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> b
     let mut changed = false;
 
     section_title(ui, p, t(lang, "摄像头参数 (Android 12+)", "Camera Settings (Android 12+)"));
-    setting_row(ui, p, t(lang, "摄像头镜头", "Camera Facing"), None, |ui| {
-        egui::ComboBox::from_id_salt("set_cam_face_cb")
-            .selected_text(app.config.camera.facing_label_i18n(lang))
-            .show_ui(ui, |ui| {
-                for (val, lbl) in [
-                    ("back", t(lang, "后置摄像头", "Back Camera")),
-                    ("front", t(lang, "前置摄像头", "Front Camera")),
-                    ("external", t(lang, "外置摄像头", "External Camera")),
-                ] {
-                    changed |= ui
-                        .selectable_value(&mut app.config.camera.facing, val.to_string(), lbl)
-                        .changed();
-                }
-            });
-    });
-    setting_row(ui, p, t(lang, "摄像头分辨率", "Resolution"), None, |ui| {
-        egui::ComboBox::from_id_salt("set_cam_size_cb")
-            .selected_text(if app.config.camera.size.is_empty() {
-                t(lang, "默认最高", "Max Default")
-            } else {
-                &app.config.camera.size
-            })
-            .show_ui(ui, |ui| {
-                for s in ["", "1280x720", "1920x1080", "2560x1440", "3840x2160"] {
-                    let lbl = if s.is_empty() {
-                        t(lang, "默认最高", "Max Default")
-                    } else {
-                        s
-                    };
-                    changed |= ui
-                        .selectable_value(&mut app.config.camera.size, s.to_string(), lbl)
-                        .changed();
-                }
-            });
-    });
-    setting_row(ui, p, t(lang, "摄像头帧率", "Camera FPS"), None, |ui| {
-        egui::ComboBox::from_id_salt("set_cam_fps_cb")
-            .selected_text(format!("{} FPS", app.config.camera.fps))
-            .show_ui(ui, |ui| {
-                for f in [30u32, 60, 120] {
-                    changed |= ui
-                        .selectable_value(&mut app.config.camera.fps, f, format!("{} FPS", f))
-                        .changed();
-                }
-            });
-    });
-    setting_row(ui, p, t(lang, "码率 (Mbps)", "Bitrate (Mbps)"), None, |ui| {
-        changed |= ui
-            .add(egui::Slider::new(&mut app.config.camera.bit_rate_mbps, 2..=32))
-            .changed();
-    });
-    setting_row(ui, p, t(lang, "采集麦克风声音", "Capture Mic"), None, |ui| {
-        changed |= studio_toggle(ui, p, &mut app.config.camera.enable_mic).changed();
+    settings_card(ui, p, |card| {
+        card.row(t(lang, "摄像头镜头", "Camera Facing"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_cam_face_cb")
+                .selected_text(app.config.camera.facing_label_i18n(lang))
+                .show_ui(ui, |ui| {
+                    for (val, lbl) in [
+                        ("back", t(lang, "后置摄像头", "Back Camera")),
+                        ("front", t(lang, "前置摄像头", "Front Camera")),
+                        ("external", t(lang, "外置摄像头", "External Camera")),
+                    ] {
+                        changed |= ui
+                            .selectable_value(&mut app.config.camera.facing, val.to_string(), lbl)
+                            .changed();
+                    }
+                });
+        });
+        card.row(t(lang, "摄像头分辨率", "Resolution"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_cam_size_cb")
+                .selected_text(if app.config.camera.size.is_empty() {
+                    t(lang, "默认最高", "Max Default")
+                } else {
+                    &app.config.camera.size
+                })
+                .show_ui(ui, |ui| {
+                    for s in ["", "1280x720", "1920x1080", "2560x1440", "3840x2160"] {
+                        let lbl = if s.is_empty() {
+                            t(lang, "默认最高", "Max Default")
+                        } else {
+                            s
+                        };
+                        changed |= ui
+                            .selectable_value(&mut app.config.camera.size, s.to_string(), lbl)
+                            .changed();
+                    }
+                });
+        });
+        card.row(t(lang, "摄像头帧率", "Camera FPS"), None, |ui| {
+            egui::ComboBox::from_id_salt("set_cam_fps_cb")
+                .selected_text(format!("{} FPS", app.config.camera.fps))
+                .show_ui(ui, |ui| {
+                    for f in [30u32, 60, 120] {
+                        changed |= ui
+                            .selectable_value(&mut app.config.camera.fps, f, format!("{} FPS", f))
+                            .changed();
+                    }
+                });
+        });
+        card.row(t(lang, "码率 (Mbps)", "Bitrate (Mbps)"), None, |ui| {
+            changed |= ui
+                .add(egui::Slider::new(&mut app.config.camera.bit_rate_mbps, 2..=32))
+                .changed();
+        });
+        card.row(t(lang, "采集麦克风声音", "Capture Mic"), None, |ui| {
+            changed |= studio_toggle(ui, p, &mut app.config.camera.enable_mic).changed();
+        });
     });
 
     changed
@@ -1013,10 +1055,10 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
     let changed = false;
 
     section_title(ui, p, t(lang, "运行环境与命令预览", "Runtime & Command"));
-    let scrcpy_p = app.config.resolved_scrcpy_path();
-    ui.label(
-        RichText::new(format!(
-            "scrcpy: {} ({})",
+    settings_card(ui, p, |card| {
+        let scrcpy_p = app.config.resolved_scrcpy_path();
+        let scrcpy_str = format!(
+            "{} ({})",
             app.scrcpy_version
                 .as_deref()
                 .unwrap_or(t(lang, "未检测", "Not detected")),
@@ -1025,88 +1067,80 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
             } else {
                 t(lang, "系统/自定义", "System / Custom")
             }
-        ))
-        .size(12.0)
-        .color(p.text_secondary),
-    );
-    ui.label(
-        RichText::new(format!(
-            "ADB: {}",
-            app.adb_version
-                .as_deref()
-                .unwrap_or(t(lang, "未检测", "Not detected"))
-        ))
-        .size(12.0)
-        .color(p.text_secondary),
-    );
-    ui.add_space(4.0);
-    let preview = scrcpy::format_command_preview(
-        LaunchMode::VirtualDisplay,
-        &app.config.mirror,
-        &app.config.virtual_display,
-        &app.config.camera,
-    );
-    Frame::new()
-        .fill(p.surface)
-        .stroke(Stroke::new(1.0_f32, p.border))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(8))
-        .show(ui, |ui| {
-            ui.label(
-                RichText::new(preview)
-                    .monospace()
-                    .size(10.5)
-                    .color(p.text_secondary),
-            );
-        });
+        );
+        let adb_str = app
+            .adb_version
+            .as_deref()
+            .unwrap_or(t(lang, "未检测", "Not detected"))
+            .to_string();
 
-    ui.add_space(8.0);
-    ui.horizontal_wrapped(|ui| {
-        if studio_button(
-            ui,
-            p,
-            t(lang, "刷新设备", "Refresh"),
-            Some(Icon::Refresh),
-            ButtonVariant::Secondary,
-            true,
-        )
-        .clicked()
-        {
-            app.refresh_devices();
-        }
-        if studio_button(
-            ui,
-            p,
-            t(lang, "重启 ADB", "Restart ADB"),
-            None,
-            ButtonVariant::Subtle,
-            true,
-        )
-        .clicked()
-        {
-            app.restart_adb_server();
-        }
-        if studio_button(
-            ui,
-            p,
-            t(lang, "清空日志", "Clear Logs"),
-            Some(Icon::Trash),
-            ButtonVariant::Subtle,
-            true,
-        )
-        .clicked()
-        {
-            app.logs.clear();
-        }
+        card.row("scrcpy", Some(&scrcpy_str), |_| {});
+        card.row("ADB", Some(&adb_str), |_| {});
+
+        let preview = scrcpy::format_command_preview(
+            LaunchMode::VirtualDisplay,
+            &app.config.mirror,
+            &app.config.virtual_display,
+            &app.config.camera,
+        );
+        card.block(|ui| {
+            Frame::new()
+                .fill(p.surface_subtle)
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(preview)
+                            .monospace()
+                            .size(super::theme::type_scale::CAPTION)
+                            .color(p.text_secondary),
+                    );
+                });
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if studio_button(
+                    ui,
+                    p,
+                    t(lang, "刷新设备", "Refresh"),
+                    Some(Icon::Refresh),
+                    ButtonVariant::Secondary,
+                    true,
+                )
+                .clicked()
+                {
+                    app.refresh_devices();
+                }
+                if studio_button(
+                    ui,
+                    p,
+                    t(lang, "重启 ADB", "Restart ADB"),
+                    None,
+                    ButtonVariant::Subtle,
+                    true,
+                )
+                .clicked()
+                {
+                    app.restart_adb_server();
+                }
+                if studio_button(
+                    ui,
+                    p,
+                    t(lang, "清空日志", "Clear Logs"),
+                    Some(Icon::Trash),
+                    ButtonVariant::Subtle,
+                    true,
+                )
+                .clicked()
+                {
+                    app.logs.clear();
+                }
+            });
+        });
     });
 
     section_title(ui, p, t(lang, "运行日志", "Runtime Logs"));
-    Frame::new()
-        .fill(p.surface)
-        .stroke(Stroke::new(1.0_f32, p.border))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
+    settings_card(ui, p, |card| {
+        card.block(|ui| {
             egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
                 for entry in app.logs.iter().rev().take(120) {
                     let col = match entry.level {
@@ -1121,92 +1155,94 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
                             entry.timestamp, entry.source, entry.message
                         ))
                         .monospace()
-                        .size(10.5)
+                        .size(super::theme::type_scale::CAPTION)
                         .color(col),
                     );
                 }
             });
         });
+    });
 
     changed
 }
 
 fn render_about_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
     let lang = app.config.language;
-    section_title(ui, p, "Scrcpy Desk v0.0.14");
-    ui.label(
-        RichText::new(t(
-            lang,
-            "纯 Rust 原生打造的极简 Android 投屏、虚拟显示器、摄像头与文件管理桌面工具。单文件运行、无 WebView2、无 AI、无付费项。",
-            "Pure Rust native Windows GUI for scrcpy — Mirroring, Virtual Display, Camera & File Manager. Single-EXE, zero WebView2.",
-        ))
-        .size(12.5)
-        .color(p.text_secondary),
-    );
-    ui.add_space(10.0);
-    if studio_button(
-        ui,
-        p,
-        "GitHub (1hwsawf/scrcpy-desk)",
-        Some(Icon::GitHub),
-        ButtonVariant::Secondary,
-        true,
-    )
-    .clicked()
-    {
-        system::open_url(GITHUB_REPO_URL);
-    }
+    section_title(ui, p, "Scrcpy Desk v0.0.15");
+    settings_card(ui, p, |card| {
+        card.block(|ui| {
+            ui.label(
+                RichText::new(t(
+                    lang,
+                    "纯 Rust 原生打造的极简 Android 投屏、虚拟显示器、摄像头与文件管理桌面工具。单文件运行、无 WebView2、无 AI、无付费项。",
+                    "Pure Rust native Windows GUI for scrcpy — Mirroring, Virtual Display, Camera & File Manager. Single-EXE, zero WebView2.",
+                ))
+                .size(super::theme::type_scale::LABEL)
+                .color(p.text_secondary),
+            );
+            ui.add_space(10.0);
+            if studio_button(
+                ui,
+                p,
+                "GitHub (1hwsawf/scrcpy-desk)",
+                Some(Icon::GitHub),
+                ButtonVariant::Secondary,
+                true,
+            )
+            .clicked()
+            {
+                system::open_url(GITHUB_REPO_URL);
+            }
+        });
+    });
 
-    ui.add_space(14.0);
     section_title(ui, p, t(lang, "重置与缓存", "Cache & Reset"));
-    setting_row(
-        ui,
-        p,
-        t(lang, "清理图标与缩略图缓存", "Clear icon & thumb caches"),
-        None,
-        |ui| {
-            if studio_button(
-                ui,
-                p,
-                t(lang, "清理", "Clear"),
-                Some(Icon::Trash),
-                ButtonVariant::Subtle,
-                true,
-            )
-            .clicked()
-            {
-                app.clear_local_caches();
-            }
-        },
-    );
-    setting_row(
-        ui,
-        p,
-        t(lang, "恢复全部默认设置", "Reset all settings"),
-        None,
-        |ui| {
-            if studio_button(
-                ui,
-                p,
-                t(lang, "恢复默认", "Reset"),
-                None,
-                ButtonVariant::Danger,
-                true,
-            )
-            .clicked()
-            {
-                let keep_lang = app.config.language;
-                let keep_theme = app.config.theme;
-                app.config = crate::config::AppConfig::default();
-                app.config.language = keep_lang;
-                app.config.theme = keep_theme;
-                app.save_config();
-                app.push_toast(
-                    LogLevel::Success,
-                    t(lang, "已恢复全部默认设置", "All settings reset to defaults"),
+    settings_card(ui, p, |card| {
+        card.row(
+            t(lang, "清理图标与缩略图缓存", "Clear icon & thumb caches"),
+            None,
+            |ui| {
+                if studio_button(
+                    ui,
+                    p,
+                    t(lang, "清理", "Clear"),
+                    Some(Icon::Trash),
+                    ButtonVariant::Subtle,
+                    true,
+                )
+                .clicked()
+                {
+                    app.clear_local_caches();
+                }
+            },
+        );
+        card.row(
+            t(lang, "恢复全部默认设置", "Reset all settings"),
+            None,
+            |ui| {
+                if studio_button(
+                    ui,
+                    p,
+                    t(lang, "恢复默认", "Reset"),
                     None,
-                );
-            }
-        },
-    );
+                    ButtonVariant::Danger,
+                    true,
+                )
+                .clicked()
+                {
+                    let keep_lang = app.config.language;
+                    let keep_theme = app.config.theme;
+                    app.config = crate::config::AppConfig::default();
+                    app.config.language = keep_lang;
+                    app.config.theme = keep_theme;
+                    app.save_config();
+                    app.push_toast(
+                        LogLevel::Success,
+                        t(lang, "已恢复全部默认设置", "All settings reset to defaults"),
+                        None,
+                    );
+                }
+            },
+        );
+    });
 }
