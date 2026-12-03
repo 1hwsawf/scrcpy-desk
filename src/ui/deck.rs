@@ -33,12 +33,11 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
     };
 
     if is_wide {
-        // Large-screen Dual-Pane Workspace:
-        // Left Pane (356px): Top bar & live screenshot stay open above; frosted control deck at bottom
-        let ctrl_h = 236.0_f32;
+        // Large-screen Dual-Pane Workspace (balanced 304px left + spacious right):
+        let ctrl_h = 232.0_f32;
         let left_rect = Rect::from_min_max(
             Pos2::new(screen.left() + 16.0, (screen.bottom() - 16.0 - ctrl_h).max(screen.top() + 80.0)),
-            Pos2::new(screen.left() + 372.0, screen.bottom() - 16.0),
+            Pos2::new(screen.left() + 320.0, screen.bottom() - 16.0),
         );
         egui::Area::new(egui::Id::new("wide_left_deck_v10"))
             .order(Order::Middle)
@@ -49,27 +48,27 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                 Frame::new()
                     .fill(glass_sheet_bg)
                     .stroke(Stroke::new(1.0_f32, glass_stroke))
-                    .corner_radius(CornerRadius::same(26))
+                    .corner_radius(CornerRadius::same(20))
                     .shadow(p.toast_shadow)
-                    .inner_margin(Margin::same(16))
+                    .inner_margin(Margin::same(14))
                     .show(ui, |ui| {
-                        let inner_sz = left_rect.size() - Vec2::splat(32.0);
+                        let inner_sz = left_rect.size() - Vec2::splat(28.0);
                         ui.set_min_size(inner_sz);
                         ui.set_max_size(inner_sz);
                         render_collapsed_controls(app, ctx, ui, p);
                     });
             });
 
-        // Right Pane: Expanded App Launcher Workspace
+        // Right Pane: Spacious Expanded App Launcher Workspace
         let right_rect = Rect::from_min_max(
-            Pos2::new(screen.left() + 388.0, screen.top() + 16.0),
+            Pos2::new(screen.left() + 336.0, screen.top() + 16.0),
             Pos2::new(screen.right() - 16.0, screen.bottom() - 16.0),
         );
         if right_rect.width() >= 260.0 {
             let right_bg = if p.is_dark {
-                Color32::from_rgba_unmultiplied(0x19, 0x1C, 0x24, 218)
+                Color32::from_rgba_unmultiplied(0x19, 0x1C, 0x24, 224)
             } else {
-                Color32::from_rgba_unmultiplied(248, 250, 255, 218)
+                Color32::from_rgba_unmultiplied(255, 255, 255, 226)
             };
             egui::Area::new(egui::Id::new("wide_right_workspace_v10"))
                 .order(Order::Middle)
@@ -80,7 +79,7 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                     Frame::new()
                         .fill(right_bg)
                         .stroke(Stroke::new(1.0_f32, glass_stroke))
-                        .corner_radius(CornerRadius::same(26))
+                        .corner_radius(CornerRadius::same(22))
                         .shadow(p.toast_shadow)
                         .inner_margin(Margin::same(18))
                         .show(ui, |ui| {

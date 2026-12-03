@@ -246,32 +246,23 @@ fn render_android_root_page(
                 app.config.camera.fps
             );
 
-            let badge_bg = p.accent_soft;
-            let badge_fg = if p.is_dark {
-                Color32::from_rgb(0xA5, 0xB5, 0xD7)
-            } else {
-                Color32::from_rgb(0x50, 0x5F, 0x7D)
-            };
-            let neutral_bg = p.surface_elevated;
-            let neutral_fg = p.text_secondary;
-
-            // (group_id, idx, circle_bg, icon_fg, icon, title, subtitle, keywords)
+            // Native Android 15 colorful circular Material icon badges
             let categories: [(usize, usize, Color32, Color32, Icon, &str, String, &str); 6] = [
                 (
                     0,
                     0,
-                    badge_bg,
-                    badge_fg,
+                    Color32::from_rgb(0x1A, 0x73, 0xE8),
+                    Color32::WHITE,
                     Icon::AndroidGear,
                     t(lang, "常规与连接", "General & Connection"),
-                    t(lang, "语言、无线 ADB、托盘与通知转发", "Language, Wi-Fi ADB, tray & notifications").to_string(),
+                    t(lang, "主题外观、语言、无线 ADB 与通知转发", "Theme, language, Wi-Fi ADB & notifications").to_string(),
                     "general language theme tray wifi notification 常规 语言 主题 托盘 无线 通知",
                 ),
                 (
                     0,
                     1,
-                    badge_bg,
-                    badge_fg,
+                    Color32::from_rgb(0x4F, 0x46, 0xE5),
+                    Color32::WHITE,
                     Icon::AndroidCast,
                     t(lang, "虚拟显示器", "Virtual Display"),
                     vd_sub,
@@ -280,8 +271,8 @@ fn render_android_root_page(
                 (
                     1,
                     2,
-                    badge_bg,
-                    badge_fg,
+                    Color32::from_rgb(0x0D, 0x94, 0x88),
+                    Color32::WHITE,
                     Icon::AndroidTune,
                     t(lang, "画质与帧率", "Video & Frame Rate"),
                     video_sub,
@@ -290,8 +281,8 @@ fn render_android_root_page(
                 (
                     1,
                     3,
-                    badge_bg,
-                    badge_fg,
+                    Color32::from_rgb(0xEA, 0x58, 0x0C),
+                    Color32::WHITE,
                     Icon::AndroidVolume,
                     t(lang, "声音与控制", "Sound & Controls"),
                     audio_sub.to_string(),
@@ -300,8 +291,8 @@ fn render_android_root_page(
                 (
                     1,
                     4,
-                    badge_bg,
-                    badge_fg,
+                    Color32::from_rgb(0x7C, 0x3A, 0xED),
+                    Color32::WHITE,
                     Icon::Camera,
                     t(lang, "摄像头投屏", "Camera Streaming"),
                     cam_sub,
@@ -310,12 +301,12 @@ fn render_android_root_page(
                 (
                     2,
                     5,
-                    neutral_bg,
-                    neutral_fg,
+                    Color32::from_rgb(0x5F, 0x63, 0x68),
+                    Color32::WHITE,
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.0.8",
+                        "{} · v0.0.12",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",

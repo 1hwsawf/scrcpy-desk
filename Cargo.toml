@@ -1,6 +1,6 @@
 [package]
 name = "scrcpy-desk"
-version = "0.0.11"
+version = "0.0.12"
 edition = "2021"
 description = "Clean, lightweight, native Rust GUI for scrcpy — Android mirroring, Virtual Display, Camera, File Manager & QR Wireless Pairing"
 license = "MIT"

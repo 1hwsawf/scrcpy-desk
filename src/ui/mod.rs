@@ -126,11 +126,11 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
         painter.add(Shape::mesh(grad));
     }
 
-    // Subtle surface veil matching `bg-light-surface/20` (or dark mode dim)
+    // Soft surface veil so wallpaper harmonizes with foreground glass cards
     let veil = if p.is_dark {
-        Color32::from_rgba_unmultiplied(0x11, 0x13, 0x18, 125)
+        Color32::from_rgba_unmultiplied(0x11, 0x13, 0x18, 145)
     } else {
-        Color32::from_rgba_unmultiplied(0xF9, 0xF9, 0xFF, 48)
+        Color32::from_rgba_unmultiplied(0xF4, 0xF7, 0xFC, 108)
     };
     painter.rect_filled(rect, CornerRadius::ZERO, veil);
 
@@ -143,10 +143,10 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
         let ts = tex.size_vec2();
         if ts.x > 1.0 && ts.y > 1.0 {
             let stage = if rect.width() >= 680.0 {
-                // Wide mode: center inside Left Control Pane's open stage above controls
+                // Wide mode: center inside balanced 304px Left Control Column above controls
                 Rect::from_min_max(
-                    Pos2::new(rect.left() + 34.0, rect.top() + 80.0),
-                    Pos2::new(rect.left() + 354.0, (rect.bottom() - 242.0).max(rect.top() + 200.0)),
+                    Pos2::new(rect.left() + 24.0, rect.top() + 66.0),
+                    Pos2::new(rect.left() + 312.0, (rect.bottom() - 260.0).max(rect.top() + 190.0)),
                 )
             } else {
                 // Portrait mode: center strictly between top bar and bottom sheet
@@ -189,8 +189,8 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
     let is_wide_deck = full.width() >= 680.0 && app.active_tab == ActiveTab::Deck && !app.settings_open;
     let bar_rect = if is_wide_deck {
         Rect::from_min_max(
-            Pos2::new(full.left() + 30.0, full.top() + 30.0),
-            Pos2::new(full.left() + 358.0, full.top() + 70.0),
+            Pos2::new(full.left() + 16.0, full.top() + 16.0),
+            Pos2::new(full.left() + 320.0, full.top() + 54.0),
         )
     } else {
         Rect::from_min_max(
@@ -439,7 +439,7 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
     let mut do_refresh = false;
 
     let drop_pos = if is_wide_deck {
-        Pos2::new(screen.left() + 30.0, screen.top() + 74.0)
+        Pos2::new(screen.left() + 16.0, screen.top() + 60.0)
     } else {
         Pos2::new(screen.left() + 14.0, screen.top() + 58.0)
     };
