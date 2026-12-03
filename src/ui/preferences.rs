@@ -68,14 +68,15 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
                     let sub_ease = 1.0 - (1.0 - app.settings_subpage_anim.clamp(0.0, 1.0)).powi(3);
 
                     if let Some(sub_idx) = app.settings_subpage {
-                        let slide_x = (1.0 - sub_ease) * (screen.width() * 0.24);
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(slide_x.max(0.0));
-                            ui.vertical(|ui| {
-                                ui.set_width((screen.width() - slide_x.max(0.0)).max(240.0));
-                                changed |= render_android_subpage(app, ui, p, sub_idx, screen.height());
-                            });
+                        let slide_x = ((1.0 - sub_ease) * (screen.width() * 0.24)).max(0.0);
+                        let sub_rect = Rect::from_min_max(
+                            Pos2::new(area_rect.left() + slide_x, area_rect.top() + 4.0),
+                            Pos2::new(area_rect.right(), (area_rect.bottom() - 28.0).max(area_rect.top() + 120.0)),
+                        );
+                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(sub_rect), |ui| {
+                            ui.set_min_size(sub_rect.size());
+                            ui.set_max_size(sub_rect.size());
+                            changed |= render_android_subpage(app, ui, p, sub_idx, sub_rect.height());
                         });
                     } else {
                         changed |= render_android_root_page(app, ui, p, screen.height());

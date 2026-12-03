@@ -152,7 +152,7 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
                 // Portrait mode: center strictly between top bar and bottom sheet
                 Rect::from_min_max(
                     Pos2::new(rect.left() + 20.0, rect.top() + 64.0),
-                    Pos2::new(rect.right() - 20.0, (rect.bottom() - 262.0).max(rect.top() + 200.0)),
+                    Pos2::new(rect.right() - 20.0, (rect.bottom() - 276.0).max(rect.top() + 200.0)),
                 )
             };
             let scale = (stage.width() / ts.x).min(stage.height() / ts.y);
@@ -335,8 +335,8 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
 
 /// Apple iOS-style horizontal battery pill with crisp shadowed percentage text inside (C3).
 fn draw_ios_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: bool, outline: Color32) {
-    let body = Rect::from_center_size(Pos2::new(center.x - 1.5, center.y), Vec2::new(36.0, 17.0));
-    painter.rect_stroke(body, CornerRadius::same(5), Stroke::new(1.4_f32, outline), StrokeKind::Inside);
+    let body = Rect::from_center_size(Pos2::new(center.x - 1.5, center.y), Vec2::new(38.0, 18.0));
+    painter.rect_stroke(body, CornerRadius::same(5), Stroke::new(1.5_f32, outline), StrokeKind::Inside);
 
     let cap = Rect::from_min_size(
         Pos2::new(body.right() + 1.5, center.y - 3.0),
@@ -345,13 +345,13 @@ fn draw_ios_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: 
     painter.rect_filled(cap, CornerRadius::same(1), outline);
 
     let fill_color = if charging {
-        Color32::from_rgb(0x4A, 0xDE, 0x80)
+        Color32::from_rgb(0x34, 0xC7, 0x59)
     } else if level <= 20 {
-        Color32::from_rgb(0xF8, 0x71, 0x71)
+        Color32::from_rgb(0xFF, 0x3B, 0x30)
     } else if level <= 35 {
-        Color32::from_rgb(0xFD, 0xD6, 0x63)
+        Color32::from_rgb(0xFF, 0xCC, 0x00)
     } else {
-        Color32::from_rgb(0x6C, 0xD4, 0x9B)
+        Color32::from_rgb(0x34, 0xC7, 0x59)
     };
     let inner_max_w = (body.width() - 4.0).max(1.0);
     let fill_w = (inner_max_w * (level.min(100) as f32 / 100.0)).max(2.0);
@@ -451,17 +451,9 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
         .fixed_pos(drop_pos)
         .show(ctx, |ui| {
             Frame::new()
-                .fill(p.surface_hover)
-                .stroke(Stroke::new(
-                    1.0_f32,
-                    Color32::from_rgba_unmultiplied(
-                        p.border_strong.r(),
-                        p.border_strong.g(),
-                        p.border_strong.b(),
-                        100,
-                    ),
-                ))
-                .corner_radius(CornerRadius::same(22))
+                .fill(p.surface)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .corner_radius(CornerRadius::same(18))
                 .shadow(p.toast_shadow)
                 .inner_margin(Margin::same(14))
                 .show(ui, |ui| {
