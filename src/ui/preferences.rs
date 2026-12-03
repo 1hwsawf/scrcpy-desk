@@ -477,19 +477,20 @@ fn render_android_subpage(
 
     Frame::new()
         .inner_margin(Margin {
-            left: 18,
-            right: 18,
-            top: 8,
-            bottom: 30,
+            left: 16,
+            right: 16,
+            top: 6,
+            bottom: 8,
         })
         .show(ui, |ui| {
-            // Native Android Subpage Top App Bar (`←` + Title)
+            // Unified Top App Bar (`←` + Title, matching root page)
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 let (back_r, back_resp) =
-                    ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+                    ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
                 if back_resp.hovered() {
                     ui.painter()
-                        .circle_filled(back_r.center(), 18.0, p.surface_hover);
+                        .circle_filled(back_r.center(), 20.0, p.surface_hover);
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 draw_icon(
@@ -501,17 +502,16 @@ fn render_android_subpage(
                 if back_resp.clicked() {
                     app.settings_subpage = None;
                 }
-                ui.add_space(6.0);
                 ui.label(
                     RichText::new(title)
-                        .size(20.0)
+                        .size(22.0)
                         .strong()
                         .color(p.text_primary),
                 );
             });
 
-            ui.add_space(8.0);
-            let scroll_max_h = (ui.available_height() - 12.0).max(200.0);
+            ui.add_space(10.0);
+            let scroll_max_h = (ui.available_height() - 10.0).max(200.0);
 
             egui::ScrollArea::vertical()
                 .id_salt(("android_settings_sub_scroll_v8", sub_idx))
@@ -519,19 +519,26 @@ fn render_android_subpage(
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    match sub_idx {
-                        0 => changed |= render_general_section(app, ui, p),
-                        1 => changed |= render_vd_section(app, ui, p),
-                        2 => changed |= render_video_section(app, ui, p),
-                        3 => changed |= render_audio_controls_section(app, ui, p),
-                        4 => changed |= render_camera_section(app, ui, p),
-                        _ => {
-                            changed |= render_logs_env_section(app, ui, p);
-                            ui.add_space(12.0);
-                            render_about_section(app, ui, p);
-                        }
-                    }
-                    ui.add_space(28.0);
+                    Frame::new()
+                        .fill(p.surface)
+                        .corner_radius(CornerRadius::same(24))
+                        .inner_margin(Margin::symmetric(16, 12))
+                        .show(ui, |ui| {
+                            ui.set_width((ui.available_width() - 32.0).max(180.0));
+                            match sub_idx {
+                                0 => changed |= render_general_section(app, ui, p),
+                                1 => changed |= render_vd_section(app, ui, p),
+                                2 => changed |= render_video_section(app, ui, p),
+                                3 => changed |= render_audio_controls_section(app, ui, p),
+                                4 => changed |= render_camera_section(app, ui, p),
+                                _ => {
+                                    changed |= render_logs_env_section(app, ui, p);
+                                    ui.add_space(12.0);
+                                    render_about_section(app, ui, p);
+                                }
+                            }
+                        });
+                    ui.add_space(24.0);
                 });
         });
 
@@ -543,7 +550,7 @@ fn section_title(ui: &mut Ui, p: &Palette, title: &str) {
     ui.add_space(8.0);
     ui.label(
         RichText::new(title)
-            .size(12.0)
+            .size(12.5)
             .strong()
             .color(p.accent),
     );
@@ -574,7 +581,7 @@ fn setting_row(
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
     ui.painter().line_segment(
         [Pos2::new(r.left(), r.center().y), Pos2::new(r.right(), r.center().y)],
-        Stroke::new(1.0_f32, p.border),
+        Stroke::new(1.0_f32, p.surface_elevated),
     );
     ui.add_space(6.0);
 }
@@ -1126,7 +1133,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
 
 fn render_about_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) {
     let lang = app.config.language;
-    section_title(ui, p, "Scrcpy Desk v0.0.8");
+    section_title(ui, p, "Scrcpy Desk v0.0.14");
     ui.label(
         RichText::new(t(
             lang,

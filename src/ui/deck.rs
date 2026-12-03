@@ -33,11 +33,11 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
     };
 
     if is_wide {
-        // Large-screen Dual-Pane Workspace (balanced 304px left + spacious right):
-        let ctrl_h = 232.0_f32;
+        // Large-screen Dual-Pane Workspace (328px left + 16px gap + spacious right):
+        let ctrl_h = 228.0_f32;
         let left_rect = Rect::from_min_max(
             Pos2::new(screen.left() + 16.0, (screen.bottom() - 16.0 - ctrl_h).max(screen.top() + 80.0)),
-            Pos2::new(screen.left() + 320.0, screen.bottom() - 16.0),
+            Pos2::new(screen.left() + 344.0, screen.bottom() - 16.0),
         );
         egui::Area::new(egui::Id::new("wide_left_deck_v10"))
             .order(Order::Middle)
@@ -59,9 +59,9 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                     });
             });
 
-        // Right Pane: Spacious Expanded App Launcher Workspace
+        // Right Pane: Spacious Expanded App Launcher Workspace (guaranteed 16px gap from left pane)
         let right_rect = Rect::from_min_max(
-            Pos2::new(screen.left() + 336.0, screen.top() + 16.0),
+            Pos2::new(screen.left() + 360.0, screen.top() + 16.0),
             Pos2::new(screen.right() - 16.0, screen.bottom() - 16.0),
         );
         if right_rect.width() >= 260.0 {
@@ -289,7 +289,7 @@ fn render_collapsed_controls(
     let is_running = !serial.is_empty() && app.is_device_mirroring(&serial);
     let fps = app.live_fps.get(&serial).copied();
 
-    // 1. Segmented Mode Switch (crisp track + elevated active pill)
+    // 1. Segmented Mode Switch with Smooth Sliding Active Indicator (260ms ease + scale 0.96 on press)
     let seg_w = ui.available_width();
     let (seg_rect, _) = ui.allocate_exact_size(Vec2::new(seg_w, 40.0), Sense::hover());
     let (track_bg, track_border) = if p.is_dark {
@@ -310,74 +310,120 @@ fn render_collapsed_controls(
         (LaunchMode::VirtualDisplay, t(lang, "虚拟屏", "Virtual")),
         (LaunchMode::Camera, t(lang, "摄像头", "Camera")),
     ];
+    let target_idx = match app.config.launch_mode {
+        LaunchMode::Physical => 0.0_f32,
+        LaunchMode::VirtualDisplay => 1.0_f32,
+        LaunchMode::Camera => 2.0_f32,
+    };
+    let anim_pos = ctx.animate_value_with_time(ui.id().with("mode_slider_pos_v14"), target_idx, 0.26);
+
     let item_w = (seg_rect.width() - 8.0) / 3.0;
+    let mut item_rects = [Rect::NOTHING; 3];
+    let mut any_down_idx: Option<usize> = None;
     let mut next_mode = None;
-    for (idx, (mode, label)) in modes.iter().enumerate() {
+
+    for (idx, (mode, _)) in modes.iter().enumerate() {
         let r = Rect::from_min_size(
             Pos2::new(seg_rect.left() + 4.0 + idx as f32 * item_w, seg_rect.top() + 4.0),
             Vec2::new(item_w, seg_rect.height() - 8.0),
         );
+        item_rects[idx] = r;
         let resp = ui.interact(r, ui.id().with(("seg_mode", idx)), Sense::click());
-        let active = app.config.launch_mode == *mode;
-        if active {
-            let (pill_bg, pill_border) = if p.is_dark {
-                (Color32::from_rgb(0x2D, 0x37, 0x48), Color32::from_rgb(0x47, 0x55, 0x69))
-            } else {
-                (Color32::WHITE, Color32::from_rgb(0xCB, 0xD5, 0xE1))
-            };
-            if !p.is_dark {
-                ui.painter().rect_filled(
-                    r.translate(Vec2::new(0.0, 1.0)),
-                    CornerRadius::same(11),
-                    Color32::from_rgba_unmultiplied(15, 23, 42, 24),
-                );
-            }
-            ui.painter().rect(
-                r,
-                CornerRadius::same(11),
-                pill_bg,
-                Stroke::new(1.0_f32, pill_border),
-                StrokeKind::Inside,
-            );
-        } else if resp.hovered() {
+        if resp.is_pointer_button_down_on() {
+            any_down_idx = Some(idx);
+        }
+        if resp.hovered() && app.config.launch_mode != *mode {
             let hov = if p.is_dark {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+                Color32::from_rgba_unmultiplied(255, 255, 255, 12)
             } else {
-                Color32::from_rgba_unmultiplied(15, 23, 42, 12)
+                Color32::from_rgba_unmultiplied(15, 23, 42, 10)
             };
             ui.painter().rect_filled(r, CornerRadius::same(11), hov);
         }
-        let text_col = if active {
-            if p.is_dark {
-                Color32::WHITE
-            } else {
-                Color32::from_rgb(0x1D, 0x4E, 0xD8)
-            }
-        } else {
-            p.text_secondary
-        };
+        if resp.hovered() {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() && app.config.launch_mode != *mode {
+            next_mode = Some(*mode);
+        }
+    }
+
+    // Single sliding Active Indicator pill underneath the text
+    let slider_x = seg_rect.left() + 4.0 + anim_pos * item_w;
+    let mut slider_rect = Rect::from_min_size(
+        Pos2::new(slider_x, seg_rect.top() + 4.0),
+        Vec2::new(item_w, seg_rect.height() - 8.0),
+    );
+    if any_down_idx.is_some() {
+        // Subtle press scale(0.96)
+        slider_rect = slider_rect.shrink2(Vec2::new(
+            slider_rect.width() * 0.02,
+            slider_rect.height() * 0.02,
+        ));
+    }
+    let (pill_bg, pill_border) = if p.is_dark {
+        (Color32::from_rgb(0x2D, 0x37, 0x48), Color32::from_rgb(0x47, 0x55, 0x69))
+    } else {
+        (Color32::WHITE, Color32::from_rgb(0xCB, 0xD5, 0xE1))
+    };
+    if !p.is_dark {
+        ui.painter().rect_filled(
+            slider_rect.translate(Vec2::new(0.0, 1.0)),
+            CornerRadius::same(11),
+            Color32::from_rgba_unmultiplied(15, 23, 42, 24),
+        );
+    }
+    ui.painter().rect(
+        slider_rect,
+        CornerRadius::same(11),
+        pill_bg,
+        Stroke::new(1.0_f32, pill_border),
+        StrokeKind::Inside,
+    );
+
+    // Smoothly interpolate label colors as the slider glides across
+    let lerp_c = |a: Color32, b: Color32, t: f32| -> Color32 {
+        egui::lerp(egui::Rgba::from(a)..=egui::Rgba::from(b), t).into()
+    };
+    let active_ink = if p.is_dark {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(0x1D, 0x4E, 0xD8)
+    };
+    for (idx, (_, label)) in modes.iter().enumerate() {
+        let weight = (1.0 - (anim_pos - idx as f32).abs()).clamp(0.0, 1.0);
+        let text_col = lerp_c(p.text_secondary, active_ink, weight);
         ui.painter().text(
-            r.center(),
+            item_rects[idx].center(),
             Align2::CENTER_CENTER,
             *label,
             FontId::proportional(13.0),
             text_col,
         );
-        if resp.hovered() {
-            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if resp.clicked() {
-            next_mode = Some(*mode);
-        }
     }
+
     if let Some(m) = next_mode {
         app.config.launch_mode = m;
         app.save_config();
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new("cta_mode_changed_at"), Instant::now());
+        });
     }
 
     ui.add_space(10.0);
 
-    // 2. Full-width Primary CTA Row (`▶ 启动投屏` — cobalt blue #2563EB)
+    // 2. Full-width Primary CTA Row with smooth fade + 4px vertical micro-slide on mode switch
+    let cta_anim = ctx
+        .data(|d| d.get_temp::<Instant>(egui::Id::new("cta_mode_changed_at")))
+        .map(|t| (t.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0))
+        .unwrap_or(1.0);
+    if cta_anim < 1.0 {
+        ctx.request_repaint();
+    }
+    let cta_ease = 1.0 - (1.0 - cta_anim).powi(3);
+    let cta_dy = (1.0 - cta_ease) * 4.0;
+    let cta_alpha = (0.35 + 0.65 * cta_ease).clamp(0.0, 1.0);
+
     let row_w = ui.available_width();
     let btn_h = 48.0_f32;
     let cta_cobalt = if p.is_dark {
@@ -443,23 +489,30 @@ fn render_collapsed_controls(
         Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
+    let ink_anim = Color32::from_rgba_unmultiplied(
+        ink.r(),
+        ink.g(),
+        ink.b(),
+        ((ink.a() as f32) * cta_alpha).round() as u8,
+    );
     let galley = ui
         .painter()
-        .layout_no_wrap(label.clone(), FontId::proportional(14.5), ink);
+        .layout_no_wrap(label.clone(), FontId::proportional(14.5), ink_anim);
     let total_w = 16.0 + 7.0 + galley.size().x;
     let sx = pr.center().x - total_w * 0.5;
+    let cy = pr.center().y + cta_dy;
     draw_icon(
         ui.painter(),
-        Rect::from_center_size(Pos2::new(sx + 8.0, pr.center().y), Vec2::splat(15.0)),
+        Rect::from_center_size(Pos2::new(sx + 8.0, cy), Vec2::splat(15.0)),
         icon,
-        ink,
+        ink_anim,
     );
     ui.painter().text(
-        Pos2::new(sx + 23.0, pr.center().y),
+        Pos2::new(sx + 23.0, cy),
         Align2::LEFT_CENTER,
         &label,
         FontId::proportional(14.5),
-        ink,
+        ink_anim,
     );
     if presp.hovered() && (is_online || is_running) {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -476,9 +529,9 @@ fn render_collapsed_controls(
 
     ui.add_space(10.0);
 
-    // 3. Favorite Apps Row (strictly aligned with responsive cell width)
-    let (_, cell_w) = compute_grid_metrics(ui.available_width());
-    render_favorites_only_row(app, ctx, ui, p, &serial, is_online, cell_w);
+    // 3. Favorite Apps Row (strictly constrained to available_width so left pane NEVER overflows!)
+    let fav_cell_w = ((ui.available_width() - 3.0 * 8.0) / 4.0).floor().max(58.0);
+    render_favorites_only_row(app, ctx, ui, p, &serial, is_online, fav_cell_w);
 }
 
 #[allow(dead_code)]
