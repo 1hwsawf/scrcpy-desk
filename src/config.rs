@@ -244,6 +244,10 @@ pub struct MirrorOptions {
     pub prevent_pc_sleep: bool,
     pub no_control: bool,
     pub custom_window_title: String,
+    /// Enable synced video+audio jitter buffer delay for poor networks (default: false)
+    pub network_buffer_enabled: bool,
+    /// Network buffer delay in ms when enabled (100..=3000 ms, i.e. 0.1s..=3.0s; default: 500ms)
+    pub network_buffer_ms: u32,
     /// Video buffering delay in ms (0 = lowest latency, up to 200ms)
     pub video_buffer_ms: u32,
     /// Audio buffering delay in ms (default 50ms)
@@ -281,6 +285,8 @@ impl Default for MirrorOptions {
             prevent_pc_sleep: true,
             no_control: false,
             custom_window_title: String::new(),
+            network_buffer_enabled: false,
+            network_buffer_ms: 500,
             video_buffer_ms: 0,
             audio_buffer_ms: 50,
             no_clipboard_autosync: false,

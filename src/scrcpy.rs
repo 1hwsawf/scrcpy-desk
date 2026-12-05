@@ -956,10 +956,18 @@ pub fn build_scrcpy_args(
             args.push(format!("--render-driver={}", options.render_driver));
         }
         args.push("--render-fit=letterbox".to_string());
+        if options.network_buffer_enabled {
+            let buf_ms = options.network_buffer_ms.clamp(100, 3000);
+            args.push(format!("--video-buffer={}", buf_ms));
+        }
         if camera.enable_mic && !force_no_audio {
             args.push("--audio-source=mic".to_string());
             if !options.audio_codec.is_empty() && options.audio_codec != "opus" {
                 args.push(format!("--audio-codec={}", options.audio_codec));
+            }
+            if options.network_buffer_enabled {
+                let buf_ms = options.network_buffer_ms.clamp(100, 3000);
+                args.push(format!("--audio-buffer={}", buf_ms));
             }
         } else {
             args.push("--no-audio".to_string());
@@ -1068,7 +1076,10 @@ pub fn build_scrcpy_args(
         {
             args.push(format!("--capture-orientation={}", options.orientation));
         }
-        if options.video_buffer_ms > 0 {
+        if options.network_buffer_enabled {
+            let buf_ms = options.network_buffer_ms.clamp(100, 3000);
+            args.push(format!("--video-buffer={}", buf_ms));
+        } else if options.video_buffer_ms > 0 {
             args.push(format!("--video-buffer={}", options.video_buffer_ms));
         }
     }
@@ -1085,7 +1096,10 @@ pub fn build_scrcpy_args(
         if options.audio_bit_rate_kbps > 0 && options.audio_bit_rate_kbps != 128 {
             args.push(format!("--audio-bit-rate={}K", options.audio_bit_rate_kbps));
         }
-        if options.audio_buffer_ms > 0 && options.audio_buffer_ms != 50 {
+        if options.network_buffer_enabled {
+            let buf_ms = options.network_buffer_ms.clamp(100, 3000);
+            args.push(format!("--audio-buffer={}", buf_ms));
+        } else if options.audio_buffer_ms > 0 && options.audio_buffer_ms != 50 {
             args.push(format!("--audio-buffer={}", options.audio_buffer_ms));
         }
     }
@@ -1245,5 +1259,60 @@ List of apps:
         assert!(args.contains(&"--no-audio".to_string()));
         assert!(args.contains(&"--no-vd-system-decorations".to_string()));
         assert!(args.contains(&"--print-fps".to_string()));
+        assert!(!args.iter().any(|a| a.starts_with("--video-buffer=")));
+        assert!(!args.iter().any(|a| a.starts_with("--audio-buffer=")));
+    }
+
+    #[test]
+    fn network_buffer_delay_emits_clamped_video_and_audio_buffers_when_enabled() {
+        let mut opts = MirrorOptions::default();
+        opts.network_buffer_enabled = true;
+        opts.network_buffer_ms = 1500;
+        let vd = VirtualDisplayOptions::default();
+        let cam = CameraOptions::default();
+
+        let args = build_scrcpy_args(
+            "DEV1",
+            "Pixel",
+            LaunchMode::VirtualDisplay,
+            &opts,
+            &vd,
+            &cam,
+            None,
+            None,
+            false,
+        );
+        assert!(args.contains(&"--video-buffer=1500".to_string()));
+        assert!(args.contains(&"--audio-buffer=1500".to_string()));
+
+        opts.network_buffer_ms = 5000;
+        let clamped_hi = build_scrcpy_args(
+            "DEV1",
+            "Pixel",
+            LaunchMode::Physical,
+            &opts,
+            &vd,
+            &cam,
+            None,
+            None,
+            false,
+        );
+        assert!(clamped_hi.contains(&"--video-buffer=3000".to_string()));
+        assert!(clamped_hi.contains(&"--audio-buffer=3000".to_string()));
+
+        opts.network_buffer_ms = 10;
+        let clamped_lo = build_scrcpy_args(
+            "DEV1",
+            "Pixel",
+            LaunchMode::Camera,
+            &opts,
+            &vd,
+            &cam,
+            None,
+            None,
+            false,
+        );
+        assert!(clamped_lo.contains(&"--video-buffer=100".to_string()));
+        assert!(clamped_lo.contains(&"--audio-buffer=100".to_string()));
     }
 }

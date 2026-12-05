@@ -1,6 +1,6 @@
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Frame, Margin, Order, Pos2, Rect, RichText,
-    Sense, Stroke, Ui, Vec2,
+    Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
 use crate::app::{LogLevel, ScrcpyDeskApp, GITHUB_REPO_URL};
@@ -11,7 +11,9 @@ use crate::scrcpy;
 use crate::system;
 use crate::ui::icons::{draw_icon, Icon};
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{studio_button, studio_slider, studio_toggle, ButtonVariant};
+use crate::ui::widgets::{
+    studio_button, studio_slider, studio_slider_stepped, studio_toggle, ButtonVariant,
+};
 
 /// Full-window native Android `投屏设置` (Desk Settings) — matching 图二 & 图四.
 /// Smooth Shared-Axis X transitions between Root ↔ Subpage and smooth Activity open/close.
@@ -203,15 +205,26 @@ fn render_android_root_page(
                 app.config.virtual_display.default_dpi,
                 t(lang, "独立应用窗口", "Independent app windows")
             );
+            let buf_tag = if app.config.mirror.network_buffer_enabled {
+                let secs = app.config.mirror.network_buffer_ms.clamp(100, 3000) as f32 / 1000.0;
+                if lang.is_en() {
+                    format!(" · Buffer {:.1}s", secs)
+                } else {
+                    format!(" · 缓冲 {:.1}s", secs)
+                }
+            } else {
+                String::new()
+            };
             let video_sub = format!(
-                "{} · {} Mbps · {}",
+                "{} · {} Mbps · {}{}",
                 if app.config.mirror.max_fps == 0 {
                     format!("{} Hz", app.monitor_max_fps)
                 } else {
                     format!("{} FPS", app.config.mirror.max_fps)
                 },
                 app.config.mirror.video_bit_rate_mbps,
-                app.config.mirror.video_codec.to_uppercase()
+                app.config.mirror.video_codec.to_uppercase(),
+                buf_tag
             );
             let audio_sub = if app.config.mirror.enable_audio {
                 format!(
@@ -274,7 +287,7 @@ fn render_android_root_page(
                     Icon::AndroidTune,
                     t(lang, "画质与帧率", "Video & Display"),
                     video_sub,
-                    "video bitrate fps codec h264 h265 av1 max size orientation buffer fullscreen borderless screen off 画质 码率 帧率 编码 分辨率 旋转 熄屏 全屏",
+                    "video bitrate fps codec h264 h265 av1 max size orientation buffer delay network lag fullscreen borderless screen off 画质 码率 帧率 编码 分辨率 旋转 熄屏 全屏 延迟 缓冲 弱网 卡顿",
                 ),
                 (
                     1,
@@ -304,7 +317,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "实时日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.1.5",
+                        "{} · v0.1.6",
                         t(lang, "运行日志、环境与缓存", "Runtime logs, paths & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -889,17 +902,93 @@ fn render_video_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bo
                     }
                 });
         });
-        card.block(|ui| {
-            changed |= studio_slider(
-                ui,
-                p,
-                t(lang, "视频缓冲延迟 (0 = 极速低延迟)", "Video Buffer (0 = Lowest Latency)"),
-                &mut app.config.mirror.video_buffer_ms,
-                0..=200,
-                "ms",
-            )
-            .changed();
-        });
+    });
+
+    section_title(ui, p, t(lang, "弱网缓冲延迟", "Network Buffer Delay"));
+    settings_card(ui, p, |card| {
+        card.row(
+            t(lang, "开启弱网缓冲延迟", "Enable Buffer Delay"),
+            Some(t(
+                lang,
+                "网络不稳定时增加 0.1~3.0 秒音画同步缓冲，改善观看流畅度（默认关闭）",
+                "Adds 0.1–3.0s synced video & audio buffer for smoother playback on poor networks (default off)",
+            )),
+            |ui| {
+                changed |=
+                    studio_toggle(ui, p, &mut app.config.mirror.network_buffer_enabled).changed();
+            },
+        );
+        if app.config.mirror.network_buffer_enabled {
+            app.config.mirror.network_buffer_ms =
+                app.config.mirror.network_buffer_ms.clamp(100, 3000);
+            let secs = app.config.mirror.network_buffer_ms as f32 / 1000.0;
+            let badge = format!("{:.1} s ({} ms)", secs, app.config.mirror.network_buffer_ms);
+            card.block(|ui| {
+                changed |= studio_slider_stepped(
+                    ui,
+                    p,
+                    t(lang, "缓冲时长 (0.1s – 3.0s)", "Buffer Duration (0.1s – 3.0s)"),
+                    &mut app.config.mirror.network_buffer_ms,
+                    100..=3000,
+                    100,
+                    &badge,
+                )
+                .changed();
+
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                    for (ms, lbl) in [
+                        (200u32, "0.2s"),
+                        (500u32, "0.5s"),
+                        (1000u32, "1.0s"),
+                        (2000u32, "2.0s"),
+                        (3000u32, "3.0s"),
+                    ] {
+                        let active = app.config.mirror.network_buffer_ms == ms;
+                        let (cr, cresp) =
+                            ui.allocate_exact_size(Vec2::new(50.0, 28.0), Sense::click());
+                        let fill = if active {
+                            p.accent
+                        } else if cresp.hovered() {
+                            p.surface_hover
+                        } else {
+                            p.surface_subtle
+                        };
+                        let stroke = Stroke::new(
+                            1.0_f32,
+                            if active { p.accent } else { p.border },
+                        );
+                        let ink = if active {
+                            p.accent_btn_ink
+                        } else {
+                            p.text_secondary
+                        };
+                        ui.painter().rect(
+                            cr,
+                            CornerRadius::same(14),
+                            fill,
+                            stroke,
+                            StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            cr.center(),
+                            Align2::CENTER_CENTER,
+                            lbl,
+                            FontId::proportional(12.0),
+                            ink,
+                        );
+                        if cresp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if cresp.clicked() {
+                            app.config.mirror.network_buffer_ms = ms;
+                            changed = true;
+                        }
+                    }
+                });
+            });
+        }
     });
 
     section_title(ui, p, t(lang, "窗口与屏幕行为", "Window & Screen"));
@@ -1439,7 +1528,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
                             .inner_margin(Margin::symmetric(8, 2))
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new("v0.1.5")
+                                    RichText::new("v0.1.6")
                                         .size(11.5)
                                         .strong()
                                         .color(p.accent_text),

@@ -144,8 +144,9 @@ pub fn studio_button_sized(
     resp
 }
 
+/// Material Design 3 Switch (52×30 pill: OFF outline + r=7.5 thumb, ON primary fill + r=11 thumb + ✓, hover/press halo).
 pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
-    let desired = Vec2::new(50.0, 30.0);
+    let desired = Vec2::new(52.0, 30.0);
     let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -155,8 +156,14 @@ pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    let how_on = ui.ctx().animate_bool_responsive(resp.id, *on);
+    let how_on = ui.ctx().animate_bool_with_time(resp.id, *on, 0.16);
+    let hover_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
+    let pressed = resp.is_pointer_button_down_on();
+
     if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
         let track_off = if p.is_dark {
             Color32::from_rgb(0x2B, 0x30, 0x3B)
         } else {
@@ -177,60 +184,71 @@ pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
             how_on,
         )
         .into();
-        let radius = rect.height() * 0.5;
-        ui.painter().rect(
+        let radius = (rect.height() * 0.5).round() as u8;
+        painter.rect(
             rect,
-            CornerRadius::same(radius as u8),
+            CornerRadius::same(radius),
             bg,
-            Stroke::new(2.0_f32, border_col),
+            Stroke::new(1.8_f32, border_col),
             StrokeKind::Inside,
         );
 
-        // Android 17 M3 Expressive thumb: 20px (r=10) off with ×, grows to 22px (r=11) on with ✓
-        let knob_radius = egui::lerp(10.0..=11.0, how_on);
-        let knob_x = egui::lerp((rect.left() + 14.0)..=(rect.right() - 14.0), how_on);
+        // Authentic M3 thumb morph: r=7.5 (15px) when OFF -> r=11.0 (22px) when ON, +1.5px when pressed
+        let base_r = egui::lerp(7.5_f32..=11.0_f32, how_on);
+        let knob_radius = if pressed { base_r + 1.5 } else { base_r };
+        let knob_x = egui::lerp((rect.left() + 15.0)..=(rect.right() - 15.0), how_on);
         let center = Pos2::new(knob_x, rect.center().y);
+
+        // M3 hover / press state layer halo
+        if hover_t > 0.01 || pressed {
+            let halo_alpha = if pressed { 38 } else { (hover_t * 24.0) as u8 };
+            let halo_base = if *on { p.accent } else { p.text_secondary };
+            painter.circle_filled(
+                center,
+                16.0,
+                Color32::from_rgba_unmultiplied(
+                    halo_base.r(),
+                    halo_base.g(),
+                    halo_base.b(),
+                    halo_alpha,
+                ),
+            );
+        }
+
         let off_knob = if p.is_dark {
             Color32::from_rgb(0x9C, 0xA3, 0xAF)
         } else {
             Color32::from_rgb(0x74, 0x77, 0x7F)
         };
-        let on_knob = if p.is_dark { p.accent_btn_ink } else { Color32::WHITE };
+        let on_knob = if p.is_dark {
+            p.accent_btn_ink
+        } else {
+            Color32::WHITE
+        };
         let knob_col: Color32 = egui::lerp(
             egui::Rgba::from(off_knob)..=egui::Rgba::from(on_knob),
             how_on,
         )
         .into();
-        ui.painter().circle_filled(center, knob_radius, knob_col);
+        painter.circle_filled(center, knob_radius, knob_col);
 
-        // Vector × (off) / ✓ (on) inside thumb
-        if how_on < 0.5 {
-            let a = ((1.0 - how_on * 2.0) * 255.0).round() as u8;
-            let base = if p.is_dark {
-                Color32::from_rgb(0x18, 0x1B, 0x22)
-            } else {
-                Color32::WHITE
-            };
-            let ic_col = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), a);
-            let st = Stroke::new(1.7_f32, ic_col);
-            ui.painter().line_segment(
-                [Pos2::new(center.x - 3.6, center.y - 3.6), Pos2::new(center.x + 3.6, center.y + 3.6)],
-                st,
-            );
-            ui.painter().line_segment(
-                [Pos2::new(center.x + 3.6, center.y - 3.6), Pos2::new(center.x - 3.6, center.y + 3.6)],
-                st,
-            );
-        } else {
+        // Crisp M3 vector ✓ inside thumb when ON
+        if how_on > 0.5 {
             let a = (((how_on - 0.5) * 2.0) * 255.0).round() as u8;
             let ic_col = Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), a);
             let st = Stroke::new(1.9_f32, ic_col);
-            ui.painter().line_segment(
-                [Pos2::new(center.x - 4.2, center.y + 0.2), Pos2::new(center.x - 1.1, center.y + 3.3)],
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 4.0, center.y + 0.2),
+                    Pos2::new(center.x - 1.0, center.y + 3.2),
+                ],
                 st,
             );
-            ui.painter().line_segment(
-                [Pos2::new(center.x - 1.1, center.y + 3.3), Pos2::new(center.x + 4.4, center.y - 3.2)],
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 1.0, center.y + 3.2),
+                    Pos2::new(center.x + 4.3, center.y - 3.1),
+                ],
                 st,
             );
         }
@@ -423,7 +441,7 @@ pub fn studio_checkbox(ui: &mut Ui, p: &Palette, checked: &mut bool, label: &str
     resp
 }
 
-/// Android 17 Material 3 Expressive split-track slider with vertical bar handle (matching image_5.png).
+/// Material Design 3 Expressive split-track slider with crisp vertical handle, unified hit-test, and instant drag response.
 pub fn studio_slider(
     ui: &mut Ui,
     p: &Palette,
@@ -432,13 +450,26 @@ pub fn studio_slider(
     range: std::ops::RangeInclusive<u32>,
     suffix: &str,
 ) -> Response {
-    let min_v = *range.start() as f32;
-    let max_v = (*range.end() as f32).max(min_v + 1.0);
     let val_text = if suffix.is_empty() {
         format!("{}", *value)
     } else {
         format!("{} {}", *value, suffix)
     };
+    studio_slider_stepped(ui, p, label, value, range, 1, &val_text)
+}
+
+/// Material Design 3 Expressive slider with custom step snapping and formatted value badge.
+pub fn studio_slider_stepped(
+    ui: &mut Ui,
+    p: &Palette,
+    label: &str,
+    value: &mut u32,
+    range: std::ops::RangeInclusive<u32>,
+    step: u32,
+    val_text: &str,
+) -> Response {
+    let min_v = *range.start() as f32;
+    let max_v = (*range.end() as f32).max(min_v + 1.0);
 
     ui.horizontal(|ui| {
         ui.label(
@@ -447,30 +478,41 @@ pub fn studio_slider(
                 .color(p.text_primary),
         );
         ui.with_layout(egui::Layout::right_to_left(eframe::egui::Align::Center), |ui| {
-            ui.label(
-                RichText::new(val_text)
-                    .size(12.5)
-                    .strong()
-                    .color(p.accent_text),
-            );
+            Frame::new()
+                .fill(p.accent_soft)
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::symmetric(8, 2))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(val_text)
+                            .size(12.0)
+                            .strong()
+                            .color(p.accent_text),
+                    );
+                });
         });
     });
     ui.add_space(6.0);
 
     let w = ui.available_width().max(120.0);
-    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::click_and_drag());
+    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click_and_drag());
 
-    if resp.hovered() || resp.dragged() {
+    let pad = 8.0_f32;
+    let usable = (rect.width() - pad * 2.0).max(1.0);
+
+    if resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    } else if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    if resp.clicked() || resp.dragged() {
+    if resp.clicked() || resp.drag_started() || resp.dragged() {
         if let Some(pos) = resp.interact_pointer_pos() {
-            let pad = 6.0;
-            let usable = (rect.width() - pad * 2.0).max(1.0);
             let frac = ((pos.x - (rect.left() + pad)) / usable).clamp(0.0, 1.0);
-            let next = (min_v + frac * (max_v - min_v)).round() as u32;
-            let clamped = next.clamp(*range.start(), *range.end());
+            let raw = min_v + frac * (max_v - min_v);
+            let step_f = step.max(1) as f32;
+            let snapped = ((raw - min_v) / step_f).round() * step_f + min_v;
+            let clamped = (snapped.round() as u32).clamp(*range.start(), *range.end());
             if clamped != *value {
                 *value = clamped;
                 resp.mark_changed();
@@ -480,12 +522,10 @@ pub fn studio_slider(
 
     if ui.is_rect_visible(rect) {
         let frac = ((*value as f32 - min_v) / (max_v - min_v)).clamp(0.0, 1.0);
-        let pad = 4.0;
-        let usable = (rect.width() - pad * 2.0).max(1.0);
         let handle_x = rect.left() + pad + frac * usable;
         let track_h = 14.0_f32;
         let track_top = rect.center().y - track_h * 0.5;
-        let gap = 5.0_f32;
+        let gap = 6.0_f32;
 
         // Left active track
         let left_end = (handle_x - gap).max(rect.left());
@@ -515,13 +555,28 @@ pub fn studio_slider(
             );
         }
 
-        // Vertical pill handle (4x26)
+        // M3 Expressive vertical pill handle (widens slightly & adds subtle halo when hovered/dragged)
+        let handle_w = if resp.dragged() { 5.5 } else if resp.hovered() { 4.8 } else { 4.0 };
+        let handle_h = if resp.dragged() { 28.0 } else { 26.0 };
         let handle_rect = Rect::from_center_size(
             Pos2::new(handle_x, rect.center().y),
-            Vec2::new(4.0, 26.0),
+            Vec2::new(handle_w, handle_h),
         );
+        if resp.hovered() || resp.dragged() {
+            let halo = Color32::from_rgba_unmultiplied(
+                p.accent.r(),
+                p.accent.g(),
+                p.accent.b(),
+                if resp.dragged() { 40 } else { 24 },
+            );
+            ui.painter().rect_filled(
+                handle_rect.expand(4.0),
+                CornerRadius::same(6),
+                halo,
+            );
+        }
         ui.painter()
-            .rect_filled(handle_rect, CornerRadius::same(2), p.accent);
+            .rect_filled(handle_rect, CornerRadius::same(3), p.accent);
     }
 
     resp

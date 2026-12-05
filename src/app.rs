@@ -171,6 +171,9 @@ pub struct ScrcpyDeskApp {
     // Portrait immersive bottom-sheet App Drawer + Full-Window Native Android Settings
     pub app_drawer_open: bool,
     pub app_drawer_anim: f32,
+    pub drawer_dragging: bool,
+    pub drawer_drag_moved: bool,
+    pub drawer_drag_velocity: f32,
     pub app_search_focused: bool,
     pub settings_open: bool,
     pub settings_anim: f32,
@@ -186,6 +189,7 @@ pub struct ScrcpyDeskApp {
     // Long-press & Drag App Icon to Pin to Favorites (mobile launcher interaction)
     pub drag_hold_candidate: Option<(String, String, Instant, Pos2)>,
     pub dragging_fav_app: Option<(String, String)>,
+    pub drag_just_finished_at: Option<Instant>,
 
     // Close Choice Dialog
     pub show_close_dialog: bool,
@@ -354,6 +358,9 @@ impl ScrcpyDeskApp {
             monitor_max_fps,
             app_drawer_open: false,
             app_drawer_anim: 0.0,
+            drawer_dragging: false,
+            drawer_drag_moved: false,
+            drawer_drag_velocity: 0.0,
             app_search_focused: false,
             settings_open: false,
             settings_anim: 0.0,
@@ -366,6 +373,7 @@ impl ScrcpyDeskApp {
             device_dropdown_open: false,
             drag_hold_candidate: None,
             dragging_fav_app: None,
+            drag_just_finished_at: None,
             show_close_dialog: false,
             close_remember_choice: false,
             force_quit: false,
@@ -2673,11 +2681,11 @@ impl eframe::App for ScrcpyDeskApp {
         self.handle_tray_events(ctx);
         self.handle_dropped_files(ctx);
 
-        // Smooth bottom-sheet App Drawer slide animation (0.0 <-> 1.0)
+        // Smooth bottom-sheet App Drawer slide animation (0.0 <-> 1.0), paused during direct 1:1 dragging
         let target_anim = if self.app_drawer_open { 1.0_f32 } else { 0.0_f32 };
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.033);
         let diff = target_anim - self.app_drawer_anim;
-        let drawer_animating = diff.abs() > 0.0015;
+        let drawer_animating = !self.drawer_dragging && diff.abs() > 0.0015;
         if drawer_animating {
             self.app_drawer_anim += diff * (1.0 - (-dt * 15.0).exp());
             if (target_anim - self.app_drawer_anim).abs() <= 0.0015 {
@@ -2810,6 +2818,7 @@ impl eframe::App for ScrcpyDeskApp {
         // Audit #1: Only tick at 60 FPS during active UI animations/dragging — NOT continuously while mirroring!
         let in_anim = self.theme_reveal.is_some()
             || drawer_animating
+            || self.drawer_dragging
             || settings_animating
             || subpage_animating
             || ctx_menu_animating

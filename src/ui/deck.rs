@@ -179,6 +179,8 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
         }
     }
 
+    let travel = (expanded_h - collapsed_h).max(120.0);
+
     egui::Area::new(egui::Id::new("immersive_bottom_sheet_v7"))
         .order(Order::Middle)
         .fixed_pos(sheet_rect.min)
@@ -206,7 +208,7 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                     ui.set_min_size(sheet_rect.size() - Vec2::new(32.0, 20.0));
                     ui.set_max_size(sheet_rect.size() - Vec2::new(32.0, 20.0));
 
-                    render_sheet_handle(app, ui, p);
+                    render_sheet_handle(app, ui, p, travel);
                     ui.add_space(6.0);
 
                     if anim < 0.35 {
@@ -218,36 +220,74 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
         });
 }
 
-fn render_sheet_handle(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, p: &Palette) {
+fn render_sheet_handle(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, p: &Palette, travel: f32) {
     let (rect, resp) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), 16.0),
+        Vec2::new(ui.available_width(), 28.0),
         Sense::click_and_drag(),
     );
 
-    // Clean drag pill indicator (no text labels)
-    let pill = Rect::from_center_size(
-        rect.center(),
-        Vec2::new(38.0, 4.0),
-    );
-    ui.painter().rect_filled(
-        pill,
-        CornerRadius::same(2),
-        if resp.hovered() { p.text_secondary } else { p.border_strong },
-    );
+    let pointer_down = ui.ctx().input(|i| i.pointer.primary_down());
+    let dt = ui.ctx().input(|i| i.stable_dt).clamp(0.001, 0.05);
 
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    if resp.drag_started() {
+        app.drawer_dragging = true;
+        app.drawer_drag_moved = false;
+        app.drawer_drag_velocity = 0.0;
     }
-    if resp.clicked() {
+
+    if app.drawer_dragging && resp.dragged() {
+        let dy = resp.drag_delta().y;
+        if dy.abs() > 0.25 {
+            app.drawer_drag_moved = true;
+            let delta_anim = -dy / travel;
+            app.app_drawer_anim = (app.app_drawer_anim + delta_anim).clamp(0.0, 1.0);
+            let inst_vel = delta_anim / dt;
+            app.drawer_drag_velocity = app.drawer_drag_velocity * 0.55 + inst_vel * 0.45;
+        }
+    }
+
+    if app.drawer_dragging && (!pointer_down || resp.drag_stopped()) {
+        app.drawer_dragging = false;
+        if app.drawer_drag_moved {
+            let v = app.drawer_drag_velocity;
+            app.app_drawer_open = if v > 0.45 {
+                true
+            } else if v < -0.45 {
+                false
+            } else {
+                app.app_drawer_anim >= 0.42
+            };
+        }
+        app.drawer_drag_velocity = 0.0;
+    }
+
+    if resp.clicked() && !app.drawer_drag_moved {
         app.app_drawer_open = !app.app_drawer_open;
     }
-    if resp.dragged() {
-        let dy = resp.drag_delta().y;
-        if !app.app_drawer_open && dy < -10.0 {
-            app.app_drawer_open = true;
-        } else if app.app_drawer_open && dy > 10.0 {
-            app.app_drawer_open = false;
-        }
+
+    // M3 Drag pill indicator (widens & highlights in accent while dragging)
+    let pill_w = if app.drawer_dragging {
+        52.0
+    } else if resp.hovered() {
+        44.0
+    } else {
+        38.0
+    };
+    let pill_col = if app.drawer_dragging {
+        p.accent
+    } else if resp.hovered() {
+        p.text_secondary
+    } else {
+        p.border_strong
+    };
+    let pill = Rect::from_center_size(rect.center(), Vec2::new(pill_w, 4.5));
+    ui.painter()
+        .rect_filled(pill, CornerRadius::same(3), pill_col);
+
+    if app.drawer_dragging {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    } else if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
 }
 
@@ -746,10 +786,43 @@ fn render_expanded_app_drawer(
     let mut open_settings_app = false;
     let mut open_files_app = false;
     let mut fav_drop_rect: Option<Rect> = None;
+    let mut sticky_drop_rect: Option<Rect> = None;
 
     let pointer_down = ctx.input(|i| i.pointer.primary_down());
     let pointer_pos = ctx.input(|i| i.pointer.latest_pos());
     let is_dragging_fav = app.dragging_fav_app.is_some();
+
+    // Sticky M3 Drop Zone Banner (always reachable even when scrolled deep into the app list)
+    if is_dragging_fav {
+        let (br, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::hover());
+        let drop_zone = br.expand(6.0);
+        let hovered_banner = pointer_pos.is_some_and(|pos| drop_zone.contains(pos));
+        let fill = if hovered_banner {
+            p.accent_soft
+        } else {
+            p.surface_subtle
+        };
+        let stroke = Stroke::new(
+            if hovered_banner { 2.0_f32 } else { 1.2_f32 },
+            if hovered_banner { p.accent } else { p.accent_border },
+        );
+        ui.painter()
+            .rect(br, CornerRadius::same(16), fill, stroke, StrokeKind::Inside);
+        let msg = if hovered_banner {
+            t(lang, "松开立即固定到常用应用", "Release to pin to Favorites")
+        } else {
+            t(lang, "拖到此处固定到「常用应用」", "Drop here to pin to Favorites")
+        };
+        ui.painter().text(
+            br.center(),
+            Align2::CENTER_CENTER,
+            msg,
+            FontId::proportional(13.0),
+            if hovered_banner { p.accent_text } else { p.text_secondary },
+        );
+        sticky_drop_rect = Some(drop_zone);
+        ui.add_space(8.0);
+    }
 
     egui::ScrollArea::vertical()
         .id_salt("app_drawer_scroll_v7")
@@ -1046,17 +1119,31 @@ fn render_expanded_app_drawer(
                                 app.request_app_icon(&serial, &info.package);
                             }
 
-                            // Long-press (~280ms) & drag to pin to `常用应用` (native mobile launcher UX!)
+                            // Long-press (~250ms) & drag to pin to `常用应用` (native mobile launcher UX!)
                             if resp.is_pointer_button_down_on() && app.dragging_fav_app.is_none() {
                                 if let Some(pos) = pointer_pos {
                                     match &app.drag_hold_candidate {
                                         Some((pkg, _, started, start_pos)) if pkg == &info.package => {
-                                            if started.elapsed().as_millis() >= 280
-                                                && pos.distance(*start_pos) < 36.0
-                                            {
-                                                app.dragging_fav_app =
-                                                    Some((info.package.clone(), info.name.clone()));
-                                                app.drag_hold_candidate = None;
+                                            let elapsed = started.elapsed().as_millis() as f32;
+                                            let prog = (elapsed / 250.0).clamp(0.0, 1.0);
+                                            if pos.distance(*start_pos) < 36.0 {
+                                                let ring_c = Pos2::new(resp.rect.center().x, resp.rect.top() + 27.0);
+                                                let ring_col = Color32::from_rgba_unmultiplied(
+                                                    p.accent.r(),
+                                                    p.accent.g(),
+                                                    p.accent.b(),
+                                                    (prog * 190.0) as u8,
+                                                );
+                                                ui.painter().circle_stroke(
+                                                    ring_c,
+                                                    24.0 + (1.0 - prog) * 4.0,
+                                                    Stroke::new(2.2_f32, ring_col),
+                                                );
+                                                if elapsed >= 250.0 {
+                                                    app.dragging_fav_app =
+                                                        Some((info.package.clone(), info.name.clone()));
+                                                    app.drag_hold_candidate = None;
+                                                }
                                             }
                                         }
                                         _ => {
@@ -1071,9 +1158,13 @@ fn render_expanded_app_drawer(
                                 }
                             }
 
+                            let drag_cooldown = app
+                                .drag_just_finished_at
+                                .is_some_and(|t| t.elapsed().as_millis() < 240);
                             if (resp.clicked() || resp.double_clicked())
                                 && is_online
                                 && app.dragging_fav_app.is_none()
+                                && !drag_cooldown
                             {
                                 if !query.is_empty() {
                                     app.config.record_search_term(&app.app_search_filter);
@@ -1095,6 +1186,7 @@ fn render_expanded_app_drawer(
 
     // Floating lifted ghost preview while dragging an app icon to `常用应用`
     if let Some((ref pkg, ref name)) = app.dragging_fav_app.clone() {
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         if let Some(pos) = pointer_pos {
             let tex = app.app_icons.get(pkg).cloned();
             egui::Area::new(egui::Id::new("dragging_fav_ghost_v8"))
@@ -1140,32 +1232,35 @@ fn render_expanded_app_drawer(
                 });
         }
         if !pointer_down {
-            if let (Some(pos), Some(drop_r)) = (pointer_pos, fav_drop_rect) {
-                if drop_r.contains(pos) {
-                    if !app.config.pinned_tray_apps.iter().any(|x| &x.package == pkg) {
-                        app.config.pinned_tray_apps.push(crate::config::PinnedTrayApp {
-                            package: pkg.clone(),
-                            name: name.clone(),
-                        });
-                        app.save_config();
-                        let msg = if lang.is_en() {
-                            format!("Pinned \"{}\" to Favorites", name)
-                        } else {
-                            format!("已将「{}」添加到常用应用", name)
-                        };
-                        app.push_toast(LogLevel::Success, msg, None);
+            let dropped_in_target = pointer_pos.is_some_and(|pos| {
+                sticky_drop_rect.is_some_and(|r| r.contains(pos))
+                    || fav_drop_rect.is_some_and(|r| r.contains(pos))
+            });
+            if dropped_in_target {
+                if !app.config.pinned_tray_apps.iter().any(|x| &x.package == pkg) {
+                    app.config.pinned_tray_apps.push(crate::config::PinnedTrayApp {
+                        package: pkg.clone(),
+                        name: name.clone(),
+                    });
+                    app.save_config();
+                    let msg = if lang.is_en() {
+                        format!("Pinned \"{}\" to Favorites", name)
                     } else {
-                        let msg = if lang.is_en() {
-                            format!("\"{}\" is already in Favorites", name)
-                        } else {
-                            format!("「{}」已在常用应用中", name)
-                        };
-                        app.push_toast(LogLevel::Info, msg, None);
-                    }
+                        format!("已将「{}」添加到常用应用", name)
+                    };
+                    app.push_toast(LogLevel::Success, msg, None);
+                } else {
+                    let msg = if lang.is_en() {
+                        format!("\"{}\" is already in Favorites", name)
+                    } else {
+                        format!("「{}」已在常用应用中", name)
+                    };
+                    app.push_toast(LogLevel::Info, msg, None);
                 }
             }
             app.dragging_fav_app = None;
             app.drag_hold_candidate = None;
+            app.drag_just_finished_at = Some(Instant::now());
         }
     } else if !pointer_down {
         app.drag_hold_candidate = None;
