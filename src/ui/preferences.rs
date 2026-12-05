@@ -10,7 +10,7 @@ use crate::paths;
 use crate::scrcpy;
 use crate::system;
 use crate::ui::icons::{draw_icon, Icon};
-use crate::ui::theme::Palette;
+use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{studio_button, studio_slider, studio_toggle, ButtonVariant};
 
 /// Full-window native Android `投屏设置` (Desk Settings) — matching 图二 & 图四.
@@ -151,15 +151,11 @@ fn render_android_root_page(
         })
         .show(ui, |ui| {
             // Large 56dp full-pill Search Bar matching 图四 (no back arrow on first page; right-click or Esc exits)
-            let search_stroke = if p.is_dark {
-                Stroke::NONE
-            } else {
-                Stroke::new(1.0_f32, p.border)
-            };
+            // MD3 search bar (surface-container-high, full shape)
             Frame::new()
-                .fill(if p.is_dark { p.surface_subtle } else { Color32::WHITE })
-                .stroke(search_stroke)
-                .corner_radius(CornerRadius::same(28))
+                .fill(p.surface_container_high)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(theme::shape::EXTRA_LARGE))
                 .inner_margin(Margin::symmetric(18, 16))
                 .show(ui, |ui| {
                     ui.set_min_height(24.0);
@@ -398,9 +394,9 @@ fn render_android_category_row(
 
     let hover_t = ui.ctx().animate_bool_responsive(resp.id.with("cat_hov"), resp.hovered());
     let bg = if hover_t > 0.01 {
-        egui::lerp(egui::Rgba::from(p.surface)..=egui::Rgba::from(p.surface_subtle), hover_t).into()
+        egui::lerp(egui::Rgba::from(p.surface_container_low)..=egui::Rgba::from(p.surface_container_high), hover_t).into()
     } else {
-        p.surface
+        p.surface_container_low
     };
     ui.painter().rect_filled(rect, cr, bg);
     if resp.hovered() {
@@ -489,9 +485,9 @@ fn render_android_subpage(
                 let (back_r, back_resp) =
                     ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
                 let back_bg = if back_resp.hovered() {
-                    p.surface_hover
+                    p.surface_container_highest
                 } else {
-                    p.surface_subtle
+                    p.surface_container
                 };
                 ui.painter().circle_filled(back_r.center(), 20.0, back_bg);
                 if back_resp.hovered() {
@@ -563,8 +559,8 @@ fn section_title(ui: &mut Ui, p: &Palette, title: &str) {
 
 fn settings_card(ui: &mut Ui, p: &Palette, add_contents: impl FnOnce(&mut SettingsCard<'_>)) {
     Frame::new()
-        .fill(p.surface)
-        .corner_radius(CornerRadius::same(24))
+        .fill(p.surface_container_low)
+        .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
         .inner_margin(Margin::symmetric(16, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width().max(180.0));
@@ -591,7 +587,7 @@ impl<'a> SettingsCard<'a> {
                 .allocate_exact_size(Vec2::new(self.ui.available_width(), 1.0), Sense::hover());
             self.ui.painter().line_segment(
                 [Pos2::new(r.left(), r.center().y), Pos2::new(r.right(), r.center().y)],
-                Stroke::new(1.0_f32, self.p.surface_elevated),
+                Stroke::new(1.0_f32, self.p.outline_variant),
             );
         }
         self.first = false;
@@ -1410,39 +1406,39 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
     // 1. Clean App Identity Hero Card
     ui.add_space(6.0);
     Frame::new()
-        .fill(p.surface)
-        .corner_radius(CornerRadius::same(24))
+        .fill(p.surface_container_low)
+        .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
         .inner_margin(Margin::symmetric(18, 18))
         .show(ui, |ui| {
             ui.set_width(ui.available_width().max(180.0));
             ui.horizontal(|ui| {
                 let (badge_r, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
-                ui.painter().rect_filled(badge_r, CornerRadius::same(14), p.accent);
+                ui.painter().rect_filled(badge_r, CornerRadius::same(theme::shape::MEDIUM), p.primary);
                 draw_icon(
                     ui.painter(),
                     Rect::from_center_size(badge_r.center(), Vec2::splat(26.0)),
                     Icon::AndroidCast,
-                    p.accent_btn_ink,
+                    p.on_primary,
                 );
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("Scrcpy Desk")
-                                .size(18.0)
+                                .size(theme::typescale::TITLE_MEDIUM)
                                 .strong()
-                                .color(p.text_primary),
+                                .color(p.on_surface),
                         );
                         Frame::new()
-                            .fill(p.accent_soft)
-                            .corner_radius(CornerRadius::same(10))
+                            .fill(p.secondary_container)
+                            .corner_radius(CornerRadius::same(theme::shape::FULL))
                             .inner_margin(Margin::symmetric(8, 2))
                             .show(ui, |ui| {
                                 ui.label(
                                     RichText::new("v0.1.5")
-                                        .size(11.5)
+                                        .size(theme::typescale::LABEL_SMALL)
                                         .strong()
-                                        .color(p.accent_text),
+                                        .color(p.on_secondary_container),
                                 );
                             });
                     });
@@ -1557,15 +1553,15 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
                 &app.config.camera,
             );
             Frame::new()
-                .fill(p.surface_subtle)
-                .corner_radius(CornerRadius::same(12))
+                .fill(p.surface_container)
+                .corner_radius(CornerRadius::same(theme::shape::SMALL))
                 .inner_margin(Margin::same(10))
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(preview)
                             .monospace()
                             .size(11.5)
-                            .color(p.text_secondary),
+                            .color(p.on_surface_variant),
                     );
                 });
         });
@@ -1583,18 +1579,18 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
                     (2u8, t(lang, "警告", "Warnings")),
                 ] {
                     let active = app.settings_log_filter == id;
-                    let (r, resp) = ui.allocate_exact_size(Vec2::new(56.0, 28.0), Sense::click());
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(56.0, 32.0), Sense::click());
                     ui.painter().rect_filled(
                         r,
-                        CornerRadius::same(14),
-                        if active { p.accent_soft } else { p.surface_subtle },
+                        CornerRadius::same(theme::shape::SMALL),
+                        if active { p.secondary_container } else { p.surface_container },
                     );
                     ui.painter().text(
                         r.center(),
                         Align2::CENTER_CENTER,
                         lbl,
-                        FontId::proportional(12.0),
-                        if active { p.accent_text } else { p.text_secondary },
+                        FontId::proportional(theme::typescale::LABEL_MEDIUM),
+                        if active { p.on_secondary_container } else { p.on_surface_variant },
                     );
                     if resp.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1621,8 +1617,8 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
             ui.add_space(10.0);
 
             Frame::new()
-                .fill(p.surface_subtle)
-                .corner_radius(CornerRadius::same(14))
+                .fill(p.surface_container)
+                .corner_radius(CornerRadius::same(theme::shape::SMALL))
                 .inner_margin(Margin::same(10))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()

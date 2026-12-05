@@ -9,7 +9,7 @@ use crate::adb::{self, DeviceState, RemoteFileEntry};
 use crate::app::{ActiveTab, FileSortBy, ScrcpyDeskApp};
 use crate::i18n::t;
 use crate::ui::icons::{draw_icon, Icon};
-use crate::ui::theme::Palette;
+use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{studio_button, ButtonVariant};
 
 pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
@@ -157,16 +157,11 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
 
                     ui.add_space(12.0);
 
-                    // 2. Files by Google Full-Pill Search Bar (50dp)
-                    let search_stroke = if p.is_dark {
-                        Stroke::NONE
-                    } else {
-                        Stroke::new(1.0_f32, p.border)
-                    };
+                    // MD3 search bar (surface-container-high, full shape)
                     Frame::new()
-                        .fill(if p.is_dark { p.surface_subtle } else { Color32::WHITE })
-                        .stroke(search_stroke)
-                        .corner_radius(CornerRadius::same(25))
+                        .fill(p.surface_container_high)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(theme::shape::EXTRA_LARGE))
                         .inner_margin(Margin::symmetric(16, 12))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -416,14 +411,14 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                                             );
                                             let fill = if hov > 0.01 {
                                                 egui::lerp(
-                                                    egui::Rgba::from(p.surface)..=egui::Rgba::from(p.surface_subtle),
+                                                    egui::Rgba::from(p.surface_container_low)..=egui::Rgba::from(p.surface_container_high),
                                                     hov,
                                                 )
                                                 .into()
                                             } else {
-                                                p.surface
+                                                p.surface_container_low
                                             };
-                                            ui.painter().rect_filled(cr, CornerRadius::same(16), fill);
+                                            ui.painter().rect_filled(cr, CornerRadius::same(theme::shape::MEDIUM), fill);
                                             let ic_c = Pos2::new(cr.left() + 26.0, cr.center().y);
                                             ui.painter().circle_filled(ic_c, 16.0, *cbg);
                                             draw_icon(
@@ -599,10 +594,10 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                     if let Some(busy) = &app.busy_label {
                         ui.add_space(4.0);
                         Frame::new()
-                            .fill(p.surface)
-                            .stroke(Stroke::new(1.0_f32, p.border))
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(Margin::symmetric(10, 6))
+                            .fill(p.surface_container_low)
+                            .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                            .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
+                            .inner_margin(Margin::symmetric(12, 8))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spinner();
@@ -792,23 +787,19 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
 }
 
 fn small_icon_btn(ui: &mut egui::Ui, p: &Palette, icon: Icon, tip: &str) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
-    ui.painter().rect(
-        r,
-        CornerRadius::same(9),
-        if resp.hovered() {
-            p.surface_hover
-        } else {
-            p.surface
-        },
-        Stroke::new(1.0_f32, p.border),
-        StrokeKind::Inside,
-    );
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
+    let bg = if resp.hovered() {
+        p.surface_container_highest
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter()
+        .rect_filled(r, CornerRadius::same(theme::shape::FULL), bg);
     draw_icon(
         ui.painter(),
-        Rect::from_center_size(r.center(), Vec2::splat(15.0)),
+        Rect::from_center_size(r.center(), Vec2::splat(20.0)),
         icon,
-        p.text_primary,
+        p.on_surface_variant,
     );
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -859,14 +850,14 @@ fn draw_list_file_row(
     let row_w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, 52.0), Sense::click());
     let bg = if selected {
-        p.accent_soft
+        p.secondary_container
     } else if resp.hovered() {
-        p.surface_hover
+        p.surface_container_highest
     } else {
         Color32::TRANSPARENT
     };
     if bg != Color32::TRANSPARENT {
-        ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
+        ui.painter().rect_filled(rect, CornerRadius::same(theme::shape::MEDIUM), bg);
     }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -878,8 +869,8 @@ fn draw_list_file_row(
         ui.painter().rect(
             cb,
             CornerRadius::same(5),
-            if selected { p.accent } else { Color32::TRANSPARENT },
-            Stroke::new(1.3_f32, if selected { p.accent } else { p.border_strong }),
+            if selected { p.primary } else { Color32::TRANSPARENT },
+            Stroke::new(1.3_f32, if selected { p.primary } else { p.outline }),
             StrokeKind::Inside,
         );
         if selected {
@@ -887,7 +878,7 @@ fn draw_list_file_row(
                 ui.painter(),
                 Rect::from_center_size(cb.center(), Vec2::splat(11.0)),
                 Icon::Check,
-                p.accent_btn_ink,
+                p.on_primary,
             );
         }
         x += 24.0;
@@ -943,15 +934,15 @@ fn draw_list_file_row(
         );
         ui.painter().rect_filled(
             btn_rect,
-            CornerRadius::same(12),
-            if bresp.hovered() { p.accent_hover } else { p.accent },
+            CornerRadius::same(theme::shape::FULL),
+            if bresp.hovered() { theme::mix(p.primary, p.on_primary, 0.08) } else { p.primary },
         );
         ui.painter().text(
             btn_rect.center(),
             Align2::CENTER_CENTER,
             install_label,
-            FontId::proportional(11.0),
-            p.accent_btn_ink,
+            FontId::proportional(theme::typescale::LABEL_MEDIUM),
+            p.on_primary,
         );
         if bresp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -977,14 +968,14 @@ fn draw_grid_file_cell(
     if selected {
         ui.painter().rect(
             rect,
-            CornerRadius::same(12),
-            p.accent_soft,
-            Stroke::new(1.5_f32, p.accent),
+            CornerRadius::same(theme::shape::MEDIUM),
+            p.secondary_container,
+            Stroke::new(1.5_f32, p.primary),
             StrokeKind::Inside,
         );
     } else if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(12), p.surface_hover);
+            .rect_filled(rect, CornerRadius::same(theme::shape::MEDIUM), p.surface_container_highest);
     }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1002,7 +993,7 @@ fn draw_grid_file_cell(
             cb.center(),
             8.0,
             if selected {
-                p.accent
+                p.primary
             } else {
                 Color32::from_rgba_unmultiplied(0, 0, 0, 90)
             },
@@ -1012,7 +1003,7 @@ fn draw_grid_file_cell(
                 ui.painter(),
                 Rect::from_center_size(cb.center(), Vec2::splat(10.0)),
                 Icon::Check,
-                p.accent_btn_ink,
+                p.on_primary,
             );
         }
     }
@@ -1060,7 +1051,7 @@ fn draw_file_thumb(
     } else {
         (p.surface_subtle, p.text_secondary, Icon::File)
     };
-    painter.rect_filled(rect, CornerRadius::same(9), bg);
+    painter.rect_filled(rect, CornerRadius::same(theme::shape::SMALL), bg);
     draw_icon(
         painter,
         Rect::from_center_size(rect.center(), Vec2::splat(rect.width() * 0.48)),

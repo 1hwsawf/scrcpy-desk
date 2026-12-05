@@ -105,9 +105,10 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
             painter.image(wp.id(), rect, uv, Color32::WHITE);
         }
     } else {
-        let top_c = Color32::from_rgb(0xB8, 0xCC, 0xDC);
-        let mid_c = Color32::from_rgb(0xA6, 0xBE, 0xB5);
-        let bot_c = Color32::from_rgb(0xE8, 0xD2, 0xBF);
+        // MD3 tonal fallback gradient derived from the active scheme.
+        let top_c = p.surface_container_high;
+        let mid_c = p.surface_container;
+        let bot_c = p.surface_container_low;
         let mid_y = rect.top() + rect.height() * 0.5;
         let mut grad = Mesh::default();
         grad.colored_vertex(rect.left_top(), top_c);
@@ -124,11 +125,12 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
     }
 
     // Soft surface veil so wallpaper harmonizes with foreground glass cards
-    let veil = if p.is_dark {
-        Color32::from_rgba_unmultiplied(0x11, 0x13, 0x18, 145)
-    } else {
-        Color32::from_rgba_unmultiplied(0xF4, 0xF7, 0xFC, 108)
-    };
+    let veil = Color32::from_rgba_unmultiplied(
+        p.canvas.r(),
+        p.canvas.g(),
+        p.canvas.b(),
+        if p.is_dark { 150 } else { 118 },
+    );
     painter.rect_filled(rect, CornerRadius::ZERO, veil);
 
     let preview_tex = app
@@ -159,16 +161,16 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
             // Soft elevation shadow + true rounded live phone screenshot (zero square corner bleed!)
             painter.rect_filled(
                 draw_rect.translate(Vec2::new(0.0, 4.0)).expand(2.0),
-                CornerRadius::same(18),
-                Color32::from_rgba_unmultiplied(15, 23, 42, 42),
+                CornerRadius::same(16),
+                Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 90 } else { 36 }),
             );
             egui::Image::from_texture((tex.id(), draw_size))
-                .corner_radius(CornerRadius::same(18))
+                .corner_radius(CornerRadius::same(16))
                 .paint_at(ui, draw_rect);
             painter.rect_stroke(
                 draw_rect,
-                CornerRadius::same(18),
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
+                CornerRadius::same(16),
+                Stroke::new(1.0_f32, p.outline_variant),
                 StrokeKind::Inside,
             );
         }
@@ -192,21 +194,11 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
         )
     };
 
-    let (pill_bg, pill_hover, pill_ink, pill_border) = if p.is_dark {
-        (
-            Color32::from_rgba_unmultiplied(0x1E, 0x21, 0x28, 240),
-            Color32::from_rgba_unmultiplied(0x28, 0x2C, 0x36, 248),
-            Color32::from_rgb(0xE3, 0xE2, 0xE9),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-        )
-    } else {
-        (
-            Color32::from_rgba_unmultiplied(255, 255, 255, 248),
-            Color32::from_rgba_unmultiplied(0xF5, 0xF4, 0xFA, 252),
-            Color32::from_rgb(0x1B, 0x1B, 0x1F),
-            Color32::from_rgba_unmultiplied(27, 27, 31, 14),
-        )
-    };
+    // MD3 tonal top app bar: surface-container + on-surface content.
+    let pill_bg = p.surface_container;
+    let pill_hover = p.surface_container_high;
+    let pill_ink = p.on_surface;
+    let pill_border = p.outline_variant;
 
     let selected = app.selected_device().cloned();
     let (dev_label, dot_color) = match &selected {
@@ -222,8 +214,8 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
             } else {
                 match dev.state {
                     DeviceState::Online => p.success,
-                    DeviceState::Unauthorized => Color32::from_rgb(0xE3, 0x74, 0x00),
-                    _ => p.danger,
+                    DeviceState::Unauthorized => p.warning,
+                    _ => p.error,
                 }
             };
             (short, dot)
@@ -242,23 +234,21 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
         pill_bg
     };
 
-    // Soft elevation shadow underneath unified white capsule (图一)
-    if !p.is_dark {
-        ui.painter().rect_filled(
-            bar_rect.translate(Vec2::new(0.0, 2.0)),
-            CornerRadius::same(22),
-            Color32::from_rgba_unmultiplied(27, 27, 31, 14),
-        );
-    }
+    // Soft tonal elevation underneath the MD3 top app bar.
+    ui.painter().rect_filled(
+        bar_rect.translate(Vec2::new(0.0, 1.0)),
+        CornerRadius::same(16),
+        p.surface_container_high,
+    );
     ui.painter().rect(
         bar_rect,
-        CornerRadius::same(22),
+        CornerRadius::same(16),
         bg,
         Stroke::new(1.0_f32, pill_border),
         StrokeKind::Inside,
     );
 
-    // Left: Green status dot + Device name
+    // Left: status dot + device name (title-medium).
     ui.painter().circle_filled(
         Pos2::new(bar_rect.left() + 18.0, bar_rect.center().y),
         4.5,
@@ -268,16 +258,16 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
         Pos2::new(bar_rect.left() + 31.0, bar_rect.center().y),
         Align2::LEFT_CENTER,
         &dev_label,
-        FontId::proportional(14.0),
+        FontId::proportional(theme::typescale::TITLE_MEDIUM),
         pill_ink,
     );
 
-    // Right: Android 17 horizontal battery pill inside the same unified capsule
+    // Right: Android battery pill inside the same bar.
     if let Some(dev) = &selected {
         if let Some(lvl) = dev.battery_level {
             let bat_w = if dev.is_charging { 56.0 } else { 48.0 };
             let bat_center = Pos2::new(bar_rect.right() - 14.0 - bat_w * 0.5, bar_rect.center().y);
-            draw_android17_battery(ui.painter(), bat_center, lvl, dev.is_charging, p.is_dark);
+            draw_android17_battery(ui.painter(), bat_center, lvl, dev.is_charging, p);
         }
     }
 
@@ -293,57 +283,28 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
     }
 }
 
-/// Android 17 horizontal capsule battery icon with crisp Light & Dark mode contrast (fixes 图三):
-/// - Light normal: dark fill `#1B1B1F` on `#C5C6D0` track, bold white text
-/// - Dark normal: bright fill `#E8EAED` on `#4A4D56` track, bold dark `#111318` text (never black-on-dark!)
-/// - Charging: `#34C759` green fill + bold dark text + lightning bolt
-/// - Low (<=20%): `#DC2626` red fill + bold white text
-fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: bool, is_dark: bool) {
+/// MD3-token battery indicator: semantic fills (`error` low, `success` charging,
+/// `on-surface` normal) that keep AA contrast in both themes.
+fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: bool, p: &Palette) {
     let body_x = if charging { center.x - 5.0 } else { center.x - 1.5 };
     let body = Rect::from_center_size(Pos2::new(body_x, center.y), Vec2::new(42.0, 20.0));
 
     let track_bg = if charging {
-        if is_dark {
-            Color32::from_rgb(0x2A, 0x4A, 0x34)
-        } else {
-            Color32::from_rgb(0xB8, 0xE6, 0xC6)
-        }
-    } else if is_dark {
-        Color32::from_rgb(0x4A, 0x4D, 0x56)
+        p.success_soft
     } else {
-        Color32::from_rgb(0x76, 0x79, 0x82)
+        p.surface_container_highest
     };
 
-    // Rounded capsule track
     painter.rect_filled(body, CornerRadius::same(6), track_bg);
 
     let (fill_color, text_on_fill, text_on_track) = if charging {
-        (
-            Color32::from_rgb(0x34, 0xC7, 0x59),
-            Color32::from_rgb(0x0E, 0x1A, 0x12),
-            if is_dark { Color32::from_rgb(0xE8, 0xEA, 0xED) } else { Color32::from_rgb(0x0E, 0x1A, 0x12) },
-        )
+        (p.success, p.surface_container_lowest, p.on_surface)
     } else if level <= 20 {
-        (
-            Color32::from_rgb(0xDC, 0x26, 0x26),
-            Color32::WHITE,
-            Color32::WHITE,
-        )
-    } else if is_dark {
-        (
-            Color32::from_rgb(0xE8, 0xEA, 0xED),
-            Color32::from_rgb(0x11, 0x13, 0x18),
-            Color32::from_rgb(0xE8, 0xEA, 0xED),
-        )
+        (p.error, p.on_error, p.on_error)
     } else {
-        (
-            Color32::from_rgb(0x1B, 0x1B, 0x1F),
-            Color32::WHITE,
-            Color32::WHITE,
-        )
+        (p.on_surface, p.surface_container_lowest, p.on_surface_variant)
     };
 
-    // Rounded left corners + straight vertical cut on right (rounded right only when >= 96%)
     let fill_w = (body.width() * (level.min(100) as f32 / 100.0)).max(8.0);
     let fill_rect = Rect::from_min_size(body.min, Vec2::new(fill_w, body.height()));
     let right_r = if level >= 96 { 6 } else { 0 };
@@ -359,7 +320,6 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
     );
 
     if charging {
-        // External white lightning bolt with crisp dark outline on the right
         let bx = body.right() + 5.5;
         let by = center.y;
         let pts = [
@@ -372,25 +332,19 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
         ];
         painter.add(Shape::convex_polygon(
             pts.to_vec(),
-            Color32::WHITE,
-            Stroke::new(1.4_f32, Color32::from_rgb(0x11, 0x13, 0x18)),
+            p.on_surface,
+            Stroke::new(1.4_f32, p.surface_container_lowest),
         ));
     } else {
-        let cap_col = if is_dark {
-            Color32::from_rgb(0xB0, 0xB4, 0xBE)
-        } else {
-            Color32::from_rgb(0x5C, 0x5F, 0x66)
-        };
         let cap = Rect::from_min_size(
             Pos2::new(body.right() + 2.0, center.y - 4.0),
             Vec2::new(2.5, 8.0),
         );
-        painter.rect_filled(cap, CornerRadius::same(1), cap_col);
+        painter.rect_filled(cap, CornerRadius::same(1), p.outline);
     }
 
-    // Crisp split-clipped percentage text so every digit has maximum contrast on both filled & unfilled sides
     let label = format!("{}", level);
-    let font = FontId::proportional(12.5);
+    let font = FontId::proportional(theme::typescale::LABEL_MEDIUM);
     painter.with_clip_rect(fill_rect).text(
         body.center(),
         Align2::CENTER_CENTER,
@@ -398,10 +352,7 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
         font.clone(),
         text_on_fill,
     );
-    let unfilled_rect = Rect::from_min_max(
-        Pos2::new(fill_rect.right(), body.top()),
-        body.max,
-    );
+    let unfilled_rect = Rect::from_min_max(Pos2::new(fill_rect.right(), body.top()), body.max);
     if unfilled_rect.width() > 0.5 {
         painter.with_clip_rect(unfilled_rect).text(
             body.center(),
@@ -416,16 +367,12 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
 fn draw_drop_overlay(app: &ScrcpyDeskApp, ui: &egui::Ui, full: Rect, p: &Palette) {
     let lang = app.config.language;
     let overlay = full.shrink(14.0);
-    ui.painter().rect_filled(
-        full,
-        CornerRadius::ZERO,
-        Color32::from_rgba_unmultiplied(12, 14, 18, 195),
-    );
+    ui.painter().rect_filled(full, CornerRadius::ZERO, p.scrim);
     ui.painter().rect(
         overlay,
-        CornerRadius::same(22),
-        p.accent_soft,
-        Stroke::new(2.0_f32, p.accent),
+        CornerRadius::same(theme::shape::LARGE),
+        p.primary_container,
+        Stroke::new(2.0_f32, p.primary),
         StrokeKind::Inside,
     );
     let target = if app.active_tab == ActiveTab::Files {
@@ -438,14 +385,14 @@ fn draw_drop_overlay(app: &ScrcpyDeskApp, ui: &egui::Ui, full: Rect, p: &Palette
         Align2::CENTER_CENTER,
         format!("{} {}", t(lang, "松开上传到", "Drop to upload to"), target),
         FontId::proportional(16.0),
-        p.text_primary,
+        p.on_primary_container,
     );
     ui.painter().text(
         Pos2::new(overlay.center().x, overlay.center().y + 16.0),
         Align2::CENTER_CENTER,
         t(lang, ".apk 文件将自动安装到手机", ".apk files will auto-install to device"),
-        FontId::proportional(12.5),
-        p.success,
+        FontId::proportional(theme::typescale::BODY_SMALL),
+        p.primary,
     );
 }
 
@@ -477,9 +424,9 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
         .fixed_pos(drop_pos)
         .show(ctx, |ui| {
             Frame::new()
-                .fill(p.surface)
-                .stroke(Stroke::new(1.0_f32, p.border))
-                .corner_radius(CornerRadius::same(18))
+                .fill(p.surface_container_high)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(theme::shape::LARGE))
                 .shadow(p.toast_shadow)
                 .inner_margin(Margin::same(14))
                 .show(ui, |ui| {
@@ -492,9 +439,9 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                             ui.spacing_mut().item_spacing.y = 2.0;
                             ui.label(
                                 RichText::new(t(lang, "切换或管理设备", "Switch or Manage Devices"))
-                                    .size(18.5)
+                                    .size(theme::typescale::TITLE_MEDIUM)
                                     .strong()
-                                    .color(p.text_primary),
+                                    .color(p.on_surface),
                             );
                             let count_txt = if lang.is_en() {
                                 format!("{} device(s) available", devices.len())
@@ -503,7 +450,7 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                             };
                             ui.label(
                                 RichText::new(count_txt)
-                                    .size(12.0)
+                                    .size(theme::typescale::BODY_SMALL)
                                     .color(p.text_secondary),
                             );
                         });
@@ -511,9 +458,9 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                             let (rr, rresp) =
                                 ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
                             let rbg = if rresp.hovered() {
-                                p.accent_soft
+                                p.surface_container_highest
                             } else {
-                                p.surface
+                                Color32::TRANSPARENT
                             };
                             ui.painter().circle_filled(rr.center(), 20.0, rbg);
                             draw_icon(
@@ -557,19 +504,19 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                             let (dr, dresp) =
                                 ui.allocate_exact_size(Vec2::new(inner_w, 52.0), Sense::click());
                             let tile_bg = if is_sel {
-                                p.accent_soft
+                                p.secondary_container
                             } else if dresp.hovered() {
-                                p.surface_elevated
+                                p.surface_container_highest
                             } else {
-                                p.surface
+                                Color32::TRANSPARENT
                             };
-                            let tile_fg = if is_sel && !p.is_dark {
-                                Color32::from_rgb(0x1E, 0x31, 0x52)
+                            let tile_fg = if is_sel {
+                                p.on_secondary_container
                             } else {
-                                p.text_primary
+                                p.on_surface
                             };
                             ui.painter()
-                                .rect_filled(dr, CornerRadius::same(26), tile_bg);
+                                .rect_filled(dr, CornerRadius::same(theme::shape::MEDIUM), tile_bg);
 
                             draw_icon(
                                 ui.painter(),
@@ -601,7 +548,7 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                                     ui.painter(),
                                     Rect::from_center_size(badge_center, Vec2::splat(11.0)),
                                     Icon::Check,
-                                    p.accent_btn_ink,
+                                    p.on_primary,
                                 );
                                 ui.painter().text(
                                     Pos2::new(dr.right() - 37.0, dr.center().y),
@@ -619,7 +566,7 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                                 ui.painter().rect_filled(
                                     pill_r,
                                     CornerRadius::same(11),
-                                    p.surface_elevated,
+                                    p.surface_container_highest,
                                 );
                                 ui.painter().text(
                                     pill_r.center(),
@@ -651,11 +598,11 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
 
                             let (rn_r, rn_resp) =
                                 ui.allocate_exact_size(Vec2::new(half_w, 42.0), Sense::click());
-                            ui.painter().rect_filled(
-                                rn_r,
-                                CornerRadius::same(21),
-                                if rn_resp.hovered() { p.surface_elevated } else { p.surface },
-                            );
+                                ui.painter().rect_filled(
+                                    rn_r,
+                                    CornerRadius::same(20),
+                                    if rn_resp.hovered() { p.surface_container_highest } else { Color32::TRANSPARENT },
+                                );
                             let rn_lbl = t(lang, "重命名设备", "Rename");
                             let rn_g = ui.painter().layout_no_wrap(
                                 rn_lbl.to_string(),
@@ -690,7 +637,7 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                             let (dc_r, dc_resp) =
                                 ui.allocate_exact_size(Vec2::new(half_w, 42.0), Sense::click());
                             ui.painter()
-                                .rect_filled(dc_r, CornerRadius::same(21), p.danger_soft);
+                                .rect_filled(dc_r, CornerRadius::same(20), p.error_container);
                             let dc_lbl = t(lang, "断开连接", "Disconnect");
                             let dc_g = ui.painter().layout_no_wrap(
                                 dc_lbl.to_string(),
@@ -732,7 +679,11 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                     ui.painter().rect_filled(
                         add_r,
                         CornerRadius::same(23),
-                        if add_resp.hovered() { p.accent_hover } else { p.accent },
+                        if add_resp.hovered() {
+                            theme::mix(p.primary, p.on_primary, 0.08)
+                        } else {
+                            p.primary
+                        },
                     );
                     let add_lbl = t(lang, "添加无线设备 / 扫码连接", "Add Wireless / QR Pair");
                     let add_g = ui.painter().layout_no_wrap(
@@ -851,11 +802,7 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
             .any(|a| a.package == app_info.package);
         let has_custom = app.config.app_overrides.contains_key(&app_info.package);
 
-        let bubble_bg = if p.is_dark {
-            Color32::from_rgb(0x28, 0x2C, 0x36)
-        } else {
-            Color32::from_rgb(0xEC, 0xEF, 0xF7)
-        };
+        let bubble_bg = p.surface_container_high;
 
         let area_resp = egui::Area::new(egui::Id::new("app_icon_ctx_menu_v7"))
             .order(Order::Foreground)
@@ -864,15 +811,8 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                 ui.multiply_opacity(ease.max(0.08));
                 let frame_resp = Frame::new()
                     .fill(bubble_bg)
-                    .stroke(Stroke::new(
-                        1.0_f32,
-                        if p.is_dark {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
-                        } else {
-                            Color32::from_rgba_unmultiplied(26, 28, 32, 18)
-                        },
-                    ))
-                    .corner_radius(CornerRadius::same(24))
+                    .stroke(Stroke::NONE)
+                    .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
                     .shadow(p.toast_shadow)
                     .inner_margin(Margin::symmetric(6, 8))
                     .show(ui, |ui| {
@@ -918,16 +858,12 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                             if resp.hovered() {
                                 ui.painter().rect_filled(
                                     r,
-                                    CornerRadius::same(14),
-                                    if p.is_dark {
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 18)
-                                    } else {
-                                        Color32::from_rgba_unmultiplied(11, 87, 208, 20)
-                                    },
+                                    CornerRadius::same(theme::shape::SMALL),
+                                    p.surface_container_highest,
                                 );
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                             }
-                            let ic_col = if *active_tint { p.accent } else { p.text_primary };
+                            let ic_col = if *active_tint { p.primary } else { p.on_surface };
                             draw_icon(
                                 ui.painter(),
                                 Rect::from_center_size(
@@ -941,8 +877,8 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                                 Pos2::new(r.left() + 48.0, r.center().y),
                                 Align2::LEFT_CENTER,
                                 *lbl,
-                                FontId::proportional(theme::type_scale::BODY),
-                                p.text_primary,
+                                FontId::proportional(theme::typescale::BODY_MEDIUM),
+                                p.on_surface,
                             );
                             if resp.clicked() {
                                 match idx {
@@ -1183,11 +1119,7 @@ fn render_alias_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(
-                screen,
-                CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 140 } else { 85 }),
-            );
+            ui.painter().rect_filled(screen, CornerRadius::ZERO, p.scrim);
             if resp.clicked() {
                 cancel = true;
             }
@@ -1201,32 +1133,32 @@ fn render_alias_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .frame(
             Frame::new()
-                .fill(p.surface)
-                .stroke(Stroke::new(1.0_f32, p.border))
-                .corner_radius(CornerRadius::same(28))
+                .fill(p.surface_container_high)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(theme::shape::EXTRA_LARGE))
                 .shadow(p.toast_shadow)
-                .inner_margin(Margin::same(22)),
+                .inner_margin(Margin::same(24)),
         )
         .fixed_size(Vec2::new(340.0, 0.0))
         .show(ctx, |ui| {
             ui.set_width(300.0);
             ui.label(
                 RichText::new(t(lang, "重命名设备", "Rename Device"))
-                    .size(theme::type_scale::TITLE_LG)
+                    .size(theme::typescale::HEADLINE_SMALL)
                     .strong()
-                    .color(p.text_primary),
+                    .color(p.on_surface),
             );
             ui.add_space(8.0);
             ui.label(
                 RichText::new(t(lang, "自定义显示名称", "Custom display name"))
-                    .size(theme::type_scale::LABEL)
+                    .size(theme::typescale::BODY_MEDIUM)
                     .color(p.text_secondary),
             );
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             let te = ui.add(
                 egui::TextEdit::singleline(&mut app.alias_draft)
                     .desired_width(f32::INFINITY)
-                    .margin(Margin::symmetric(12, 8)),
+                    .margin(Margin::symmetric(12, 10)),
             );
             if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 save = true;
@@ -1292,11 +1224,7 @@ fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(
-                screen,
-                CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 140 } else { 85 }),
-            );
+            ui.painter().rect_filled(screen, CornerRadius::ZERO, p.scrim);
             if resp.clicked() {
                 do_cancel = true;
             }
@@ -1310,20 +1238,20 @@ fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .frame(
             Frame::new()
-                .fill(p.surface)
+                .fill(p.surface_container_high)
                 .stroke(Stroke::NONE)
-                .corner_radius(CornerRadius::same(28))
+                .corner_radius(CornerRadius::same(theme::shape::EXTRA_LARGE))
                 .shadow(p.toast_shadow)
-                .inner_margin(Margin::same(22)),
+                .inner_margin(Margin::same(24)),
         )
         .fixed_size(Vec2::new(340.0, 0.0))
         .show(ctx, |ui| {
             ui.set_width(300.0);
             ui.label(
                 RichText::new(t(lang, "关闭 Scrcpy Desk", "Close Scrcpy Desk"))
-                    .size(theme::type_scale::TITLE_LG)
+                    .size(theme::typescale::HEADLINE_SMALL)
                     .strong()
-                    .color(p.text_primary),
+                    .color(p.on_surface),
             );
             ui.add_space(10.0);
             ui.label(
@@ -1332,7 +1260,7 @@ fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
                     "关闭窗口时希望如何处理？最小化到托盘后，左键托盘图标即可快速打开投屏。",
                     "How would you like to close the window? When minimized to tray, left-clicking the tray icon launches mirroring directly.",
                 ))
-                .size(theme::type_scale::BODY)
+                .size(theme::typescale::BODY_MEDIUM)
                 .color(p.text_secondary),
             );
             ui.add_space(14.0);
@@ -1406,6 +1334,7 @@ fn render_toasts(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     if app.toasts.is_empty() {
         return;
     }
+    let lang = app.config.language;
     let mut open_folder_req: Option<std::path::PathBuf> = None;
     let mut launch_vd_req: Option<(String, String, String)> = None;
 
@@ -1422,11 +1351,11 @@ fn render_toasts(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
                     LogLevel::Info => p.accent,
                 };
                 Frame::new()
-                    .fill(p.surface_elevated)
-                    .stroke(Stroke::new(1.0_f32, p.border_strong))
-                    .corner_radius(CornerRadius::same(12))
+                    .fill(p.inverse_surface)
+                    .stroke(Stroke::NONE)
+                    .corner_radius(CornerRadius::same(theme::shape::EXTRA_SMALL))
                     .shadow(p.toast_shadow)
-                    .inner_margin(Margin::symmetric(12, 8))
+                    .inner_margin(Margin::symmetric(14, 10))
                     .show(ui, |ui| {
                         ui.set_max_width(360.0);
                         ui.horizontal(|ui| {
@@ -1434,16 +1363,36 @@ fn render_toasts(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
                             ui.painter().circle_filled(dr.center(), 4.0, accent);
                             ui.label(
                                 RichText::new(&toast.message)
-                                    .size(12.0)
-                                    .color(p.text_primary),
+                                    .size(theme::typescale::BODY_MEDIUM)
+                                    .color(p.inverse_on_surface),
                             );
                             if let Some(dir) = &toast.open_folder {
-                                if ui.small_button("打开").clicked() {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(t(lang, "打开", "Open"))
+                                                .size(theme::typescale::LABEL_LARGE)
+                                                .color(p.inverse_primary),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .clicked()
+                                {
                                     open_folder_req = Some(dir.clone());
                                 }
                             }
                             if let Some(vd) = &toast.launch_vd_app {
-                                if ui.small_button("虚拟屏打开").clicked() {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(t(lang, "虚拟屏打开", "Open in VD"))
+                                                .size(theme::typescale::LABEL_LARGE)
+                                                .color(p.inverse_primary),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .clicked()
+                                {
                                     launch_vd_req = Some(vd.clone());
                                 }
                             }

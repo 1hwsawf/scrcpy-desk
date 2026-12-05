@@ -11,7 +11,7 @@ use crate::config::LaunchMode;
 use crate::i18n::t;
 use crate::scrcpy::AndroidAppInfo;
 use crate::ui::icons::{draw_android_settings_app_icon, draw_icon, Icon};
-use crate::ui::theme::Palette;
+use crate::ui::theme::{self, with_alpha, Palette};
 use crate::ui::widgets::{studio_button, studio_checkbox, ButtonVariant};
 
 pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
@@ -21,16 +21,8 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
     let screen = ctx.screen_rect();
     let is_wide = screen.width() >= 680.0;
 
-    let glass_sheet_bg = if p.is_dark {
-        Color32::from_rgba_unmultiplied(0x19, 0x1C, 0x24, 226)
-    } else {
-        Color32::from_rgba_unmultiplied(248, 250, 255, 226)
-    };
-    let glass_stroke = if p.is_dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 28)
-    } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 230)
-    };
+    let glass_sheet_bg = p.surface_container_low;
+    let glass_stroke = p.outline_variant;
 
     if is_wide {
         // Large-screen Dual-Pane Workspace (328px left + 16px gap + spacious right):
@@ -48,8 +40,8 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                 Frame::new()
                     .fill(glass_sheet_bg)
                     .stroke(Stroke::new(1.0_f32, glass_stroke))
-                    .corner_radius(CornerRadius::same(20))
-                    .shadow(p.toast_shadow)
+                    .corner_radius(CornerRadius::same(theme::shape::LARGE))
+                    .shadow(p.card_shadow)
                     .inner_margin(Margin::same(14))
                     .show(ui, |ui| {
                         let inner_sz = left_rect.size() - Vec2::splat(28.0);
@@ -66,9 +58,9 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
         );
         if right_rect.width() >= 260.0 {
             let right_bg = if p.is_dark {
-                Color32::from_rgb(0x15, 0x18, 0x20)
+                p.surface_container_low
             } else {
-                p.canvas
+                p.surface_container_lowest
             };
             egui::Area::new(egui::Id::new("wide_right_workspace_v10"))
                 .order(Order::Middle)
@@ -80,7 +72,7 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                     Frame::new()
                         .fill(right_bg)
                         .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::same(24))
+                        .corner_radius(CornerRadius::same(theme::shape::LARGE))
                         .shadow(p.card_shadow)
                         .inner_margin(Margin::same(18))
                         .show(ui, |ui| {
@@ -118,8 +110,8 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
                             for (key, label, _mode) in &sessions {
-                                let glass = Color32::from_rgba_unmultiplied(15, 23, 42, 168);
-                                let stroke = Color32::from_rgba_unmultiplied(255, 255, 255, 58);
+                                let glass = p.surface_container_high;
+                                let stroke = p.outline_variant;
                                 Frame::new()
                                     .fill(glass)
                                     .stroke(Stroke::new(1.0_f32, stroke))
@@ -139,8 +131,8 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                                             );
                                             ui.label(
                                                 RichText::new(label)
-                                                    .size(11.5)
-                                                    .color(Color32::WHITE),
+                                                    .size(theme::typescale::LABEL_MEDIUM)
+                                                    .color(p.on_surface),
                                             );
                                             let (xr, xresp) = ui.allocate_exact_size(
                                                 Vec2::splat(14.0),
@@ -154,11 +146,9 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                                                 ),
                                                 Icon::Close,
                                                 if xresp.hovered() {
-                                                    p.danger
+                                                    p.error
                                                 } else {
-                                                    Color32::from_rgba_unmultiplied(
-                                                        255, 255, 255, 200,
-                                                    )
+                                                    p.on_surface_variant
                                                 },
                                             );
                                             if xresp.hovered() {
@@ -186,11 +176,7 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
             ui.set_min_size(sheet_rect.size());
             ui.set_max_size(sheet_rect.size());
 
-            let sheet_fill = if anim < 0.35 {
-                p.surface
-            } else {
-                p.canvas
-            };
+            let sheet_fill = p.surface_container_low;
             Frame::new()
                 .fill(sheet_fill)
                 .stroke(Stroke::NONE)
@@ -200,7 +186,7 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                     sw: 0,
                     se: 0,
                 })
-                .shadow(p.toast_shadow)
+                .shadow(p.card_shadow)
                 .inner_margin(Margin::symmetric(16, 10))
                 .show(ui, |ui| {
                     ui.set_min_size(sheet_rect.size() - Vec2::new(32.0, 20.0));
@@ -267,13 +253,13 @@ fn render_collapsed_controls(
     let is_running = !serial.is_empty() && app.is_device_mirroring(&serial);
     let fps = app.live_fps.get(&serial).copied();
 
-    // 1. Google Pixel Light Blue Full-Pill Segmented Mode Switch (260ms smooth glide, borderless tonal track)
+    // MD3 segmented button track: surface-container-highest, full shape.
     let seg_w = ui.available_width();
     let (seg_rect, _) = ui.allocate_exact_size(Vec2::new(seg_w, 40.0), Sense::hover());
     ui.painter().rect_filled(
         seg_rect,
         CornerRadius::same(20),
-        p.surface_subtle,
+        p.surface_container_highest,
     );
 
     let modes = [
@@ -323,18 +309,7 @@ fn render_collapsed_controls(
             slider_rect.height() * 0.02,
         ));
     }
-    let pill_bg = if p.is_dark {
-        Color32::from_rgb(0x32, 0x39, 0x46)
-    } else {
-        Color32::WHITE
-    };
-    if !p.is_dark {
-        ui.painter().rect_filled(
-            slider_rect.translate(Vec2::new(0.0, 1.0)),
-            CornerRadius::same(16),
-            Color32::from_rgba_unmultiplied(25, 36, 58, 16),
-        );
-    }
+    let pill_bg = p.secondary_container;
     ui.painter().rect_filled(
         slider_rect,
         CornerRadius::same(16),
@@ -345,11 +320,7 @@ fn render_collapsed_controls(
     let lerp_c = |a: Color32, b: Color32, t: f32| -> Color32 {
         egui::lerp(egui::Rgba::from(a)..=egui::Rgba::from(b), t).into()
     };
-    let active_ink = if p.is_dark {
-        p.accent_text
-    } else {
-        p.accent
-    };
+    let active_ink = p.on_secondary_container;
     for (idx, (_, label)) in modes.iter().enumerate() {
         let weight = (1.0 - (anim_pos - idx as f32).abs()).clamp(0.0, 1.0);
         let text_col = lerp_c(p.text_secondary, active_ink, weight);
@@ -357,7 +328,7 @@ fn render_collapsed_controls(
             item_rects[idx].center(),
             Align2::CENTER_CENTER,
             *label,
-            FontId::proportional(super::theme::type_scale::BODY),
+            FontId::proportional(theme::typescale::LABEL_LARGE),
             text_col,
         );
     }
@@ -405,15 +376,11 @@ fn render_collapsed_controls(
         };
         (
             if presp.hovered() {
-                p.danger_hover
+                theme::mix(p.error, p.on_error, 0.08)
             } else {
-                p.danger_soft
+                p.error
             },
-            if presp.hovered() {
-                Color32::WHITE
-            } else {
-                p.danger
-            },
+            p.on_error,
             Icon::Stop,
             lbl,
         )
@@ -423,18 +390,18 @@ fn render_collapsed_controls(
             _ => t(lang, "启动投屏", "Start Mirror").to_string(),
         };
         let bg_c = if !is_online {
-            p.surface_hover
+            theme::mix(p.surface, p.on_surface, 0.12)
         } else if presp.hovered() {
-            p.accent_hover
+            theme::mix(p.primary, p.on_primary, 0.08)
         } else {
-            p.accent
+            p.primary
         };
         (
             bg_c,
             if is_online {
-                p.accent_btn_ink
+                p.on_primary
             } else {
-                p.text_muted
+                with_alpha(p.on_surface, 0x61)
             },
             Icon::Play,
             lbl,
@@ -449,21 +416,21 @@ fn render_collapsed_controls(
     );
     let galley = ui
         .painter()
-        .layout_no_wrap(label.clone(), FontId::proportional(super::theme::type_scale::TITLE_MD), ink_anim);
-    let total_w = 16.0 + 7.0 + galley.size().x;
+        .layout_no_wrap(label.clone(), FontId::proportional(theme::typescale::LABEL_LARGE), ink_anim);
+    let total_w = 18.0 + 8.0 + galley.size().x;
     let sx = pr.center().x - total_w * 0.5;
     let cy = pr.center().y + cta_dy;
     draw_icon(
         ui.painter(),
-        Rect::from_center_size(Pos2::new(sx + 8.0, cy), Vec2::splat(15.0)),
+        Rect::from_center_size(Pos2::new(sx + 9.0, cy), Vec2::splat(18.0)),
         icon,
         ink_anim,
     );
     ui.painter().text(
-        Pos2::new(sx + 23.0, cy),
+        Pos2::new(sx + 27.0, cy),
         Align2::LEFT_CENTER,
         &label,
-        FontId::proportional(super::theme::type_scale::TITLE_MD),
+        FontId::proportional(theme::typescale::LABEL_LARGE),
         ink_anim,
     );
     if presp.hovered() && (is_online || is_running) {
@@ -479,18 +446,18 @@ fn render_collapsed_controls(
         }
     }
 
-    // Mode-specific Settings Gear button (Google Pixel Tonal Circular Icon Button)
+    // Mode-specific filled-tonal icon button (MD3).
     let gear_bg = if gear_resp.hovered() {
-        p.surface_hover
+        theme::mix(p.secondary_container, p.on_secondary_container, 0.08)
     } else {
-        p.accent_soft
+        p.secondary_container
     };
     ui.painter().rect_filled(gear_r, CornerRadius::same(24), gear_bg);
     draw_icon(
         ui.painter(),
         Rect::from_center_size(gear_r.center(), Vec2::splat(20.0)),
         Icon::AndroidGear,
-        p.accent_text,
+        p.on_secondary_container,
     );
     if gear_resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -543,7 +510,7 @@ fn square_action_btn(
     let fg = if active { p.accent_text } else { p.text_primary };
     ui.painter().rect(
         r,
-        CornerRadius::same(13),
+        CornerRadius::same(theme::shape::MEDIUM),
         bg,
         Stroke::new(1.0_f32, bd),
         StrokeKind::Inside,
@@ -658,23 +625,16 @@ fn render_expanded_app_drawer(
         }
     }
 
-    // 1. Tall Android Pixel Launcher Pill Search Bar (matching image_4.png)
-    let search_bg = if p.is_dark {
-        Color32::from_rgb(0x28, 0x2C, 0x37)
-    } else {
-        p.surface
-    };
+    // MD3 search bar: surface-container-high, full shape, primary outline on focus.
+    let search_bg = p.surface_container_high;
     let search_frame = Frame::new()
         .fill(search_bg)
         .stroke(if app.app_search_focused {
-            Stroke::new(1.5_f32, p.accent)
-        } else if !p.is_dark {
-            Stroke::new(1.0_f32, p.border)
+            Stroke::new(1.5_f32, p.primary)
         } else {
             Stroke::NONE
         })
-        .corner_radius(CornerRadius::same(25))
-        .shadow(p.card_shadow)
+        .corner_radius(CornerRadius::same(theme::shape::EXTRA_LARGE))
         .inner_margin(Margin::symmetric(16, 12));
 
     let mut clear_search = false;
@@ -689,11 +649,11 @@ fn render_expanded_app_drawer(
             let te = ui.add(
                 egui::TextEdit::singleline(&mut app.app_search_filter)
                     .frame(false)
-                    .font(FontId::proportional(super::theme::type_scale::TITLE_MD))
+                    .font(FontId::proportional(theme::typescale::BODY_LARGE))
                     .desired_width((ui.available_width() - 32.0).max(80.0))
                     .hint_text(
                         RichText::new(t(lang, "搜索应用", "Search apps"))
-                            .size(super::theme::type_scale::TITLE_MD)
+                            .size(theme::typescale::BODY_LARGE)
                             .color(p.text_muted),
                     ),
             );
@@ -794,20 +754,20 @@ fn render_expanded_app_drawer(
                 let fav_frame = if is_dragging_fav {
                     Frame::new()
                         .fill(if hovering_drop {
-                            p.accent_soft
+                            p.primary_container
                         } else {
-                            p.surface_subtle
+                            p.surface_container
                         })
                         .stroke(Stroke::new(
                             if hovering_drop { 1.8_f32 } else { 1.2_f32 },
-                            if hovering_drop { p.accent } else { p.accent_border },
+                            if hovering_drop { p.primary } else { p.outline_variant },
                         ))
-                        .corner_radius(CornerRadius::same(24))
+                        .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
                         .inner_margin(Margin::same(12))
                 } else {
                     Frame::new()
-                        .fill(p.surface)
-                        .corner_radius(CornerRadius::same(24))
+                        .fill(p.surface_container_low)
+                        .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
                         .inner_margin(Margin::same(12))
                 };
 
@@ -913,8 +873,8 @@ fn render_expanded_app_drawer(
                 );
                 ui.add_space(6.0);
                 Frame::new()
-                    .fill(p.surface)
-                    .corner_radius(CornerRadius::same(24))
+                    .fill(p.surface_container_low)
+                    .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
                         ui.set_width(card_inner_w);
@@ -947,8 +907,8 @@ fn render_expanded_app_drawer(
                     );
                     ui.add_space(6.0);
                     Frame::new()
-                        .fill(p.surface)
-                        .corner_radius(CornerRadius::same(24))
+                        .fill(p.surface_container_low)
+                        .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
                         .inner_margin(Margin::same(12))
                         .show(ui, |ui| {
                             ui.set_width(card_inner_w);
@@ -1007,8 +967,8 @@ fn render_expanded_app_drawer(
             ui.add_space(6.0);
 
             Frame::new()
-                .fill(p.surface)
-                .corner_radius(CornerRadius::same(24))
+                .fill(p.surface_container_low)
+                .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
                 .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
                     ui.set_width(card_inner_w);
@@ -1196,13 +1156,11 @@ fn draw_files_app_tile(
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click());
     if resp.hovered() {
-        let hover_bg = if p.is_dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
-        } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 12)
-        };
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(14), hover_bg);
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(theme::shape::MEDIUM),
+            p.surface_container_highest,
+        );
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let icon_rect = Rect::from_center_size(
@@ -1216,12 +1174,12 @@ fn draw_files_app_tile(
     };
     ui.painter().rect_filled(
         icon_rect.translate(Vec2::new(0.0, 1.5)),
-        CornerRadius::same(13),
+        CornerRadius::same(theme::shape::MEDIUM),
         shadow_col,
     );
     ui.painter().rect_filled(
         icon_rect,
-        CornerRadius::same(13),
+        CornerRadius::same(theme::shape::MEDIUM),
         Color32::from_rgb(0xEA, 0x8C, 0x00),
     );
     draw_icon(
@@ -1255,13 +1213,11 @@ fn draw_settings_app_tile(
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click());
     if resp.hovered() {
-        let hover_bg = if p.is_dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
-        } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 12)
-        };
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(14), hover_bg);
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(theme::shape::MEDIUM),
+            p.surface_container_highest,
+        );
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let icon_rect = Rect::from_center_size(
@@ -1275,7 +1231,7 @@ fn draw_settings_app_tile(
     };
     ui.painter().rect_filled(
         icon_rect.translate(Vec2::new(0.0, 1.5)),
-        CornerRadius::same(13),
+        CornerRadius::same(theme::shape::MEDIUM),
         shadow_col,
     );
     draw_android_settings_app_icon(ui.painter(), icon_rect);
@@ -1286,7 +1242,7 @@ fn draw_settings_app_tile(
     };
     ui.painter().rect_stroke(
         icon_rect,
-        CornerRadius::same(13),
+        CornerRadius::same(theme::shape::MEDIUM),
         Stroke::new(1.0_f32, icon_border),
         StrokeKind::Inside,
     );
@@ -1317,13 +1273,11 @@ fn draw_app_tile(
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click_and_drag());
     if resp.hovered() {
-        let hover_bg = if p.is_dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
-        } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 12)
-        };
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(14), hover_bg);
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(theme::shape::MEDIUM),
+            p.surface_container_highest,
+        );
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
@@ -1354,14 +1308,14 @@ fn draw_app_tile(
     };
     ui.painter().rect_filled(
         icon_rect.translate(Vec2::new(0.0, 1.5)),
-        CornerRadius::same(13),
+        CornerRadius::same(theme::shape::MEDIUM),
         shadow_col,
     );
 
     if let Some(t_handle) = tex {
         ui.painter().rect_filled(
             icon_rect,
-            CornerRadius::same(13),
+            CornerRadius::same(theme::shape::MEDIUM),
             if p.is_dark { p.surface_subtle } else { Color32::WHITE },
         );
         ui.painter().image(
@@ -1372,7 +1326,7 @@ fn draw_app_tile(
         );
     } else {
         let bg = app_fallback_color(package);
-        ui.painter().rect_filled(icon_rect, CornerRadius::same(13), bg);
+        ui.painter().rect_filled(icon_rect, CornerRadius::same(theme::shape::MEDIUM), bg);
         let initial = name.chars().next().unwrap_or('A').to_string();
         ui.painter().text(
             icon_rect.center(),
@@ -1391,7 +1345,7 @@ fn draw_app_tile(
     };
     ui.painter().rect_stroke(
         icon_rect,
-        CornerRadius::same(13),
+        CornerRadius::same(theme::shape::MEDIUM),
         Stroke::new(1.0_f32, icon_border),
         StrokeKind::Inside,
     );
@@ -1447,11 +1401,7 @@ pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (_, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(
-                screen,
-                CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 140 } else { 85 }),
-            );
+            ui.painter().rect_filled(screen, CornerRadius::ZERO, p.scrim);
             if resp.clicked() {
                 cancel = true;
             }
@@ -1465,20 +1415,20 @@ pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .frame(
             Frame::new()
-                .fill(p.surface)
-                .stroke(Stroke::new(1.0_f32, p.border))
-                .corner_radius(CornerRadius::same(28))
+                .fill(p.surface_container_high)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(theme::shape::EXTRA_LARGE))
                 .shadow(p.toast_shadow)
-                .inner_margin(Margin::same(22)),
+                .inner_margin(Margin::same(24)),
         )
         .fixed_size(Vec2::new(360.0, 0.0))
         .show(ctx, |ui| {
             ui.set_width(320.0);
             ui.label(
                 RichText::new(format!("{} · {}", name, t(lang, "专属画面参数", "Display Params")))
-                    .size(super::theme::type_scale::TITLE_LG)
+                    .size(theme::typescale::HEADLINE_SMALL)
                     .strong()
-                    .color(p.text_primary),
+                    .color(p.on_surface),
             );
             ui.add_space(12.0);
             ui.horizontal(|ui| {

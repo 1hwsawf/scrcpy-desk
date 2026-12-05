@@ -8,7 +8,7 @@ use crate::adb::{ConnectionKind, DeviceState};
 use crate::app::{ActiveTab, ScrcpyDeskApp};
 use crate::i18n::t;
 use crate::ui::icons::{draw_icon, Icon};
-use crate::ui::theme::Palette;
+use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{studio_button, studio_text_edit, ButtonVariant};
 
 /// Portrait slide-up sheet for Android 11+ QR code pairing, LAN IP direct connect, and Pairing Code.
@@ -48,10 +48,10 @@ pub fn render_wireless_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
             ui.set_max_size(sheet_rect.size());
 
             Frame::new()
-                .fill(p.canvas)
-                .stroke(Stroke::new(1.0_f32, p.border_strong))
-                .corner_radius(CornerRadius::same(24))
-                .shadow(p.toast_shadow)
+                .fill(p.surface_container_low)
+                .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                .corner_radius(CornerRadius::same(theme::shape::EXTRA_LARGE))
+                .shadow(p.card_shadow)
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     let inner = sheet_rect.size() - Vec2::new(28.0, 20.0);
@@ -74,26 +74,26 @@ pub fn render_wireless_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
 
                     // Header
                     ui.horizontal(|ui| {
-                        let (br, bresp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                        let (br, bresp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
                         if bresp.hovered() {
                             ui.painter()
-                                .rect_filled(br, CornerRadius::same(8), p.surface_hover);
+                                .rect_filled(br, CornerRadius::same(theme::shape::FULL), p.surface_container_highest);
                             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                         draw_icon(
                             ui.painter(),
-                            Rect::from_center_size(br.center(), Vec2::splat(16.0)),
+                            Rect::from_center_size(br.center(), Vec2::splat(20.0)),
                             Icon::Back,
-                            p.text_primary,
+                            p.on_surface,
                         );
                         if bresp.clicked() {
                             close_sheet = true;
                         }
                         ui.label(
                             RichText::new(t(lang, "无线连接与扫码配对", "Wireless & QR Pairing"))
-                                .size(15.0)
+                                .size(theme::typescale::TITLE_MEDIUM)
                                 .strong()
-                                .color(p.text_primary),
+                                .color(p.on_surface),
                         );
                     });
 
@@ -108,9 +108,9 @@ pub fn render_wireless_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                             // 1. QR Code Pairing Card
                             if let Some(session) = app.qr_pairing.clone() {
                                 Frame::new()
-                                    .fill(p.surface)
-                                    .stroke(Stroke::new(1.0_f32, p.border))
-                                    .corner_radius(CornerRadius::same(16))
+                                    .fill(p.surface_container)
+                                    .stroke(Stroke::NONE)
+                                    .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
                                     .inner_margin(Margin::same(14))
                                     .show(ui, |ui| {
                                         ui.vertical_centered(|ui| {
@@ -153,7 +153,7 @@ pub fn render_wireless_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                                                 p,
                                                 t(lang, "刷新二维码", "Refresh QR"),
                                                 Some(Icon::Refresh),
-                                                ButtonVariant::Secondary,
+                                                ButtonVariant::Outlined,
                                                 true,
                                             )
                                             .clicked()
@@ -176,9 +176,9 @@ pub fn render_wireless_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                                 .collect();
                             if !usb_devs.is_empty() {
                                 Frame::new()
-                                    .fill(p.surface)
-                                    .stroke(Stroke::new(1.0_f32, p.border))
-                                    .corner_radius(CornerRadius::same(14))
+                                    .fill(p.surface_container)
+                                    .stroke(Stroke::NONE)
+                                    .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
                                     .inner_margin(Margin::same(12))
                                     .show(ui, |ui| {
                                         ui.label(
@@ -213,9 +213,9 @@ pub fn render_wireless_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
 
                             // 3. Direct LAN IP Connect (top-down stacked full-width form)
                             Frame::new()
-                                .fill(p.surface)
-                                .stroke(Stroke::new(1.0_f32, p.border))
-                                .corner_radius(CornerRadius::same(14))
+                                .fill(p.surface_container)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
                                 .inner_margin(Margin::same(14))
                                 .show(ui, |ui| {
                                     ui.label(
@@ -274,9 +274,9 @@ pub fn render_wireless_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
 
                             // 4. Pairing Code Form (top-down stacked full-width form)
                             Frame::new()
-                                .fill(p.surface)
-                                .stroke(Stroke::new(1.0_f32, p.border))
-                                .corner_radius(CornerRadius::same(14))
+                                .fill(p.surface_container)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
                                 .inner_margin(Margin::same(14))
                                 .show(ui, |ui| {
                                     ui.label(
@@ -331,9 +331,9 @@ pub fn render_wireless_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                             // 5. Recent Wireless History
                             if !app.config.wireless_history.is_empty() {
                                 Frame::new()
-                                    .fill(p.surface)
-                                    .stroke(Stroke::new(1.0_f32, p.border))
-                                    .corner_radius(CornerRadius::same(14))
+                                    .fill(p.surface_container)
+                                    .stroke(Stroke::NONE)
+                                    .corner_radius(CornerRadius::same(theme::shape::MEDIUM))
                                     .inner_margin(Margin::same(12))
                                     .show(ui, |ui| {
                                         ui.label(
