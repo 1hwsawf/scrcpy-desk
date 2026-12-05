@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::i18n::Language;
+use crate::ui::theme::ThemePreset;
 use crate::paths;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,6 +303,7 @@ pub struct WirelessHistoryEntry {
 pub struct AppConfig {
     pub language: Language,
     pub theme: ThemeMode,
+    pub theme_preset: ThemePreset,
     pub launch_mode: LaunchMode,
     pub close_action: CloseAction,
     pub mirror: MirrorOptions,
@@ -330,6 +332,7 @@ impl Default for AppConfig {
         Self {
             language: Language::Zh,
             theme: ThemeMode::Light,
+            theme_preset: ThemePreset::Bold,
             launch_mode: LaunchMode::VirtualDisplay,
             close_action: CloseAction::Ask,
             mirror: MirrorOptions::default(),

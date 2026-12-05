@@ -11,6 +11,31 @@
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Shadow, Stroke, Visuals};
 use crate::config::ThemeMode;
 
+// ─── Theme Presets ──────────────────────────────────────────────────────────
+// 三 套 M3 Expressive 方向 · Bold(丁香紫) / Calm(薄荷青) / Warm(珊瑚橙)
+// 通过完全不同的 seed 色 + 形状/排版 bias 产生视觉差异, 组件代码不动
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreset { Bold, Calm, Warm }
+
+impl Default for ThemePreset {
+    fn default() -> Self { Self::Bold }
+}
+
+impl ThemePreset {
+    pub fn label(&self) -> &'static str {
+        match self { Self::Bold => "Bold · 丁香紫", Self::Calm => "Calm · 薄荷青", Self::Warm => "Warm · 珊瑚橙" }
+    }
+    pub fn shape_bias(&self) -> ShapeBias {
+        match self {
+            Self::Bold => ShapeBias { window_corner: 32.0, widget_corner: 20.0, button_corner: 999.0 },
+            Self::Calm => ShapeBias { window_corner: 28.0, widget_corner: 12.0, button_corner: 16.0 },
+            Self::Warm => ShapeBias { window_corner: 32.0, widget_corner: 20.0, button_corner: 999.0 },
+        }
+    }
+}
+pub struct ShapeBias { pub window_corner: f32, pub widget_corner: f32, pub button_corner: f32 }
+
 /// MD3 baseline type scale (sp == logical px in egui).
 #[allow(dead_code)]
 pub mod typescale {
@@ -177,15 +202,26 @@ pub struct Palette {
 
 impl Palette {
     pub fn for_mode(mode: ThemeMode) -> Self {
-        match mode {
-            ThemeMode::Light => Self::light(),
-            ThemeMode::Dark => Self::dark(),
+        Self::for_preset_and_mode(ThemePreset::Bold, mode)
+    }
+
+    /// Dispatch by Expressive preset + ThemeMode.
+    /// Each preset first creates the canonical neutral/surface hierarchy (from
+    /// the Bold seed), then overrides only the accent families (primary /
+    /// secondary / tertiary and their container pairs) — that's where all the
+    /// visual variety lives.
+    pub fn for_preset_and_mode(preset: ThemePreset, mode: ThemeMode) -> Self {
+        let base = match mode { ThemeMode::Light => Self::light_bold(), ThemeMode::Dark => Self::dark_bold() };
+        match preset {
+            ThemePreset::Bold  => base,
+            ThemePreset::Calm  => apply_calm_overrides(base, mode),
+            ThemePreset::Warm  => apply_warm_overrides(base, mode),
         }
     }
 
     /// Light scheme generated from the brand indigo seed `#5B4BD6` using the
     /// MD3 tonal mapping (Primary/Secondary/Tertiary/Neutral/Neutral-Variant).
-    pub fn light() -> Self {
+    pub fn light_bold() -> Self {
         let primary = Color32::from_rgb(0x5B, 0x4B, 0xD6); // Primary tone 40
         let on_primary = Color32::WHITE; // tone 100
         let primary_container = Color32::from_rgb(0xE6, 0xDE, 0xFF); // tone 90
@@ -298,7 +334,7 @@ impl Palette {
     }
 
     /// Dark scheme from the same seed (MD3 dark tonal mapping).
-    pub fn dark() -> Self {
+    pub fn dark_bold() -> Self {
         let primary = Color32::from_rgb(0xC9, 0xBF, 0xFF); // tone 80
         let on_primary = Color32::from_rgb(0x2C, 0x1C, 0x86); // tone 20
         let primary_container = Color32::from_rgb(0x3F, 0x2E, 0x9B); // tone 30
@@ -416,9 +452,130 @@ impl Palette {
     }
 }
 
+// ─── Calm / Warm preset overrides ────────────────────────────────────────────
+// 只覆盖 primary/secondary/tertiary 家族 + surface 微色调, 中性层级复用 Bold
+
+fn apply_calm_overrides(mut p: Palette, mode: ThemeMode) -> Palette {
+    match mode {
+        ThemeMode::Light => {
+            p.primary               = Color32::from_rgb(0x00, 0x6A, 0x64);
+            p.on_primary            = Color32::WHITE;
+            p.primary_container     = Color32::from_rgb(0x70, 0xF7, 0xEC);
+            p.on_primary_container  = Color32::from_rgb(0x00, 0x20, 0x1D);
+            p.secondary             = Color32::from_rgb(0x4A, 0x63, 0x5F);
+            p.on_secondary          = Color32::WHITE;
+            p.secondary_container   = Color32::from_rgb(0xCD, 0xE8, 0xE2);
+            p.on_secondary_container= Color32::from_rgb(0x06, 0x20, 0x1D);
+            p.tertiary              = Color32::from_rgb(0x47, 0x60, 0x7A);
+            p.on_tertiary           = Color32::WHITE;
+            p.tertiary_container    = Color32::from_rgb(0xCE, 0xE3, 0xFF);
+            p.on_tertiary_container = Color32::from_rgb(0x00, 0x1C, 0x32);
+            // alias
+            p.accent      = p.primary;
+            p.accent_hover= Color32::from_rgb(0x00, 0x55, 0x51);
+            p.accent_btn_ink = p.on_primary;
+            p.accent_soft = p.primary_container;
+            p.accent_border = p.primary;
+            p.accent_text = p.on_primary_container;
+            p.tertiary_soft = p.tertiary_container;
+            p.tertiary_text = p.on_tertiary_container;
+            // surface 微青调
+            p.surface_container      = mix(p.surface_container,      p.primary_container, 0.06);
+            p.surface_container_high = mix(p.surface_container_high, p.primary_container, 0.08);
+            p.surface_container_highest = mix(p.surface_container_highest, p.primary_container, 0.10);
+        }
+        ThemeMode::Dark => {
+            p.primary               = Color32::from_rgb(0x53, 0xDA, 0xCF);
+            p.on_primary            = Color32::from_rgb(0x00, 0x37, 0x31);
+            p.primary_container     = Color32::from_rgb(0x00, 0x50, 0x49);
+            p.on_primary_container  = Color32::from_rgb(0x70, 0xF7, 0xEC);
+            p.secondary             = Color32::from_rgb(0xB1, 0xCC, 0xC6);
+            p.on_secondary          = Color32::from_rgb(0x12, 0x37, 0x33);
+            p.secondary_container   = Color32::from_rgb(0x2B, 0x4B, 0x47);
+            p.on_secondary_container= Color32::from_rgb(0xCD, 0xE8, 0xE2);
+            p.tertiary              = Color32::from_rgb(0xBE, 0xC6, 0xDC);
+            p.on_tertiary           = Color32::from_rgb(0x1F, 0x31, 0x48);
+            p.tertiary_container    = Color32::from_rgb(0x36, 0x48, 0x5F);
+            p.on_tertiary_container = Color32::from_rgb(0xCE, 0xE3, 0xFF);
+            p.inverse_primary = p.primary_container;
+            p.accent      = p.primary;
+            p.accent_hover= Color32::from_rgb(0x7F, 0xE9, 0xDE);
+            p.accent_btn_ink = p.on_primary;
+            p.accent_soft = p.primary_container;
+            p.accent_border = p.primary;
+            p.accent_text = p.on_primary_container;
+            p.tertiary_soft = p.tertiary_container;
+            p.tertiary_text = p.on_tertiary_container;
+            p.surface_container      = mix(p.surface_container,      p.primary_container, 0.10);
+            p.surface_container_high = mix(p.surface_container_high, p.primary_container, 0.12);
+            p.surface_container_highest = mix(p.surface_container_highest, p.primary_container, 0.15);
+        }
+    }
+    p
+}
+
+fn apply_warm_overrides(mut p: Palette, mode: ThemeMode) -> Palette {
+    match mode {
+        ThemeMode::Light => {
+            p.primary               = Color32::from_rgb(0xC7, 0x50, 0x4A);
+            p.on_primary            = Color32::WHITE;
+            p.primary_container     = Color32::from_rgb(0xFF, 0xDA, 0xD6);
+            p.on_primary_container  = Color32::from_rgb(0x41, 0x00, 0x06);
+            p.secondary             = Color32::from_rgb(0x77, 0x56, 0x52);
+            p.on_secondary          = Color32::WHITE;
+            p.secondary_container   = Color32::from_rgb(0xFF, 0xDA, 0xD6);
+            p.on_secondary_container= Color32::from_rgb(0x2C, 0x15, 0x12);
+            p.tertiary              = Color32::from_rgb(0x70, 0x5B, 0x2E);
+            p.on_tertiary           = Color32::WHITE;
+            p.tertiary_container    = Color32::from_rgb(0xFB, 0xDF, 0xA6);
+            p.on_tertiary_container = Color32::from_rgb(0x26, 0x1A, 0x00);
+            p.accent      = p.primary;
+            p.accent_hover= Color32::from_rgb(0xA8, 0x3E, 0x39);
+            p.accent_btn_ink = p.on_primary;
+            p.accent_soft = p.primary_container;
+            p.accent_border = p.primary;
+            p.accent_text = p.on_primary_container;
+            p.tertiary_soft = p.tertiary_container;
+            p.tertiary_text = p.on_tertiary_container;
+            // surface 暖调
+            p.surface_container      = mix(p.surface_container,      p.primary_container, 0.07);
+            p.surface_container_high = mix(p.surface_container_high, p.primary_container, 0.09);
+            p.surface_container_highest = mix(p.surface_container_highest, p.primary_container, 0.12);
+        }
+        ThemeMode::Dark => {
+            p.primary               = Color32::from_rgb(0xFF, 0xB4, 0xAB);
+            p.on_primary            = Color32::from_rgb(0x69, 0x00, 0x07);
+            p.primary_container     = Color32::from_rgb(0x93, 0x00, 0x0E);
+            p.on_primary_container  = Color32::from_rgb(0xFF, 0xDA, 0xD6);
+            p.secondary             = Color32::from_rgb(0xE7, 0xBD, 0xB7);
+            p.on_secondary          = Color32::from_rgb(0x44, 0x29, 0x26);
+            p.secondary_container   = Color32::from_rgb(0x5D, 0x3F, 0x3B);
+            p.on_secondary_container= Color32::from_rgb(0xFF, 0xDA, 0xD6);
+            p.tertiary              = Color32::from_rgb(0xDE, 0xC3, 0x8C);
+            p.on_tertiary           = Color32::from_rgb(0x3E, 0x2E, 0x04);
+            p.tertiary_container    = Color32::from_rgb(0x57, 0x45, 0x19);
+            p.on_tertiary_container = Color32::from_rgb(0xFB, 0xDF, 0xA6);
+            p.inverse_primary = p.primary_container;
+            p.accent      = p.primary;
+            p.accent_hover= Color32::from_rgb(0xFF, 0xCE, 0xC7);
+            p.accent_btn_ink = p.on_primary;
+            p.accent_soft = p.primary_container;
+            p.accent_border = p.primary;
+            p.accent_text = p.on_primary_container;
+            p.tertiary_soft = p.tertiary_container;
+            p.tertiary_text = p.on_tertiary_container;
+            p.surface_container      = mix(p.surface_container,      p.primary_container, 0.10);
+            p.surface_container_high = mix(p.surface_container_high, p.primary_container, 0.13);
+            p.surface_container_highest = mix(p.surface_container_highest, p.primary_container, 0.16);
+        }
+    }
+    p
+}
+
 /// Applies the MD3 token layer to egui's global `Visuals` and `Style`.
-pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
-    let p = Palette::for_mode(mode);
+pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode, preset: ThemePreset) -> Palette {
+    let p = Palette::for_preset_and_mode(preset, mode);
+    let bias = preset.shape_bias();
 
     let mut visuals = if p.is_dark {
         Visuals::dark()
@@ -432,45 +589,44 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
     visuals.faint_bg_color = p.surface_container_low;
     visuals.extreme_bg_color = p.input_bg;
     visuals.code_bg_color = p.surface_container;
-    // MD3 dialogs / sheets: extra-large corners, elevation 3 shadow.
-    visuals.window_corner_radius = CornerRadius::same(shape::EXTRA_LARGE);
+    // MD3 dialogs / sheets: preset-dependent corners, elevation 3 shadow.
+    visuals.window_corner_radius = CornerRadius::same(bias.window_corner as u8);
     visuals.window_stroke = Stroke::NONE;
     visuals.window_shadow = p.toast_shadow;
     visuals.popup_shadow = p.toast_shadow;
     visuals.selection.bg_fill = p.primary_container;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.primary);
 
-    // Generic controls follow the MD3 component tokens (outline-variant rest,
-    // surface-container-highest hover, primary-container selected).
+    let wcr = bias.widget_corner as u8;
     visuals.widgets.noninteractive.bg_fill = p.surface_container_low;
     visuals.widgets.noninteractive.weak_bg_fill = p.surface_container;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.outline_variant);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.on_surface_variant);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(shape::SMALL);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(wcr);
 
     visuals.widgets.inactive.bg_fill = p.surface_container;
     visuals.widgets.inactive.weak_bg_fill = p.surface_container;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.outline_variant);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.on_surface);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(shape::SMALL);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(wcr);
 
     visuals.widgets.hovered.bg_fill = p.surface_container_highest;
     visuals.widgets.hovered.weak_bg_fill = p.surface_container_highest;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.outline);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.on_surface);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(shape::SMALL);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(wcr);
     visuals.widgets.hovered.expansion = 0.0;
 
     visuals.widgets.active.bg_fill = p.primary_container;
     visuals.widgets.active.weak_bg_fill = p.primary_container;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.primary);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.on_primary_container);
-    visuals.widgets.active.corner_radius = CornerRadius::same(shape::SMALL);
+    visuals.widgets.active.corner_radius = CornerRadius::same(wcr);
     visuals.widgets.active.expansion = 0.0;
 
     visuals.widgets.open.bg_fill = p.surface_container_high;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.outline_variant);
-    visuals.widgets.open.corner_radius = CornerRadius::same(shape::SMALL);
+    visuals.widgets.open.corner_radius = CornerRadius::same(wcr);
 
     ctx.set_visuals(visuals);
 

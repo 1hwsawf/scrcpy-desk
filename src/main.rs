@@ -13,6 +13,7 @@ mod ui;
 
 use app::{ActiveTab, ScrcpyDeskApp};
 use config::{AppConfig, LaunchMode, ThemeMode};
+use ui::theme::ThemePreset;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
@@ -63,6 +64,22 @@ fn main() -> eframe::Result<()> {
     } else {
         None
     };
+    let initial_preset = {
+        if args.iter().any(|a| a == "--preset-bold") {
+            Some(ThemePreset::Bold)
+        } else if args.iter().any(|a| a == "--preset-calm") {
+            Some(ThemePreset::Calm)
+        } else if args.iter().any(|a| a == "--preset-warm") {
+            Some(ThemePreset::Warm)
+        } else if let Some(pos) = args.iter().position(|a| a == "--preset") {
+            match args.get(pos + 1).map(String::as_str) {
+                Some("bold") => Some(ThemePreset::Bold),
+                Some("calm") => Some(ThemePreset::Calm),
+                Some("warm") => Some(ThemePreset::Warm),
+                _ => None,
+            }
+        } else { None }
+    };
     let initial_tab = if args.iter().any(|a| a == "--tab-files" || a == "--files") {
         Some(ActiveTab::Files)
     } else if args.iter().any(|a| a == "--tab-wireless") {
@@ -112,6 +129,9 @@ fn main() -> eframe::Result<()> {
                 initial_tab,
                 initial_mode,
             );
+            if let Some(p) = initial_preset {
+                app.config.theme_preset = p;
+            }
             if start_drawer {
                 app.app_drawer_open = true;
                 app.app_drawer_anim = 1.0;

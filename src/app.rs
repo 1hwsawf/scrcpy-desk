@@ -2826,7 +2826,7 @@ impl eframe::App for ScrcpyDeskApp {
             ctx.request_repaint_after(Duration::from_millis(400));
         }
 
-        let palette = ui::theme::apply_theme(ctx, self.config.theme);
+        let palette = ui::theme::apply_theme(ctx, self.config.theme, self.config.theme_preset);
         ui::render_root(self, ctx, &palette);
     }
 
