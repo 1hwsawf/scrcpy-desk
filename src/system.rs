@@ -91,6 +91,162 @@ pub fn close_process_window_gracefully(pid: u32) -> bool {
     }
 }
 
+/// Applies an app's RGBA icon to the visible top-level Win32 window belonging to `pid`
+/// (both titlebar `ICON_SMALL` and taskbar/Alt-Tab `ICON_BIG`), replacing scrcpy's default icon.
+/// Returns `(small_hicon, big_hicon)` as raw `usize` handles to be freed on session exit.
+pub fn apply_process_window_icon_rgba(
+    pid: u32,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Option<(usize, usize)> {
+    #[cfg(windows)]
+    {
+        use image::{imageops::FilterType, ImageBuffer, ImageFormat, Rgba};
+        use std::io::Cursor;
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateIconFromResourceEx, EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+            SendMessageW, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, WM_SETICON,
+        };
+
+        let src = ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(width, height, rgba.to_vec())?;
+
+        // Helper: resize to target square, apply subtle rounded corners if opaque, and encode as PNG
+        let encode_icon_png = |size: u32| -> Option<Vec<u8>> {
+            let mut resized = image::imageops::resize(&src, size, size, FilterType::Lanczos3);
+            let r = (size as f32) * 0.22;
+            let s = size as f32;
+            for y in 0..size {
+                for x in 0..size {
+                    let fx = x as f32 + 0.5;
+                    let fy = y as f32 + 0.5;
+                    let dx = (r - fx).max(fx - (s - r)).max(0.0);
+                    let dy = (r - fy).max(fy - (s - r)).max(0.0);
+                    if dx > 0.0 && dy > 0.0 {
+                        let dist = (dx * dx + dy * dy).sqrt();
+                        if dist > r {
+                            let cov = (r + 1.0 - dist).clamp(0.0, 1.0);
+                            let px = resized.get_pixel_mut(x, y);
+                            px[3] = ((px[3] as f32) * cov).round() as u8;
+                        }
+                    }
+                }
+            }
+            let mut buf = Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(resized)
+                .write_to(&mut buf, ImageFormat::Png)
+                .ok()?;
+            Some(buf.into_inner())
+        };
+
+        let png_small = encode_icon_png(32)?;
+        let png_big = encode_icon_png(64)?;
+
+        struct FindState {
+            target_pid: u32,
+            found: HWND,
+        }
+        unsafe extern "system" fn find_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let state = &mut *(lparam as *mut FindState);
+            let mut win_pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut win_pid);
+            if win_pid == state.target_pid && IsWindowVisible(hwnd) != 0 {
+                state.found = hwnd;
+                return 0;
+            }
+            1
+        }
+
+        let mut hwnd: HWND = std::ptr::null_mut();
+        for _ in 0..100 {
+            let mut state = FindState {
+                target_pid: pid,
+                found: std::ptr::null_mut(),
+            };
+            unsafe {
+                EnumWindows(Some(find_proc), &mut state as *mut FindState as LPARAM);
+            }
+            if !state.found.is_null() {
+                hwnd = state.found;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(90));
+        }
+        if hwnd.is_null() {
+            return None;
+        }
+
+        // Wait briefly so SDL finishes its initial SDL_SetWindowIcon before we override it
+        std::thread::sleep(std::time::Duration::from_millis(160));
+
+        unsafe {
+            let h_small = CreateIconFromResourceEx(
+                png_small.as_ptr(),
+                png_small.len() as u32,
+                1,
+                0x00030000,
+                32,
+                32,
+                LR_DEFAULTCOLOR,
+            );
+            let h_big = CreateIconFromResourceEx(
+                png_big.as_ptr(),
+                png_big.len() as u32,
+                1,
+                0x00030000,
+                64,
+                64,
+                LR_DEFAULTCOLOR,
+            );
+            if h_small.is_null() && h_big.is_null() {
+                return None;
+            }
+            let send_icons = |target: HWND| {
+                if !h_small.is_null() {
+                    SendMessageW(target, WM_SETICON, ICON_SMALL as usize, h_small as isize);
+                }
+                if !h_big.is_null() {
+                    SendMessageW(target, WM_SETICON, ICON_BIG as usize, h_big as isize);
+                }
+            };
+            send_icons(hwnd);
+            // Re-apply once after SDL's first frame resize settles
+            std::thread::sleep(std::time::Duration::from_millis(550));
+            if IsWindowVisible(hwnd) != 0 {
+                send_icons(hwnd);
+            }
+            Some((h_small as usize, h_big as usize))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, width, height, rgba);
+        None
+    }
+}
+
+/// Frees Win32 `HICON` handles previously returned by `apply_process_window_icon_rgba`.
+#[allow(dead_code)]
+pub fn destroy_window_icons(handles: (usize, usize)) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
+        unsafe {
+            if handles.0 != 0 {
+                DestroyIcon(handles.0 as HICON);
+            }
+            if handles.1 != 0 {
+                DestroyIcon(handles.1 as HICON);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = handles;
+    }
+}
+
 /// Restores & focuses a hidden or minimized Windows window by its title (used by the background tray thread).
 #[allow(dead_code)]
 pub fn restore_window_by_title(title: &str) {

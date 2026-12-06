@@ -23,11 +23,22 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
         .is_some_and(|d| d.state == DeviceState::Online);
     let serial = selected.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
 
-    // Keyboard shortcuts: Esc back / F2 Rename / Delete selected entry
-    let mut close_sheet = ctx.input(|i| i.key_pressed(egui::Key::Escape))
+    // Keyboard shortcuts: Esc exits multi-select first, then closes Files / F2 Rename / Delete
+    let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape))
         && app.fm_renaming.is_none()
         && !app.fm_show_new_folder
         && app.file_context_menu.is_none();
+    let mut close_sheet = false;
+    if esc_pressed {
+        if app.fm_multi_select {
+            app.fm_multi_select = false;
+            app.fm_selected_paths.clear();
+        } else if !app.fm_search.is_empty() {
+            app.fm_search.clear();
+        } else {
+            close_sheet = true;
+        }
+    }
 
     if app.fm_renaming.is_none() && !app.fm_show_new_folder {
         if let Some(sel_path) = app.fm_selected_path.clone() {
@@ -100,11 +111,14 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                         draw_icon(
                             ui.painter(),
                             Rect::from_center_size(br.center(), Vec2::splat(20.0)),
-                            Icon::ArrowBack,
+                            if app.fm_multi_select { Icon::Close } else { Icon::ArrowBack },
                             p.text_primary,
                         );
                         if bresp.clicked() {
-                            if app.fm_current_dir != "/sdcard" && app.fm_current_dir != "/" {
+                            if app.fm_multi_select {
+                                app.fm_multi_select = false;
+                                app.fm_selected_paths.clear();
+                            } else if app.fm_current_dir != "/sdcard" && app.fm_current_dir != "/" {
                                 nav_dir = Some(adb::parent_remote_path(&app.fm_current_dir));
                             } else {
                                 close_sheet = true;
@@ -484,7 +498,13 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                                     );
                                 });
                             } else if app.config.fm_grid_view {
-                                // 3-column Windows-style Thumbnail Grid
+                                // 3-column Thumbnail Grid: single-click opens, long-press (~320ms) or Ctrl+Click enters multi-select
+                                let pointer_down = ctx.input(|i| i.pointer.primary_down());
+                                let pointer_pos = ctx.input(|i| i.pointer.latest_pos());
+                                let ctrl_held = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
+                                let long_press_cooldown = app
+                                    .fm_long_press_triggered_at
+                                    .is_some_and(|t| t.elapsed().as_millis() < 280);
                                 let cols = 3usize;
                                 let cell_w = ((ui.available_width() - 16.0) / cols as f32).max(96.0);
                                 for chunk in entries.chunks(cols) {
@@ -513,42 +533,83 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                                             {
                                                 app.request_file_thumbnail(&serial, entry);
                                             }
-                                            if resp.double_clicked() {
-                                                if entry.is_dir {
-                                                    nav_dir = Some(entry.full_path.clone());
-                                                } else if entry.name.to_ascii_lowercase().ends_with(".apk") {
-                                                    install_apk = Some(entry.clone());
-                                                } else {
-                                                    open_entry = Some(entry.clone());
+
+                                            // Long-press (~320ms, movement < 12px) enters multi-select & selects item
+                                            if !app.fm_multi_select && resp.is_pointer_button_down_on() {
+                                                if let Some(pos) = pointer_pos {
+                                                    match &app.fm_hold_candidate {
+                                                        Some((path, started, start_pos)) if path == &entry.full_path => {
+                                                            if pos.distance(*start_pos) < 12.0 {
+                                                                let elapsed = started.elapsed().as_millis() as f32;
+                                                                let prog = (elapsed / 320.0).clamp(0.0, 1.0);
+                                                                if prog > 0.2 {
+                                                                    let bar_w = (resp.rect.width() - 16.0) * prog;
+                                                                    let bar_r = Rect::from_min_size(
+                                                                        Pos2::new(resp.rect.left() + 8.0, resp.rect.bottom() - 4.0),
+                                                                        Vec2::new(bar_w, 3.0),
+                                                                    );
+                                                                    ui.painter().rect_filled(bar_r, CornerRadius::same(2), p.accent);
+                                                                }
+                                                                if elapsed >= 320.0 {
+                                                                    app.fm_multi_select = true;
+                                                                    app.fm_selected_paths.insert(entry.full_path.clone());
+                                                                    app.fm_hold_candidate = None;
+                                                                    app.fm_long_press_triggered_at = Some(Instant::now());
+                                                                }
+                                                            } else {
+                                                                app.fm_hold_candidate = None;
+                                                            }
+                                                        }
+                                                        _ => {
+                                                            app.fm_hold_candidate = Some((
+                                                                entry.full_path.clone(),
+                                                                Instant::now(),
+                                                                pos,
+                                                            ));
+                                                        }
+                                                    }
                                                 }
-                                            } else if resp.clicked() {
-                                                if app.fm_multi_select {
+                                            }
+
+                                            if resp.clicked() && !long_press_cooldown {
+                                                if app.fm_multi_select || ctrl_held {
+                                                    app.fm_multi_select = true;
                                                     if !app.fm_selected_paths.remove(&entry.full_path) {
                                                         app.fm_selected_paths.insert(entry.full_path.clone());
                                                     }
                                                 } else if entry.is_dir {
-                                                    // Audit #10: Consistent single-click folder navigation across Grid & List views
                                                     nav_dir = Some(entry.full_path.clone());
+                                                } else if entry.name.to_ascii_lowercase().ends_with(".apk") {
+                                                    app.fm_selected_path = Some(entry.full_path.clone());
+                                                    install_apk = Some(entry.clone());
                                                 } else {
                                                     app.fm_selected_path = Some(entry.full_path.clone());
+                                                    open_entry = Some(entry.clone());
                                                 }
                                             }
                                             if resp.secondary_clicked() {
+                                                right_click_consumed = true;
                                                 let pos = ctx
                                                     .pointer_interact_pos()
-                                                    .unwrap_or(resp.rect.center());
+                                                    .unwrap_or(Pos2::new(resp.rect.center().x, resp.rect.top() + 6.0));
                                                 open_ctx = Some((pos, entry.clone()));
                                             }
                                         }
                                     });
                                     ui.add_space(8.0);
                                 }
+                                if !pointer_down {
+                                    app.fm_hold_candidate = None;
+                                }
                             } else {
-                                // Scheme 1 List View with 40x40 thumbs + inline APK Install button!
+                                // List View: single-click opens, long-press (~320ms) or Ctrl+Click enters multi-select
+                                let pointer_down = ctx.input(|i| i.pointer.primary_down());
+                                let pointer_pos = ctx.input(|i| i.pointer.latest_pos());
+                                let ctrl_held = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
+                                let long_press_cooldown = app
+                                    .fm_long_press_triggered_at
+                                    .is_some_and(|t| t.elapsed().as_millis() < 280);
                                 for entry in &entries {
-                                    if !entry.is_dir && adb::is_image_filename(&entry.name) {
-                                        app.request_file_thumbnail(&serial, entry);
-                                    }
                                     let thumb = app.fm_thumbnails.get(&entry.full_path).cloned();
                                     let is_sel = if app.fm_multi_select {
                                         app.fm_selected_paths.contains(&entry.full_path)
@@ -564,33 +625,78 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                                         app.fm_multi_select,
                                         t(lang, "安装", "Install"),
                                     );
+                                    if !entry.is_dir
+                                        && adb::is_image_filename(&entry.name)
+                                        && ui.is_rect_visible(resp.rect)
+                                    {
+                                        app.request_file_thumbnail(&serial, entry);
+                                    }
+
+                                    // Long-press (~320ms, movement < 12px) enters multi-select & selects item
+                                    if !app.fm_multi_select && !apk_clicked && resp.is_pointer_button_down_on() {
+                                        if let Some(pos) = pointer_pos {
+                                            match &app.fm_hold_candidate {
+                                                Some((path, started, start_pos)) if path == &entry.full_path => {
+                                                    if pos.distance(*start_pos) < 12.0 {
+                                                        let elapsed = started.elapsed().as_millis() as f32;
+                                                        let prog = (elapsed / 320.0).clamp(0.0, 1.0);
+                                                        if prog > 0.2 {
+                                                            let bar_w = (resp.rect.width() - 12.0) * prog;
+                                                            let bar_r = Rect::from_min_size(
+                                                                Pos2::new(resp.rect.left() + 6.0, resp.rect.bottom() - 3.0),
+                                                                Vec2::new(bar_w, 2.5),
+                                                            );
+                                                            ui.painter().rect_filled(bar_r, CornerRadius::same(2), p.accent);
+                                                        }
+                                                        if elapsed >= 320.0 {
+                                                            app.fm_multi_select = true;
+                                                            app.fm_selected_paths.insert(entry.full_path.clone());
+                                                            app.fm_hold_candidate = None;
+                                                            app.fm_long_press_triggered_at = Some(Instant::now());
+                                                        }
+                                                    } else {
+                                                        app.fm_hold_candidate = None;
+                                                    }
+                                                }
+                                                _ => {
+                                                    app.fm_hold_candidate = Some((
+                                                        entry.full_path.clone(),
+                                                        Instant::now(),
+                                                        pos,
+                                                    ));
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     if apk_clicked {
                                         install_apk = Some(entry.clone());
-                                    } else if resp.double_clicked() {
-                                        if entry.is_dir {
-                                            nav_dir = Some(entry.full_path.clone());
-                                        } else if entry.name.to_ascii_lowercase().ends_with(".apk") {
-                                            install_apk = Some(entry.clone());
-                                        } else {
-                                            open_entry = Some(entry.clone());
-                                        }
-                                    } else if resp.clicked() {
-                                        if app.fm_multi_select {
+                                    } else if resp.clicked() && !long_press_cooldown {
+                                        if app.fm_multi_select || ctrl_held {
+                                            app.fm_multi_select = true;
                                             if !app.fm_selected_paths.remove(&entry.full_path) {
                                                 app.fm_selected_paths.insert(entry.full_path.clone());
                                             }
                                         } else if entry.is_dir {
                                             nav_dir = Some(entry.full_path.clone());
+                                        } else if entry.name.to_ascii_lowercase().ends_with(".apk") {
+                                            app.fm_selected_path = Some(entry.full_path.clone());
+                                            install_apk = Some(entry.clone());
                                         } else {
                                             app.fm_selected_path = Some(entry.full_path.clone());
+                                            open_entry = Some(entry.clone());
                                         }
                                     }
                                     if resp.secondary_clicked() {
+                                        right_click_consumed = true;
                                         let pos = ctx
                                             .pointer_interact_pos()
-                                            .unwrap_or(resp.rect.center());
+                                            .unwrap_or(Pos2::new(resp.rect.center().x, resp.rect.top() + 6.0));
                                         open_ctx = Some((pos, entry.clone()));
                                     }
+                                }
+                                if !pointer_down {
+                                    app.fm_hold_candidate = None;
                                 }
                             }
                         });
@@ -624,10 +730,36 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
                         ui.spacing_mut().item_spacing.x = 6.0;
                         if app.fm_multi_select {
                             let has_sel = !app.fm_selected_paths.is_empty();
+                            let all_selected = !entries.is_empty()
+                                && entries
+                                    .iter()
+                                    .all(|e| app.fm_selected_paths.contains(&e.full_path));
                             if studio_button(
                                 ui,
                                 p,
-                                t(lang, "下载到电脑", "Download"),
+                                if all_selected {
+                                    t(lang, "取消全选", "None")
+                                } else {
+                                    t(lang, "全选", "All")
+                                },
+                                None,
+                                ButtonVariant::Secondary,
+                                !entries.is_empty(),
+                            )
+                            .clicked()
+                            {
+                                if all_selected {
+                                    app.fm_selected_paths.clear();
+                                } else {
+                                    for e in &entries {
+                                        app.fm_selected_paths.insert(e.full_path.clone());
+                                    }
+                                }
+                            }
+                            if studio_button(
+                                ui,
+                                p,
+                                t(lang, "下载", "Download"),
                                 Some(Icon::Download),
                                 ButtonVariant::Primary,
                                 has_sel,
@@ -740,9 +872,13 @@ pub fn render_files_sheet(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
     if close_sheet {
         app.fm_multi_select = false;
         app.fm_selected_paths.clear();
+        app.fm_hold_candidate = None;
         app.switch_tab(ActiveTab::Deck);
     }
     if let Some(dir) = nav_dir {
+        app.fm_multi_select = false;
+        app.fm_selected_paths.clear();
+        app.fm_hold_candidate = None;
         app.load_remote_dir(&dir);
     }
     if let Some(entry) = open_entry {
@@ -894,7 +1030,7 @@ fn draw_list_file_row(
     }
 
     let th_rect = Rect::from_min_size(Pos2::new(x, rect.center().y - 19.0), Vec2::splat(38.0));
-    draw_file_thumb(ui.painter(), th_rect, entry, thumb, p);
+    draw_file_thumb(ui, th_rect, entry, thumb, p);
     x += 48.0;
 
     let right_reserve = if is_apk && !multi { 62.0 } else { 14.0 };
@@ -994,7 +1130,7 @@ fn draw_grid_file_cell(
         Pos2::new(rect.left() + 6.0, rect.top() + 6.0),
         Vec2::splat(width - 12.0),
     );
-    draw_file_thumb(ui.painter(), tb, entry, thumb, p);
+    draw_file_thumb(ui, tb, entry, thumb, p);
 
     if multi {
         let cb = Rect::from_center_size(Pos2::new(tb.left() + 12.0, tb.top() + 12.0), Vec2::splat(16.0));
@@ -1034,22 +1170,20 @@ fn draw_grid_file_cell(
 }
 
 fn draw_file_thumb(
-    painter: &egui::Painter,
+    ui: &egui::Ui,
     rect: Rect,
     entry: &RemoteFileEntry,
     thumb: Option<&egui::TextureHandle>,
     p: &Palette,
 ) {
     if let Some(tex) = thumb {
-        painter.image(
-            tex.id(),
-            rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        egui::Image::from_texture((tex.id(), rect.size()))
+            .corner_radius(CornerRadius::same(10))
+            .paint_at(ui, rect);
         return;
     }
 
+    let painter = ui.painter();
     let lower = entry.name.to_ascii_lowercase();
     let (bg, fg, icon) = if entry.is_dir {
         (p.warning_soft, p.warning, Icon::Folder)
@@ -1060,7 +1194,7 @@ fn draw_file_thumb(
     } else {
         (p.surface_subtle, p.text_secondary, Icon::File)
     };
-    painter.rect_filled(rect, CornerRadius::same(9), bg);
+    painter.rect_filled(rect, CornerRadius::same(10), bg);
     draw_icon(
         painter,
         Rect::from_center_size(rect.center(), Vec2::splat(rect.width() * 0.48)),

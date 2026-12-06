@@ -173,6 +173,7 @@ pub struct ScrcpyDeskApp {
     pub app_drawer_anim: f32,
     pub drawer_dragging: bool,
     pub drawer_drag_moved: bool,
+    pub drawer_drag_accum_y: f32,
     pub drawer_drag_velocity: f32,
     pub app_search_focused: bool,
     pub settings_open: bool,
@@ -186,10 +187,9 @@ pub struct ScrcpyDeskApp {
     pub settings_log_filter: u8,
     pub device_dropdown_open: bool,
 
-    // Long-press & Drag App Icon to Pin to Favorites (mobile launcher interaction)
-    pub drag_hold_candidate: Option<(String, String, Instant, Pos2)>,
-    pub dragging_fav_app: Option<(String, String)>,
-    pub drag_just_finished_at: Option<Instant>,
+    // File Manager long-press to enter Multi-Select mode
+    pub fm_hold_candidate: Option<(String, Instant, Pos2)>,
+    pub fm_long_press_triggered_at: Option<Instant>,
 
     // Close Choice Dialog
     pub show_close_dialog: bool,
@@ -360,6 +360,7 @@ impl ScrcpyDeskApp {
             app_drawer_anim: 0.0,
             drawer_dragging: false,
             drawer_drag_moved: false,
+            drawer_drag_accum_y: 0.0,
             drawer_drag_velocity: 0.0,
             app_search_focused: false,
             settings_open: false,
@@ -371,9 +372,8 @@ impl ScrcpyDeskApp {
             settings_search: String::new(),
             settings_log_filter: 0,
             device_dropdown_open: false,
-            drag_hold_candidate: None,
-            dragging_fav_app: None,
-            drag_just_finished_at: None,
+            fm_hold_candidate: None,
+            fm_long_press_triggered_at: None,
             show_close_dialog: false,
             close_remember_choice: false,
             force_quit: false,
@@ -2531,6 +2531,16 @@ impl ScrcpyDeskApp {
             if self.scrcpy.active_count_for(&exited.serial) == 0 {
                 self.live_fps.remove(&exited.serial);
             }
+            if (exited.has_audio || exited.mode == LaunchMode::VirtualDisplay)
+                && !self.scrcpy.has_audio_session_for(&exited.serial)
+                && !exited.serial.is_empty()
+            {
+                let adb_path = self.config.resolved_adb_path();
+                let serial = exited.serial.clone();
+                std::thread::spawn(move || {
+                    scrcpy::silence_android_media_fast(&adb_path, &serial);
+                });
+            }
             let mode_label = match exited.mode {
                 LaunchMode::VirtualDisplay => "虚拟显示器",
                 LaunchMode::Camera => "摄像头",
@@ -2822,8 +2832,7 @@ impl eframe::App for ScrcpyDeskApp {
             || settings_animating
             || subpage_animating
             || ctx_menu_animating
-            || self.drag_hold_candidate.is_some()
-            || self.dragging_fav_app.is_some()
+            || self.fm_hold_candidate.is_some()
             || self.tab_switched_at.elapsed() < Duration::from_millis(260)
             || self.device_switched_at.elapsed() < Duration::from_millis(260)
             || !self.toasts.is_empty()
@@ -2831,6 +2840,8 @@ impl eframe::App for ScrcpyDeskApp {
 
         if in_anim {
             ctx.request_repaint_after(Duration::from_millis(16));
+        } else if self.scrcpy.active_count() > 0 {
+            ctx.request_repaint_after(Duration::from_millis(80));
         } else {
             ctx.request_repaint_after(Duration::from_millis(400));
         }

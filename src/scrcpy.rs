@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -10,6 +11,7 @@ use crate::adb::{self, make_silent_command};
 use crate::config::{
     CameraOptions, LaunchMode, MirrorOptions, PerAppOverride, VirtualDisplayOptions,
 };
+use crate::paths;
 use crate::system;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,10 +79,23 @@ pub struct MirrorSession {
     pub serial: String,
     pub device_name: String,
     pub label: String,
+    pub package: Option<String>,
     pub mode: LaunchMode,
     pub has_audio: bool,
     pub last_error: Arc<Mutex<Option<String>>>,
+    pub icon_handles: Arc<Mutex<Option<(usize, usize)>>>,
+    pub closing_gracefully: Arc<AtomicBool>,
     proc: ProcessHandle,
+}
+
+impl Drop for MirrorSession {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.icon_handles.lock() {
+            if let Some(handles) = guard.take() {
+                system::destroy_window_icons(handles);
+            }
+        }
+    }
 }
 
 pub struct PreparedSession {
@@ -94,6 +109,7 @@ pub struct ExitedSession {
     pub serial: String,
     pub device_name: String,
     pub mode: LaunchMode,
+    pub has_audio: bool,
     pub success: bool,
     pub code: Option<i32>,
     pub last_error: Option<String>,
@@ -130,13 +146,16 @@ impl ScrcpyManager {
             .any(|s| s.serial == serial && s.has_audio)
     }
 
-    /// Audit #9: Returns `(session_key, display_label, mode)` for all active windows of `serial`.
-    pub fn active_sessions_for(&self, serial: &str) -> Vec<(String, String, LaunchMode)> {
-        let mut out: Vec<(String, String, LaunchMode)> = self
+    /// Returns `(session_key, display_label, mode, optional_package)` for all active windows of `serial`.
+    pub fn active_sessions_for(
+        &self,
+        serial: &str,
+    ) -> Vec<(String, String, LaunchMode, Option<String>)> {
+        let mut out: Vec<(String, String, LaunchMode, Option<String>)> = self
             .sessions
             .iter()
             .filter(|(_, s)| s.serial == serial)
-            .map(|(k, s)| (k.clone(), s.label.clone(), s.mode))
+            .map(|(k, s)| (k.clone(), s.label.clone(), s.mode, s.package.clone()))
             .collect();
         out.sort_by(|a, b| a.0.cmp(&b.0));
         out
@@ -200,6 +219,7 @@ impl ScrcpyManager {
         let keys: Vec<String> = self.sessions.keys().cloned().collect();
         for key in keys {
             if let Some(mut session) = self.sessions.remove(&key) {
+                session.closing_gracefully.store(true, Ordering::Relaxed);
                 session.proc.close_gracefully_then_kill();
             }
         }
@@ -214,9 +234,10 @@ impl ScrcpyManager {
                     if let Some(removed) = self.sessions.remove(&key) {
                         let last_err = removed.last_error.lock().ok().and_then(|g| g.clone());
                         finished.push(ExitedSession {
-                            serial: removed.serial,
-                            device_name: removed.device_name,
+                            serial: removed.serial.clone(),
+                            device_name: removed.device_name.clone(),
                             mode: removed.mode,
+                            has_audio: removed.has_audio,
                             success,
                             code,
                             last_error: last_err,
@@ -321,15 +342,48 @@ pub fn spawn_session_blocking(
         Arc::clone(&last_error),
     )?;
 
+    let icon_handles: Arc<Mutex<Option<(usize, usize)>>> = Arc::new(Mutex::new(None));
+    let closing_gracefully = Arc::new(AtomicBool::new(false));
+    let session_pkg = start_app_override.map(|(pkg, _)| pkg.to_string());
+
+    // Set the scrcpy Virtual Display window's titlebar & taskbar icon to the real Android app icon!
+    if mode == LaunchMode::VirtualDisplay {
+        if let Some(pkg) = session_pkg.clone() {
+            let pid = proc_handle.pid();
+            let adb_for_icon = adb_path.to_path_buf();
+            let serial_for_icon = serial.to_string();
+            let handles_slot = Arc::clone(&icon_handles);
+            std::thread::spawn(move || {
+                let cache_dir = paths::icon_cache_dir();
+                let icon_data = adb::load_cached_icon_rgba(&cache_dir, &pkg).or_else(|| {
+                    adb::extract_and_cache_app_icon(&adb_for_icon, &serial_for_icon, &pkg, &cache_dir)
+                        .ok()
+                });
+                if let Some((w, h, rgba)) = icon_data {
+                    if let Some(handles) =
+                        system::apply_process_window_icon_rgba(pid, w as u32, h as u32, &rgba)
+                    {
+                        if let Ok(mut guard) = handles_slot.lock() {
+                            *guard = Some(handles);
+                        }
+                    }
+                }
+            });
+        }
+    }
+
     Ok(PreparedSession {
         session_key,
         session: MirrorSession {
             serial: serial.to_string(),
             device_name: device_name.to_string(),
             label,
+            package: session_pkg,
             mode,
             has_audio: effective_has_audio,
             last_error,
+            icon_handles,
+            closing_gracefully,
             proc: proc_handle,
         },
         cmd_preview,
@@ -337,17 +391,45 @@ pub fn spawn_session_blocking(
     })
 }
 
-/// Audit #3: Gracefully stops detached scrcpy sessions off the UI thread (media pause + WM_CLOSE).
+/// Prevents the brief Android speaker sound leak during virtual-display teardown by:
+/// 1) Pausing active media via both `KEYCODE_MEDIA_PAUSE` and `cmd media_session dispatch pause`;
+/// 2) Temporarily muting stream 3 (media) for ~1.0s with an on-device delayed restore of the exact prior volume
+///    (so even if USB disconnects, the phone restores its own volume cleanly after virtual display destruction).
+pub fn silence_android_media_fast(adb_path: &Path, serial: &str) {
+    if serial.is_empty() {
+        return;
+    }
+    let script = "\
+input keyevent 127 >/dev/null 2>&1; \
+(cmd media_session dispatch pause || media dispatch pause) >/dev/null 2>&1; \
+V=$( (cmd media_session volume --stream 3 --get 2>/dev/null || media volume --stream 3 --get 2>/dev/null) | sed -n 's/.*volume is \\([0-9][0-9]*\\).*/\\1/p' | head -n 1 ); \
+if [ -n \"$V\" ] && [ \"$V\" -gt 0 ] 2>/dev/null; then \
+  (cmd media_session volume --stream 3 --set 0 || media volume --stream 3 --set 0) >/dev/null 2>&1; \
+  (sleep 1; (cmd media_session volume --stream 3 --set \"$V\" || media volume --stream 3 --set \"$V\") >/dev/null 2>&1) >/dev/null 2>&1 & \
+fi";
+    let _ = make_silent_command(adb_path)
+        .args(["-s", serial, "shell", script])
+        .output();
+}
+
+/// Gracefully stops detached scrcpy sessions off the UI thread with zero speaker sound burst.
 pub fn close_sessions_blocking(
     adb_path: &Path,
     serial: &str,
     mut sessions: Vec<MirrorSession>,
     pause_media: bool,
 ) {
-    if pause_media && !serial.is_empty() {
-        let _ = make_silent_command(adb_path)
-            .args(["-s", serial, "shell", "input", "keyevent", "KEYCODE_MEDIA_PAUSE"])
-            .output();
+    for s in &sessions {
+        s.closing_gracefully.store(true, Ordering::Relaxed);
+    }
+    let has_vd_or_audio = pause_media
+        || sessions
+            .iter()
+            .any(|s| s.has_audio || s.mode == LaunchMode::VirtualDisplay);
+    if has_vd_or_audio && !serial.is_empty() {
+        silence_android_media_fast(adb_path, serial);
+        // Let pause + mute settle while scrcpy STILL owns the Android audio capture sink
+        std::thread::sleep(std::time::Duration::from_millis(160));
     }
     for s in &mut sessions {
         s.proc.close_gracefully_then_kill();
@@ -957,7 +1039,7 @@ pub fn build_scrcpy_args(
         }
         args.push("--render-fit=letterbox".to_string());
         if options.network_buffer_enabled {
-            let buf_ms = options.network_buffer_ms.clamp(100, 3000);
+            let buf_ms = options.network_buffer_ms.clamp(100, 1000);
             args.push(format!("--video-buffer={}", buf_ms));
         }
         if camera.enable_mic && !force_no_audio {
@@ -966,7 +1048,7 @@ pub fn build_scrcpy_args(
                 args.push(format!("--audio-codec={}", options.audio_codec));
             }
             if options.network_buffer_enabled {
-                let buf_ms = options.network_buffer_ms.clamp(100, 3000);
+                let buf_ms = options.network_buffer_ms.clamp(100, 1000);
                 args.push(format!("--audio-buffer={}", buf_ms));
             }
         } else {
@@ -1077,7 +1159,7 @@ pub fn build_scrcpy_args(
             args.push(format!("--capture-orientation={}", options.orientation));
         }
         if options.network_buffer_enabled {
-            let buf_ms = options.network_buffer_ms.clamp(100, 3000);
+            let buf_ms = options.network_buffer_ms.clamp(100, 1000);
             args.push(format!("--video-buffer={}", buf_ms));
         } else if options.video_buffer_ms > 0 {
             args.push(format!("--video-buffer={}", options.video_buffer_ms));
@@ -1097,7 +1179,7 @@ pub fn build_scrcpy_args(
             args.push(format!("--audio-bit-rate={}K", options.audio_bit_rate_kbps));
         }
         if options.network_buffer_enabled {
-            let buf_ms = options.network_buffer_ms.clamp(100, 3000);
+            let buf_ms = options.network_buffer_ms.clamp(100, 1000);
             args.push(format!("--audio-buffer={}", buf_ms));
         } else if options.audio_buffer_ms > 0 && options.audio_buffer_ms != 50 {
             args.push(format!("--audio-buffer={}", options.audio_buffer_ms));
@@ -1267,7 +1349,7 @@ List of apps:
     fn network_buffer_delay_emits_clamped_video_and_audio_buffers_when_enabled() {
         let mut opts = MirrorOptions::default();
         opts.network_buffer_enabled = true;
-        opts.network_buffer_ms = 1500;
+        opts.network_buffer_ms = 500;
         let vd = VirtualDisplayOptions::default();
         let cam = CameraOptions::default();
 
@@ -1282,8 +1364,8 @@ List of apps:
             None,
             false,
         );
-        assert!(args.contains(&"--video-buffer=1500".to_string()));
-        assert!(args.contains(&"--audio-buffer=1500".to_string()));
+        assert!(args.contains(&"--video-buffer=500".to_string()));
+        assert!(args.contains(&"--audio-buffer=500".to_string()));
 
         opts.network_buffer_ms = 5000;
         let clamped_hi = build_scrcpy_args(
@@ -1297,8 +1379,8 @@ List of apps:
             None,
             false,
         );
-        assert!(clamped_hi.contains(&"--video-buffer=3000".to_string()));
-        assert!(clamped_hi.contains(&"--audio-buffer=3000".to_string()));
+        assert!(clamped_hi.contains(&"--video-buffer=1000".to_string()));
+        assert!(clamped_hi.contains(&"--audio-buffer=1000".to_string()));
 
         opts.network_buffer_ms = 10;
         let clamped_lo = build_scrcpy_args(

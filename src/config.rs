@@ -67,7 +67,7 @@ pub struct VirtualDisplayOptions {
 impl Default for VirtualDisplayOptions {
     fn default() -> Self {
         Self {
-            default_width: 1080,
+            default_width: 1240,
             default_height: 2400,
             default_dpi: 420,
             flex_display: true,
@@ -164,7 +164,7 @@ pub struct PerAppOverride {
 impl Default for PerAppOverride {
     fn default() -> Self {
         Self {
-            width: 1080,
+            width: 1240,
             height: 2400,
             dpi: 420,
             video_bit_rate_mbps: 16,
@@ -246,7 +246,7 @@ pub struct MirrorOptions {
     pub custom_window_title: String,
     /// Enable synced video+audio jitter buffer delay for poor networks (default: false)
     pub network_buffer_enabled: bool,
-    /// Network buffer delay in ms when enabled (100..=3000 ms, i.e. 0.1s..=3.0s; default: 500ms)
+    /// Network buffer delay in ms when enabled (100..=1000 ms, i.e. 0.1s..=1.0s; default: 300ms)
     pub network_buffer_ms: u32,
     /// Video buffering delay in ms (0 = lowest latency, up to 200ms)
     pub video_buffer_ms: u32,
@@ -286,7 +286,7 @@ impl Default for MirrorOptions {
             no_control: false,
             custom_window_title: String::new(),
             network_buffer_enabled: false,
-            network_buffer_ms: 500,
+            network_buffer_ms: 300,
             video_buffer_ms: 0,
             audio_buffer_ms: 50,
             no_clipboard_autosync: false,
@@ -402,14 +402,18 @@ impl AppConfig {
             Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
             Err(_) => Self::default(),
         };
-        if cfg.virtual_display.default_width == 460
+        if (cfg.virtual_display.default_width == 460
             && cfg.virtual_display.default_height == 960
-            && cfg.virtual_display.default_dpi == 190
+            && cfg.virtual_display.default_dpi == 190)
+            || (cfg.virtual_display.default_width == 1080
+                && cfg.virtual_display.default_height == 2400
+                && cfg.virtual_display.default_dpi == 420)
         {
-            cfg.virtual_display.default_width = 1080;
+            cfg.virtual_display.default_width = 1240;
             cfg.virtual_display.default_height = 2400;
             cfg.virtual_display.default_dpi = 420;
         }
+        cfg.mirror.network_buffer_ms = cfg.mirror.network_buffer_ms.clamp(100, 1000);
         cfg
     }
 
@@ -546,7 +550,7 @@ mod tests {
         assert!(vd.no_system_decorations);
         assert!(vd.show_live_fps);
         assert!(vd.flex_display);
-        assert_eq!(vd.scrcpy_spec().as_deref(), Some("1080x2400/420"));
+        assert_eq!(vd.scrcpy_spec().as_deref(), Some("1240x2400/420"));
     }
 
     #[test]

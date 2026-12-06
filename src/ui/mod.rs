@@ -21,16 +21,13 @@ use crate::i18n::t;
 use crate::paths;
 use crate::ui::icons::{draw_icon, Icon};
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{
-    fluent_menu_frame, fluent_menu_item, fluent_menu_separator, studio_button, studio_checkbox,
-    ButtonVariant,
-};
+use crate::ui::widgets::{studio_button, studio_checkbox, ButtonVariant};
 
 pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     // Ensure Material You wallpaper texture is loaded
     app.ensure_wallpaper_texture(ctx);
 
-    // 1. Full-bleed Portrait Canvas (Material You Wallpaper + Proportional Live Screenshot)
+    // 1. Full-bleed Portrait Canvas (Material You Wallpaper + Mode-Aware Dynamic Stage)
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.canvas).inner_margin(Margin::ZERO))
         .show(ctx, |ui| {
@@ -85,8 +82,11 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     }
 }
 
-/// Renders the Pixel Material You wavy wallpaper + optional proportional live screenshot.
-fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: &Palette) {
+/// Renders the Pixel Material You wavy wallpaper + dynamic mode-aware central preview stage:
+/// - Physical Mirror: live rounded smartphone screen preview
+/// - Virtual Display: active virtual desktop windows (single hero or space-optimal multi-app grid)
+/// - Camera: visual lens graphic + graphical parameter cards
+fn draw_immersive_background(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, rect: Rect, p: &Palette) {
     let painter = ui.painter();
 
     // Base Material You wavy wallpaper (or smooth fallback gradient)
@@ -131,6 +131,49 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
     };
     painter.rect_filled(rect, CornerRadius::ZERO, veil);
 
+    // Only draw the central stage when Deck is visible and the bottom drawer isn't covering it
+    let is_wide = rect.width() >= 680.0;
+    if app.active_tab != ActiveTab::Deck
+        || app.settings_open
+        || (!is_wide && app.app_drawer_anim > 0.45)
+    {
+        return;
+    }
+
+    let stage = if is_wide {
+        // Wide mode: center inside Left Control Column above controls
+        Rect::from_min_max(
+            Pos2::new(rect.left() + 18.0, rect.top() + 72.0),
+            Pos2::new(
+                rect.left() + 342.0,
+                (rect.bottom() - 256.0).max(rect.top() + 190.0),
+            ),
+        )
+    } else {
+        // Portrait mode: center strictly between top bar and collapsed bottom sheet
+        Rect::from_min_max(
+            Pos2::new(rect.left() + 16.0, rect.top() + 68.0),
+            Pos2::new(
+                rect.right() - 16.0,
+                (rect.bottom() - 262.0).max(rect.top() + 200.0),
+            ),
+        )
+    };
+
+    if stage.width() < 120.0 || stage.height() < 100.0 {
+        return;
+    }
+
+    match app.config.launch_mode {
+        LaunchMode::Physical => draw_physical_preview_stage(app, ui, stage, p),
+        LaunchMode::VirtualDisplay => draw_virtual_display_stage(app, ui, stage, p),
+        LaunchMode::Camera => draw_camera_preview_stage(app, ui, stage, p),
+    }
+}
+
+/// Physical Mirror mode central stage: live rounded smartphone screenshot or minimalist device card.
+fn draw_physical_preview_stage(app: &ScrcpyDeskApp, ui: &egui::Ui, stage: Rect, p: &Palette) {
+    let painter = ui.painter();
     let preview_tex = app
         .selected_serial
         .as_ref()
@@ -139,24 +182,11 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
     if let Some(tex) = preview_tex {
         let ts = tex.size_vec2();
         if ts.x > 1.0 && ts.y > 1.0 {
-            let stage = if rect.width() >= 680.0 {
-                // Wide mode: center inside 328px Left Control Column above controls
-                Rect::from_min_max(
-                    Pos2::new(rect.left() + 24.0, rect.top() + 72.0),
-                    Pos2::new(rect.left() + 336.0, (rect.bottom() - 260.0).max(rect.top() + 190.0)),
-                )
-            } else {
-                // Portrait mode: center strictly between top bar and bottom sheet with clean breathing room
-                Rect::from_min_max(
-                    Pos2::new(rect.left() + 20.0, rect.top() + 70.0),
-                    Pos2::new(rect.right() - 20.0, (rect.bottom() - 282.0).max(rect.top() + 200.0)),
-                )
-            };
-            let scale = (stage.width() / ts.x).min(stage.height() / ts.y);
+            let inset_stage = stage.shrink2(Vec2::new(4.0, 8.0));
+            let scale = (inset_stage.width() / ts.x).min(inset_stage.height() / ts.y);
             let draw_size = Vec2::new(ts.x * scale, ts.y * scale);
-            let draw_rect = Rect::from_center_size(stage.center(), draw_size);
+            let draw_rect = Rect::from_center_size(inset_stage.center(), draw_size);
 
-            // Soft elevation shadow + true rounded live phone screenshot (zero square corner bleed!)
             painter.rect_filled(
                 draw_rect.translate(Vec2::new(0.0, 4.0)).expand(2.0),
                 CornerRadius::same(18),
@@ -168,10 +198,1054 @@ fn draw_immersive_background(app: &ScrcpyDeskApp, ui: &egui::Ui, rect: Rect, p: 
             painter.rect_stroke(
                 draw_rect,
                 CornerRadius::same(18),
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
+                Stroke::new(
+                    1.0_f32,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 90),
+                ),
                 StrokeKind::Inside,
             );
+            return;
         }
+    }
+
+    // Minimalist rounded smartphone frame placeholder when waiting for screenshot or offline
+    let lang = app.config.language;
+    let phone_h = (stage.height() - 16.0).clamp(150.0, 270.0);
+    let phone_w = (phone_h * 0.48).min(stage.width() - 32.0).max(118.0);
+    let phone_r = Rect::from_center_size(stage.center(), Vec2::new(phone_w, phone_h));
+
+    let shell_bg = if p.is_dark {
+        Color32::from_rgba_unmultiplied(0x1E, 0x22, 0x2C, 226)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 224)
+    };
+    let shell_stroke = if p.is_dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 32)
+    } else {
+        Color32::from_rgba_unmultiplied(25, 36, 58, 28)
+    };
+    painter.rect_filled(
+        phone_r.translate(Vec2::new(0.0, 4.0)),
+        CornerRadius::same(24),
+        Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 60 } else { 26 }),
+    );
+    painter.rect(
+        phone_r,
+        CornerRadius::same(24),
+        shell_bg,
+        Stroke::new(1.2_f32, shell_stroke),
+        StrokeKind::Inside,
+    );
+    // Top speaker notch pill
+    let notch = Rect::from_center_size(
+        Pos2::new(phone_r.center().x, phone_r.top() + 14.0),
+        Vec2::new(34.0, 4.5),
+    );
+    painter.rect_filled(notch, CornerRadius::same(3), p.border_strong);
+
+    // Center smartphone badge
+    let badge_c = Pos2::new(phone_r.center().x, phone_r.center().y - 12.0);
+    painter.circle_filled(badge_c, 24.0, p.accent_soft);
+    draw_icon(
+        painter,
+        Rect::from_center_size(badge_c, Vec2::splat(22.0)),
+        Icon::Smartphone,
+        p.accent_text,
+    );
+    let has_dev = app
+        .selected_device()
+        .is_some_and(|d| d.state == DeviceState::Online);
+    let hint = if has_dev {
+        t(lang, "主屏预览就绪", "Screen Ready")
+    } else {
+        t(lang, "等待连接设备", "No Device")
+    };
+    painter.text(
+        Pos2::new(phone_r.center().x, phone_r.center().y + 26.0),
+        Align2::CENTER_CENTER,
+        hint,
+        FontId::proportional(12.0),
+        p.text_secondary,
+    );
+}
+
+/// Computes the space-optimal `(cols, rows)` grid layout for `count` cards inside `avail`.
+fn compute_optimal_vd_grid(count: usize, avail: Vec2, gap: f32) -> (usize, usize) {
+    if count <= 1 {
+        return (1, 1);
+    }
+    let max_cols = count.min(4);
+    let mut best_cols = 2usize.min(count);
+    let mut best_score = f32::NEG_INFINITY;
+
+    for cols in 1..=max_cols {
+        let rows = (count + cols - 1) / cols;
+        let cw = (avail.x - gap * (cols.saturating_sub(1) as f32)) / cols as f32;
+        let ch = (avail.y - gap * (rows.saturating_sub(1) as f32)) / rows as f32;
+        if cw < 64.0 || ch < 64.0 {
+            continue;
+        }
+        let area = cw * ch;
+        let ratio = (cw / ch).max(ch / cw);
+        // Prefer balanced cards with maximum usable area and minimal empty slots
+        let empty_slots = (cols * rows).saturating_sub(count) as f32;
+        let ratio_penalty = if ratio > 1.75 {
+            1.0 / (1.0 + (ratio - 1.75) * 0.9)
+        } else {
+            1.0
+        };
+        let empty_penalty = 1.0 - (empty_slots / (cols * rows) as f32) * 0.18;
+        let score = area * ratio_penalty * empty_penalty;
+        if score > best_score {
+            best_score = score;
+            best_cols = cols;
+        }
+    }
+    let best_rows = (count + best_cols - 1) / best_cols;
+    (best_cols, best_rows)
+}
+
+/// Virtual Display central stage:
+/// - 0 running VD apps: graphical floating desktop illustration + resolution/DPI chips
+/// - 1 running VD app: centered spacious Hero running app card with icon, live badge & close button
+/// - 2+ running VD apps: space-optimal adaptive grid maximizing tile area
+fn draw_virtual_display_stage(
+    app: &mut ScrcpyDeskApp,
+    ui: &mut egui::Ui,
+    stage: Rect,
+    p: &Palette,
+) {
+    let lang = app.config.language;
+    let serial = app.selected_serial.clone().unwrap_or_default();
+    let is_online = app
+        .selected_device()
+        .is_some_and(|d| d.state == DeviceState::Online);
+    let vd_sessions: Vec<(String, String, Option<String>)> = if serial.is_empty() {
+        Vec::new()
+    } else {
+        app.scrcpy
+            .active_sessions_for(&serial)
+            .into_iter()
+            .filter(|(_, _, mode, _)| *mode == LaunchMode::VirtualDisplay)
+            .map(|(k, l, _, pkg)| (k, l, pkg))
+            .collect()
+    };
+
+    // Prefetch real Android app icons for every running VD app
+    if is_online && !serial.is_empty() {
+        for (_, _, pkg) in &vd_sessions {
+            if let Some(pkg_name) = pkg {
+                app.request_app_icon(&serial, pkg_name);
+            }
+        }
+    }
+
+    let card_bg = if p.is_dark {
+        Color32::from_rgba_unmultiplied(0x1D, 0x21, 0x2B, 232)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 234)
+    };
+    let card_stroke = if p.is_dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 28)
+    } else {
+        Color32::from_rgba_unmultiplied(25, 36, 58, 22)
+    };
+    let shadow_col = Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 64 } else { 24 });
+
+    let mut close_key: Option<String> = None;
+    let mut close_all_vd = false;
+    let mut open_vd_settings = false;
+
+    // CASE 0: No active VD apps -> rich graphical Virtual Desktop empty illustration + spec chips
+    if vd_sessions.is_empty() {
+        let card_w = stage.width().min(326.0);
+        let card_h = stage.height().min(266.0);
+        let card_r = Rect::from_center_size(stage.center(), Vec2::new(card_w, card_h));
+
+        let painter = ui.painter();
+        painter.rect_filled(
+            card_r.translate(Vec2::new(0.0, 4.0)),
+            CornerRadius::same(26),
+            shadow_col,
+        );
+        painter.rect(
+            card_r,
+            CornerRadius::same(26),
+            card_bg,
+            Stroke::new(1.0_f32, card_stroke),
+            StrokeKind::Inside,
+        );
+
+        // Vector multi-window Virtual Desktop graphic at top half
+        let art_c = Pos2::new(card_r.center().x, card_r.top() + 74.0);
+        // Soft circular tonal aura
+        painter.circle_filled(art_c, 48.0, p.accent_soft);
+
+        // Back floating window (left-tilted)
+        let back_win = Rect::from_center_size(
+            Pos2::new(art_c.x - 24.0, art_c.y - 4.0),
+            Vec2::new(56.0, 74.0),
+        );
+        painter.rect(
+            back_win,
+            CornerRadius::same(12),
+            if p.is_dark {
+                Color32::from_rgb(0x28, 0x2F, 0x3E)
+            } else {
+                Color32::from_rgb(0xE8, 0xEF, 0xFC)
+            },
+            Stroke::new(1.0_f32, p.accent_border),
+            StrokeKind::Inside,
+        );
+        painter.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(back_win.left() + 8.0, back_win.top() + 10.0),
+                Vec2::new(22.0, 5.0),
+            ),
+            CornerRadius::same(3),
+            p.accent_border,
+        );
+        painter.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(back_win.left() + 8.0, back_win.top() + 21.0),
+                Vec2::new(38.0, 24.0),
+            ),
+            CornerRadius::same(6),
+            Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 45),
+        );
+
+        // Front hero floating window (right-shifted)
+        let front_win = Rect::from_center_size(
+            Pos2::new(art_c.x + 18.0, art_c.y + 5.0),
+            Vec2::new(62.0, 82.0),
+        );
+        painter.rect_filled(
+            front_win.translate(Vec2::new(0.0, 3.0)),
+            CornerRadius::same(13),
+            Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 80 } else { 32 }),
+        );
+        painter.rect(
+            front_win,
+            CornerRadius::same(13),
+            if p.is_dark {
+                Color32::from_rgb(0x18, 0x1D, 0x28)
+            } else {
+                Color32::WHITE
+            },
+            Stroke::new(1.4_f32, p.accent),
+            StrokeKind::Inside,
+        );
+        // Top accent bar inside front window
+        painter.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(front_win.left() + 10.0, front_win.top() + 10.0),
+                Vec2::new(26.0, 5.0),
+            ),
+            CornerRadius::same(3),
+            p.accent,
+        );
+        // Center Cast icon inside front window
+        draw_icon(
+            painter,
+            Rect::from_center_size(
+                Pos2::new(front_win.center().x, front_win.center().y + 4.0),
+                Vec2::splat(26.0),
+            ),
+            Icon::AndroidCast,
+            p.accent,
+        );
+
+        // Title & Subtitle
+        painter.text(
+            Pos2::new(card_r.center().x, card_r.top() + 144.0),
+            Align2::CENTER_CENTER,
+            t(lang, "虚拟桌面就绪", "Virtual Desktop Ready"),
+            FontId::proportional(16.0),
+            p.text_primary,
+        );
+        painter.text(
+            Pos2::new(card_r.center().x, card_r.top() + 166.0),
+            Align2::CENTER_CENTER,
+            t(
+                lang,
+                "点击下方常用应用或展开抽屉独立运行窗口",
+                "Tap any app below to launch in an independent window",
+            ),
+            FontId::proportional(11.5),
+            p.text_secondary,
+        );
+
+        // Spec graphical chips (clickable to jump to VD settings)
+        let res_str = format!(
+            "{}×{}",
+            app.config.virtual_display.default_width, app.config.virtual_display.default_height
+        );
+        let dpi_str = format!("{} DPI", app.config.virtual_display.default_dpi);
+        let scale_str = if app.config.virtual_display.flex_display {
+            t(lang, "动态缩放", "Flex")
+        } else {
+            t(lang, "固定比例", "Fixed")
+        };
+        let chips = [
+            (Icon::Monitor, res_str),
+            (Icon::Sliders, dpi_str),
+            (Icon::ExpandMode, scale_str.to_string()),
+        ];
+        let chip_gap = 6.0_f32;
+        let chip_w = ((card_r.width() - 32.0 - chip_gap * 2.0) / 3.0).max(74.0);
+        let chip_h = 30.0_f32;
+        let chips_y = card_r.bottom() - 48.0;
+        let start_x = card_r.center().x - (chip_w * 3.0 + chip_gap * 2.0) * 0.5;
+
+        for (idx, (ic, lbl)) in chips.iter().enumerate() {
+            let cr = Rect::from_min_size(
+                Pos2::new(start_x + idx as f32 * (chip_w + chip_gap), chips_y),
+                Vec2::new(chip_w, chip_h),
+            );
+            let cresp = ui.interact(cr, ui.id().with(("vd_empty_chip", idx)), Sense::click());
+            let cbg = if cresp.hovered() {
+                p.accent_soft
+            } else {
+                p.surface_subtle
+            };
+            ui.painter().rect_filled(cr, CornerRadius::same(15), cbg);
+            draw_icon(
+                ui.painter(),
+                Rect::from_center_size(Pos2::new(cr.left() + 14.0, cr.center().y), Vec2::splat(13.0)),
+                *ic,
+                p.accent_text,
+            );
+            ui.painter().text(
+                Pos2::new(cr.left() + 25.0, cr.center().y),
+                Align2::LEFT_CENTER,
+                lbl,
+                FontId::proportional(11.0),
+                p.text_primary,
+            );
+            if cresp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if cresp.clicked() {
+                open_vd_settings = true;
+            }
+        }
+    } else if vd_sessions.len() == 1 {
+        // CASE 1: Single active VD program -> Spacious Hero Running Window Card
+        let (key, label, pkg) = &vd_sessions[0];
+        let card_w = stage.width().min(276.0);
+        let card_h = stage.height().min(276.0);
+        let card_r = Rect::from_center_size(stage.center(), Vec2::new(card_w, card_h));
+
+        let painter = ui.painter();
+        painter.rect_filled(
+            card_r.translate(Vec2::new(0.0, 5.0)),
+            CornerRadius::same(28),
+            shadow_col,
+        );
+        painter.rect(
+            card_r,
+            CornerRadius::same(28),
+            card_bg,
+            Stroke::new(1.2_f32, p.accent_border),
+            StrokeKind::Inside,
+        );
+
+        // Top live pill + resolution badge
+        let live_pill = Rect::from_min_size(
+            Pos2::new(card_r.left() + 16.0, card_r.top() + 15.0),
+            Vec2::new(86.0, 24.0),
+        );
+        painter.rect_filled(live_pill, CornerRadius::same(12), p.success_soft);
+        painter.circle_filled(
+            Pos2::new(live_pill.left() + 12.0, live_pill.center().y),
+            4.0,
+            p.success,
+        );
+        let live_txt = match app.live_fps.get(&serial).copied() {
+            Some(fps) => format!("{} FPS", fps),
+            None => t(lang, "运行中", "Live").to_string(),
+        };
+        painter.text(
+            Pos2::new(live_pill.left() + 22.0, live_pill.center().y),
+            Align2::LEFT_CENTER,
+            &live_txt,
+            FontId::proportional(11.5),
+            p.success,
+        );
+
+        let (dw, dh) = pkg
+            .as_ref()
+            .and_then(|pk| app.config.app_overrides.get(pk))
+            .map(|o| (o.width, o.height))
+            .unwrap_or((
+                app.config.virtual_display.default_width,
+                app.config.virtual_display.default_height,
+            ));
+        let res_txt = format!("{}×{}", dw, dh);
+        let res_pill = Rect::from_min_size(
+            Pos2::new(card_r.right() - 94.0, card_r.top() + 15.0),
+            Vec2::new(78.0, 24.0),
+        );
+        painter.rect_filled(res_pill, CornerRadius::same(12), p.surface_subtle);
+        painter.text(
+            res_pill.center(),
+            Align2::CENTER_CENTER,
+            &res_txt,
+            FontId::proportional(11.0),
+            p.text_secondary,
+        );
+
+        // Large centered rounded app icon (76x76)
+        let icon_sz = (card_h * 0.28).clamp(58.0, 78.0);
+        let icon_r = Rect::from_center_size(
+            Pos2::new(card_r.center().x, card_r.top() + 52.0 + icon_sz * 0.5),
+            Vec2::splat(icon_sz),
+        );
+        draw_vd_session_icon(ui, icon_r, pkg.as_deref(), label, app, p);
+
+        // App name & subtitle
+        let name_y = icon_r.bottom() + 22.0;
+        let short_lbl: String = if label.chars().count() > 16 {
+            format!("{}…", label.chars().take(15).collect::<String>())
+        } else {
+            label.clone()
+        };
+        ui.painter().text(
+            Pos2::new(card_r.center().x, name_y),
+            Align2::CENTER_CENTER,
+            &short_lbl,
+            FontId::proportional(17.0),
+            p.text_primary,
+        );
+        let sub_lbl = if pkg.is_some() {
+            t(lang, "独立虚拟屏应用窗口", "Virtual Display App Window")
+        } else {
+            t(lang, "独立虚拟桌面窗口", "Virtual Desktop Window")
+        };
+        ui.painter().text(
+            Pos2::new(card_r.center().x, name_y + 20.0),
+            Align2::CENTER_CENTER,
+            sub_lbl,
+            FontId::proportional(11.5),
+            p.text_secondary,
+        );
+
+        // Bottom M3 Tonal Close Window button
+        let btn_r = Rect::from_center_size(
+            Pos2::new(card_r.center().x, card_r.bottom() - 28.0),
+            Vec2::new(146.0, 34.0),
+        );
+        let bresp = ui.interact(btn_r, ui.id().with(("vd_hero_close", key)), Sense::click());
+        let (bbg, bfg) = if bresp.hovered() {
+            (p.danger, Color32::WHITE)
+        } else {
+            (p.danger_soft, p.danger)
+        };
+        ui.painter().rect_filled(btn_r, CornerRadius::same(17), bbg);
+        draw_icon(
+            ui.painter(),
+            Rect::from_center_size(Pos2::new(btn_r.center().x - 36.0, btn_r.center().y), Vec2::splat(13.0)),
+            Icon::Close,
+            bfg,
+        );
+        ui.painter().text(
+            Pos2::new(btn_r.center().x + 8.0, btn_r.center().y),
+            Align2::CENTER_CENTER,
+            t(lang, "关闭此窗口", "Close Window"),
+            FontId::proportional(12.5),
+            bfg,
+        );
+        if bresp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if bresp.clicked() {
+            close_key = Some(key.clone());
+        }
+    } else {
+        // CASE 2+: Multiple active VD apps -> Space-Optimal Adaptive Grid!
+        let header_h = 28.0_f32;
+        let header_r = Rect::from_min_size(stage.min, Vec2::new(stage.width(), header_h));
+
+        // Compact floating glass header pill ("虚拟桌面 · N 个程序" + "全部关闭")
+        let count_txt = if lang.is_en() {
+            format!("Virtual Desktop · {} running", vd_sessions.len())
+        } else {
+            format!("虚拟桌面 · {} 个运行中", vd_sessions.len())
+        };
+        let badge_r = Rect::from_min_size(header_r.min, Vec2::new(166.0, 24.0));
+        ui.painter().rect_filled(badge_r, CornerRadius::same(12), card_bg);
+        ui.painter().circle_filled(
+            Pos2::new(badge_r.left() + 12.0, badge_r.center().y),
+            4.0,
+            p.success,
+        );
+        ui.painter().text(
+            Pos2::new(badge_r.left() + 22.0, badge_r.center().y),
+            Align2::LEFT_CENTER,
+            &count_txt,
+            FontId::proportional(11.5),
+            p.text_primary,
+        );
+
+        let clr_r = Rect::from_min_size(
+            Pos2::new(header_r.right() - 78.0, header_r.top()),
+            Vec2::new(78.0, 24.0),
+        );
+        let clr_resp = ui.interact(clr_r, ui.id().with("vd_close_all_btn"), Sense::click());
+        ui.painter().rect_filled(
+            clr_r,
+            CornerRadius::same(12),
+            if clr_resp.hovered() { p.danger } else { p.danger_soft },
+        );
+        ui.painter().text(
+            clr_r.center(),
+            Align2::CENTER_CENTER,
+            t(lang, "全部关闭", "Close All"),
+            FontId::proportional(11.5),
+            if clr_resp.hovered() { Color32::WHITE } else { p.danger },
+        );
+        if clr_resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if clr_resp.clicked() {
+            close_all_vd = true;
+        }
+
+        let grid_r = Rect::from_min_max(
+            Pos2::new(stage.left(), stage.top() + header_h + 6.0),
+            stage.max,
+        );
+        let gap = 10.0_f32;
+        let n = vd_sessions.len();
+        let (cols, rows) = compute_optimal_vd_grid(n, grid_r.size(), gap);
+        let cell_w = ((grid_r.width() - gap * (cols.saturating_sub(1) as f32)) / cols as f32).max(68.0);
+        let cell_h = ((grid_r.height() - gap * (rows.saturating_sub(1) as f32)) / rows as f32).max(68.0);
+
+        for (idx, (key, label, pkg)) in vd_sessions.iter().enumerate() {
+            let row = idx / cols;
+            let col = idx % cols;
+            let items_in_row = if row + 1 == rows {
+                n - row * cols
+            } else {
+                cols
+            };
+            // Expand/center last incomplete row cleanly for optimal space usage
+            let (tile_x, tile_w) = if items_in_row < cols {
+                let expanded_w = ((grid_r.width() - gap * (items_in_row.saturating_sub(1) as f32))
+                    / items_in_row as f32)
+                    .min(cell_w * 1.45);
+                let row_total_w =
+                    expanded_w * items_in_row as f32 + gap * (items_in_row.saturating_sub(1) as f32);
+                let row_start = grid_r.center().x - row_total_w * 0.5;
+                (row_start + col as f32 * (expanded_w + gap), expanded_w)
+            } else {
+                (grid_r.left() + col as f32 * (cell_w + gap), cell_w)
+            };
+            let tile_y = grid_r.top() + row as f32 * (cell_h + gap);
+            let tile_r = Rect::from_min_size(Pos2::new(tile_x, tile_y), Vec2::new(tile_w, cell_h));
+
+            ui.painter().rect_filled(
+                tile_r.translate(Vec2::new(0.0, 3.0)),
+                CornerRadius::same(20),
+                shadow_col,
+            );
+            ui.painter().rect(
+                tile_r,
+                CornerRadius::same(20),
+                card_bg,
+                Stroke::new(1.0_f32, card_stroke),
+                StrokeKind::Inside,
+            );
+
+            // Top-left live green dot
+            ui.painter().circle_filled(
+                Pos2::new(tile_r.left() + 13.0, tile_r.top() + 13.0),
+                3.5,
+                p.success,
+            );
+
+            // Top-right circular close button
+            let x_r = Rect::from_center_size(
+                Pos2::new(tile_r.right() - 15.0, tile_r.top() + 15.0),
+                Vec2::splat(20.0),
+            );
+            let x_resp = ui.interact(x_r, ui.id().with(("vd_tile_close", key)), Sense::click());
+            ui.painter().circle_filled(
+                x_r.center(),
+                10.0,
+                if x_resp.hovered() {
+                    p.danger
+                } else {
+                    p.surface_subtle
+                },
+            );
+            draw_icon(
+                ui.painter(),
+                Rect::from_center_size(x_r.center(), Vec2::splat(10.0)),
+                Icon::Close,
+                if x_resp.hovered() {
+                    Color32::WHITE
+                } else {
+                    p.text_secondary
+                },
+            );
+            if x_resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if x_resp.clicked() {
+                close_key = Some(key.clone());
+            }
+
+            // Adaptive app icon sized proportionally to available tile area
+            let icon_sz = (tile_w.min(cell_h) * 0.42).clamp(32.0, 60.0);
+            let show_res = cell_h >= 148.0;
+            let icon_y = tile_r.center().y - if show_res { 18.0 } else { 10.0 };
+            let icon_r = Rect::from_center_size(
+                Pos2::new(tile_r.center().x, icon_y),
+                Vec2::splat(icon_sz),
+            );
+            draw_vd_session_icon(ui, icon_r, pkg.as_deref(), label, app, p);
+
+            // App name
+            let max_ch = ((tile_w - 16.0) / 8.5).max(5.0) as usize;
+            let short_lbl: String = if label.chars().count() > max_ch {
+                format!("{}…", label.chars().take(max_ch.saturating_sub(1)).collect::<String>())
+            } else {
+                label.clone()
+            };
+            ui.painter().text(
+                Pos2::new(tile_r.center().x, icon_r.bottom() + 14.0),
+                Align2::CENTER_CENTER,
+                &short_lbl,
+                FontId::proportional(if cell_h >= 120.0 { 13.0 } else { 11.5 }),
+                p.text_primary,
+            );
+
+            if show_res {
+                let (dw, dh) = pkg
+                    .as_ref()
+                    .and_then(|pk| app.config.app_overrides.get(pk))
+                    .map(|o| (o.width, o.height))
+                    .unwrap_or((
+                        app.config.virtual_display.default_width,
+                        app.config.virtual_display.default_height,
+                    ));
+                ui.painter().text(
+                    Pos2::new(tile_r.center().x, icon_r.bottom() + 31.0),
+                    Align2::CENTER_CENTER,
+                    format!("{}×{}", dw, dh),
+                    FontId::proportional(10.5),
+                    p.text_muted,
+                );
+            }
+        }
+    }
+
+    if let Some(k) = close_key {
+        app.stop_session_by_key(&k);
+    }
+    if close_all_vd {
+        for (k, _, _) in &vd_sessions {
+            app.stop_session_by_key(k);
+        }
+    }
+    if open_vd_settings {
+        app.open_settings();
+        app.settings_subpage = Some(1);
+        app.settings_direct_subpage = true;
+        app.settings_subpage_anim = 0.0;
+    }
+}
+
+/// Renders a rounded Android app icon (or AndroidCast icon for bare VD) inside `icon_r`.
+fn draw_vd_session_icon(
+    ui: &egui::Ui,
+    icon_r: Rect,
+    pkg: Option<&str>,
+    label: &str,
+    app: &ScrcpyDeskApp,
+    p: &Palette,
+) {
+    let r_px = (icon_r.width() * 0.27).clamp(10.0, 22.0) as u8;
+    let cr = CornerRadius::same(r_px);
+    let painter = ui.painter();
+
+    painter.rect_filled(
+        icon_r.translate(Vec2::new(0.0, 2.5)),
+        cr,
+        Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 75 } else { 28 }),
+    );
+
+    if let Some(pkg_name) = pkg {
+        if let Some(tex) = app.app_icons.get(pkg_name) {
+            painter.rect_filled(
+                icon_r,
+                cr,
+                if p.is_dark {
+                    p.surface_subtle
+                } else {
+                    Color32::WHITE
+                },
+            );
+            let inner = icon_r.shrink(1.5);
+            egui::Image::from_texture((tex.id(), inner.size()))
+                .corner_radius(CornerRadius::same(r_px.saturating_sub(2)))
+                .paint_at(ui, inner);
+        } else {
+            let bg = deck::app_fallback_color(pkg_name);
+            painter.rect_filled(icon_r, cr, bg);
+            let initial = label.chars().next().unwrap_or('A').to_string();
+            painter.text(
+                icon_r.center(),
+                Align2::CENTER_CENTER,
+                &initial,
+                FontId::proportional(icon_r.width() * 0.42),
+                Color32::WHITE,
+            );
+        }
+    } else {
+        painter.rect_filled(icon_r, cr, p.accent);
+        draw_icon(
+            painter,
+            Rect::from_center_size(icon_r.center(), Vec2::splat(icon_r.width() * 0.52)),
+            Icon::AndroidCast,
+            p.accent_btn_ink,
+        );
+    }
+
+    painter.rect_stroke(
+        icon_r,
+        cr,
+        Stroke::new(
+            1.0_f32,
+            if p.is_dark {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 34)
+            } else {
+                Color32::from_rgba_unmultiplied(15, 23, 42, 22)
+            },
+        ),
+        StrokeKind::Inside,
+    );
+}
+
+/// Camera mode central stage: vector camera lens illustration + graphical 2x3 parameter cards.
+fn draw_camera_preview_stage(
+    app: &mut ScrcpyDeskApp,
+    ui: &mut egui::Ui,
+    stage: Rect,
+    p: &Palette,
+) {
+    let lang = app.config.language;
+    let serial = app.selected_serial.clone().unwrap_or_default();
+    let cam_running = !serial.is_empty()
+        && app
+            .scrcpy
+            .active_sessions_for(&serial)
+            .iter()
+            .any(|(_, _, m, _)| *m == LaunchMode::Camera);
+
+    let card_w = stage.width().min(342.0);
+    let card_h = stage.height().min(308.0);
+    let card_r = Rect::from_center_size(stage.center(), Vec2::new(card_w, card_h));
+
+    let card_bg = if p.is_dark {
+        Color32::from_rgba_unmultiplied(0x1D, 0x21, 0x2B, 234)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 236)
+    };
+    let card_stroke = if p.is_dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 28)
+    } else {
+        Color32::from_rgba_unmultiplied(25, 36, 58, 22)
+    };
+
+    let painter = ui.painter();
+    painter.rect_filled(
+        card_r.translate(Vec2::new(0.0, 5.0)),
+        CornerRadius::same(26),
+        Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 64 } else { 26 }),
+    );
+    painter.rect(
+        card_r,
+        CornerRadius::same(26),
+        card_bg,
+        Stroke::new(1.0_f32, card_stroke),
+        StrokeKind::Inside,
+    );
+
+    // Top Hero Camera Module Illustration (Camera body + concentric optical lens rings + live LED)
+    let compact = card_h < 250.0;
+    let lens_y = card_r.top() + if compact { 44.0 } else { 58.0 };
+    let body_sz = if compact {
+        Vec2::new(78.0, 56.0)
+    } else {
+        Vec2::new(92.0, 66.0)
+    };
+    let body_r = Rect::from_center_size(Pos2::new(card_r.center().x, lens_y), body_sz);
+
+    // Ambient tonal halo
+    painter.circle_filled(
+        body_r.center(),
+        if compact { 38.0 } else { 46.0 },
+        if p.is_dark {
+            Color32::from_rgba_unmultiplied(0x52, 0x2E, 0x91, 95)
+        } else {
+            Color32::from_rgb(0xEC, 0xE4, 0xFC)
+        },
+    );
+    // Camera top viewfinder hump
+    let hump_r = Rect::from_center_size(
+        Pos2::new(body_r.center().x, body_r.top() - 2.0),
+        Vec2::new(body_sz.x * 0.38, 12.0),
+    );
+    let body_col = if p.is_dark {
+        Color32::from_rgb(0x2F, 0x35, 0x45)
+    } else {
+        Color32::from_rgb(0x26, 0x2D, 0x3D)
+    };
+    painter.rect_filled(hump_r, CornerRadius::same(5), body_col);
+    painter.rect_filled(body_r, CornerRadius::same(16), body_col);
+    painter.rect_stroke(
+        body_r,
+        CornerRadius::same(16),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 42)),
+        StrokeKind::Inside,
+    );
+
+    // Status LED on top-right of camera body
+    let led_pos = Pos2::new(body_r.right() - 12.0, body_r.top() + 12.0);
+    painter.circle_filled(
+        led_pos,
+        3.5,
+        if cam_running {
+            Color32::from_rgb(0x22, 0xC5, 0x5E)
+        } else {
+            Color32::from_rgb(0x60, 0xA5, 0xFA)
+        },
+    );
+
+    // Concentric optical glass lens
+    let lens_c = Pos2::new(body_r.center().x, body_r.center().y + 1.0);
+    let outer_r = if compact { 19.0 } else { 23.0 };
+    painter.circle_filled(lens_c, outer_r, Color32::from_rgb(0x13, 0x17, 0x22));
+    painter.circle_stroke(
+        lens_c,
+        outer_r,
+        Stroke::new(2.0_f32, Color32::from_rgb(0x94, 0xA3, 0xB8)),
+    );
+    painter.circle_filled(lens_c, outer_r * 0.68, Color32::from_rgb(0x1E, 0x3A, 0x5F));
+    painter.circle_filled(lens_c, outer_r * 0.42, Color32::from_rgb(0x0B, 0x12, 0x20));
+    // Lens glass glint highlights
+    painter.circle_filled(
+        Pos2::new(lens_c.x - outer_r * 0.28, lens_c.y - outer_r * 0.28),
+        outer_r * 0.17,
+        Color32::from_rgba_unmultiplied(191, 219, 254, 210),
+    );
+    painter.circle_filled(
+        Pos2::new(lens_c.x + outer_r * 0.22, lens_c.y + outer_r * 0.24),
+        outer_r * 0.08,
+        Color32::from_rgba_unmultiplied(147, 197, 253, 140),
+    );
+
+    // Facing / status caption directly beneath camera graphic
+    let title_y = body_r.bottom() + if compact { 14.0 } else { 18.0 };
+    let cam_title = format!(
+        "{} · {}",
+        app.config.camera.facing_label_i18n(lang),
+        if cam_running {
+            t(lang, "采集中", "Live")
+        } else {
+            t(lang, "Android 12+", "Android 12+")
+        }
+    );
+    painter.text(
+        Pos2::new(card_r.center().x, title_y),
+        Align2::CENTER_CENTER,
+        &cam_title,
+        FontId::proportional(13.5),
+        p.text_primary,
+    );
+
+    // 2x3 Visual Parameter Cards Grid
+    let tonal = |lb: Color32, lf: Color32, db: Color32, df: Color32| {
+        if p.is_dark { (db, df) } else { (lb, lf) }
+    };
+    let cam = &app.config.camera;
+    let res_val = if cam.size.is_empty() {
+        t(lang, "默认最高", "Max").to_string()
+    } else {
+        cam.size.replace('x', "×")
+    };
+    let fps_val = format!("{} FPS", cam.fps);
+    let br_val = format!("{} Mbps", cam.bit_rate_mbps);
+    let mic_val = if cam.enable_mic {
+        t(lang, "已开启", "On")
+    } else {
+        t(lang, "已关闭", "Off")
+    };
+    let frame_val = {
+        let ar = if cam.aspect_ratio.is_empty() {
+            t(lang, "原生", "Auto")
+        } else {
+            cam.aspect_ratio.as_str()
+        };
+        let ori = match cam.orientation.as_str() {
+            "flip0" => t(lang, "镜像", "Mirror"),
+            "0" => "0°",
+            "90" => "90°",
+            "180" => "180°",
+            "270" => "270°",
+            _ => t(lang, "自动", "Auto"),
+        };
+        format!("{} · {}", ar, ori)
+    };
+    let facing_short = match cam.facing.as_str() {
+        "front" => t(lang, "前置镜头", "Front"),
+        "external" => t(lang, "外置镜头", "External"),
+        _ => t(lang, "后置镜头", "Back"),
+    };
+
+    let specs: [(Icon, &str, String, (Color32, Color32)); 6] = [
+        (
+            Icon::Camera,
+            t(lang, "镜头", "Lens"),
+            facing_short.to_string(),
+            tonal(
+                Color32::from_rgb(0xE8, 0xDD, 0xFC),
+                Color32::from_rgb(0x52, 0x2E, 0x91),
+                Color32::from_rgb(0x36, 0x26, 0x56),
+                Color32::from_rgb(0xD3, 0xB8, 0xFF),
+            ),
+        ),
+        (
+            Icon::Monitor,
+            t(lang, "分辨率", "Size"),
+            res_val,
+            tonal(
+                Color32::from_rgb(0xD3, 0xE3, 0xFD),
+                Color32::from_rgb(0x0B, 0x57, 0xD0),
+                Color32::from_rgb(0x1E, 0x3A, 0x68),
+                Color32::from_rgb(0xA8, 0xC7, 0xFA),
+            ),
+        ),
+        (
+            Icon::Bolt,
+            t(lang, "帧率", "FPS"),
+            fps_val,
+            tonal(
+                Color32::from_rgb(0xCE, 0xEA, 0xD6),
+                Color32::from_rgb(0x13, 0x73, 0x33),
+                Color32::from_rgb(0x18, 0x3A, 0x26),
+                Color32::from_rgb(0x81, 0xC9, 0x95),
+            ),
+        ),
+        (
+            Icon::AndroidTune,
+            t(lang, "码率", "Bitrate"),
+            br_val,
+            tonal(
+                Color32::from_rgb(0xFE, 0xE2, 0xB3),
+                Color32::from_rgb(0xB0, 0x60, 0x00),
+                Color32::from_rgb(0x47, 0x2F, 0x16),
+                Color32::from_rgb(0xFD, 0xD6, 0x63),
+            ),
+        ),
+        (
+            Icon::Mic,
+            t(lang, "麦克风", "Mic"),
+            mic_val.to_string(),
+            if cam.enable_mic {
+                tonal(
+                    Color32::from_rgb(0xCB, 0xF0, 0xF8),
+                    Color32::from_rgb(0x00, 0x7B, 0x83),
+                    Color32::from_rgb(0x16, 0x3B, 0x42),
+                    Color32::from_rgb(0x78, 0xD9, 0xEC),
+                )
+            } else {
+                (p.surface_hover, p.text_muted)
+            },
+        ),
+        (
+            Icon::Rotate,
+            t(lang, "画幅", "Frame"),
+            frame_val,
+            tonal(
+                Color32::from_rgb(0xF8, 0xD8, 0xEC),
+                Color32::from_rgb(0x8C, 0x1D, 0x5A),
+                Color32::from_rgb(0x4E, 0x22, 0x3B),
+                Color32::from_rgb(0xFA, 0xB8, 0xDF),
+            ),
+        ),
+    ];
+
+    let grid_top = title_y + if compact { 14.0 } else { 18.0 };
+    let grid_pad = 12.0_f32;
+    let gap_x = 8.0_f32;
+    let gap_y = 7.0_f32;
+    let grid_w = card_r.width() - grid_pad * 2.0;
+    let grid_h = (card_r.bottom() - grid_pad - grid_top).max(96.0);
+    let tile_w = (grid_w - gap_x) * 0.5;
+    let tile_h = ((grid_h - gap_y * 2.0) / 3.0).clamp(32.0, 48.0);
+
+    let mut open_cam_settings = false;
+    for (idx, (ic, lbl, val, (ib_bg, ib_fg))) in specs.iter().enumerate() {
+        let row = idx / 2;
+        let col = idx % 2;
+        let tr = Rect::from_min_size(
+            Pos2::new(
+                card_r.left() + grid_pad + col as f32 * (tile_w + gap_x),
+                grid_top + row as f32 * (tile_h + gap_y),
+            ),
+            Vec2::new(tile_w, tile_h),
+        );
+        let tresp = ui.interact(tr, ui.id().with(("cam_spec_tile", idx)), Sense::click());
+        let tbg = if tresp.hovered() {
+            p.surface_hover
+        } else {
+            p.surface_subtle
+        };
+        ui.painter().rect_filled(tr, CornerRadius::same(14), tbg);
+
+        let badge_r = (tile_h * 0.34).clamp(11.0, 14.5);
+        let ic_c = Pos2::new(tr.left() + badge_r + 8.0, tr.center().y);
+        ui.painter().circle_filled(ic_c, badge_r, *ib_bg);
+        draw_icon(
+            ui.painter(),
+            Rect::from_center_size(ic_c, Vec2::splat(badge_r * 1.05)),
+            *ic,
+            *ib_fg,
+        );
+
+        let tx = ic_c.x + badge_r + 8.0;
+        ui.painter().text(
+            Pos2::new(tx, tr.center().y - 7.0),
+            Align2::LEFT_CENTER,
+            *lbl,
+            FontId::proportional(10.0),
+            p.text_muted,
+        );
+        ui.painter().text(
+            Pos2::new(tx, tr.center().y + 6.5),
+            Align2::LEFT_CENTER,
+            val,
+            FontId::proportional(12.0),
+            p.text_primary,
+        );
+        if tresp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let clicked = tresp.clicked();
+        tresp.on_hover_text(t(lang, "点击调整摄像头参数", "Click to configure camera"));
+        if clicked {
+            open_cam_settings = true;
+        }
+    }
+
+    if open_cam_settings {
+        app.open_settings();
+        app.settings_subpage = Some(4);
+        app.settings_direct_subpage = true;
+        app.settings_subpage_anim = 0.0;
     }
 }
 
@@ -803,22 +1877,7 @@ fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Pale
     }
 }
 
-/// Computes smart menu position that flips upward/leftward near screen edges (C5).
-fn smart_menu_pos(cursor: Pos2, menu_w: f32, menu_h: f32, screen: Rect, slide_y: f32) -> Pos2 {
-    let x = if cursor.x + menu_w > screen.right() - 10.0 {
-        (cursor.x - menu_w).max(screen.left() + 10.0)
-    } else {
-        cursor.x.max(screen.left() + 10.0)
-    };
-    let base_y = if cursor.y + menu_h > screen.bottom() - 10.0 {
-        (cursor.y - menu_h).max(screen.top() + 10.0)
-    } else {
-        cursor.y.max(screen.top() + 10.0)
-    };
-    Pos2::new(x, base_y + slide_y)
-}
-
-/// Redesigned Fluent right-click context menus with 160ms self-dismiss guard so right-clicking NEVER fails!
+/// Unified Pixel Launcher M3 Expressive right-click context menus with 160ms self-dismiss guard.
 fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     let lang = app.config.language;
     let screen = ctx.screen_rect();
@@ -827,7 +1886,6 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
     let anim_t = (elapsed_dur.as_secs_f32() / 0.14).clamp(0.0, 1.0);
     let ease = 1.0 - (1.0 - anim_t).powi(3);
     let slide_y = (1.0 - ease) * 8.0;
-    let mw = 216.0_f32;
 
     // 1. App Icon Context Menu
     if let Some((pos, serial, app_info)) = app.app_context_menu.clone() {
@@ -1027,128 +2085,238 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
         }
     }
 
-    // 2. File Manager Entry Context Menu
+    // 2. File Manager Entry Context Menu (unified Pixel Launcher M3 Expressive bubble matching main screen)
     if let Some((pos, entry)) = app.file_context_menu.clone() {
         let is_apk = !entry.is_dir && entry.name.to_ascii_lowercase().ends_with(".apk");
-        let est_h = if is_apk { 248.0 } else { 206.0 };
-        let clamped = smart_menu_pos(pos, mw + 16.0, est_h, screen, slide_y);
+        let menu_w = 224.0_f32;
+
+        #[derive(Clone, Copy)]
+        enum FileMenuAction {
+            InstallApk,
+            Open,
+            Download,
+            Rename,
+            MultiSelect,
+            Delete,
+        }
+        #[derive(Clone, Copy)]
+        enum RowTone {
+            Normal,
+            Accent,
+            Danger,
+        }
+
+        let mut items: Vec<(Icon, &str, FileMenuAction, RowTone)> = Vec::with_capacity(6);
+        if is_apk {
+            items.push((
+                Icon::Package,
+                t(lang, "安装到手机 (APK)", "Install APK"),
+                FileMenuAction::InstallApk,
+                RowTone::Accent,
+            ));
+        }
+        if entry.is_dir {
+            items.push((
+                Icon::Folder,
+                t(lang, "打开文件夹", "Open Folder"),
+                FileMenuAction::Open,
+                RowTone::Normal,
+            ));
+        } else {
+            items.push((
+                Icon::File,
+                t(lang, "打开 / 预览", "Open / Preview"),
+                FileMenuAction::Open,
+                RowTone::Normal,
+            ));
+            items.push((
+                Icon::Download,
+                t(lang, "下载到电脑", "Download to PC"),
+                FileMenuAction::Download,
+                RowTone::Normal,
+            ));
+        }
+        items.push((
+            Icon::Edit,
+            t(lang, "重命名", "Rename"),
+            FileMenuAction::Rename,
+            RowTone::Normal,
+        ));
+        items.push((
+            Icon::Check,
+            t(lang, "多选此项", "Select Item"),
+            FileMenuAction::MultiSelect,
+            RowTone::Normal,
+        ));
+        items.push((
+            Icon::Trash,
+            t(lang, "删除", "Delete"),
+            FileMenuAction::Delete,
+            RowTone::Danger,
+        ));
+
+        let menu_h = 34.0 + items.len() as f32 * 42.0 + 18.0;
+        let place_above = pos.y - menu_h - 14.0 >= screen.top() + 12.0;
+        let clamped_x = (pos.x - menu_w * 0.5).clamp(
+            screen.left() + 12.0,
+            (screen.right() - menu_w - 12.0).max(screen.left() + 12.0),
+        );
+        let clamped_y = if place_above {
+            pos.y - menu_h - 10.0 + slide_y
+        } else {
+            (pos.y + 12.0 + slide_y)
+                .min((screen.bottom() - menu_h - 12.0).max(screen.top() + 12.0))
+        };
+        let clamped = Pos2::new(clamped_x, clamped_y);
         let mut close = false;
 
+        let bubble_bg = if p.is_dark {
+            Color32::from_rgb(0x28, 0x2C, 0x36)
+        } else {
+            Color32::from_rgb(0xEC, 0xEF, 0xF7)
+        };
+        let border_col = if p.is_dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+        } else {
+            Color32::from_rgba_unmultiplied(26, 28, 32, 18)
+        };
+
         let area_resp = egui::Area::new(egui::Id::new("file_ctx_menu_v7"))
-            .order(Order::Foreground)
+            .order(Order::Tooltip)
             .fixed_pos(clamped)
             .show(ctx, |ui| {
                 ui.multiply_opacity(ease.max(0.08));
-                fluent_menu_frame(p).show(ui, |ui| {
-                    ui.set_min_width(mw);
-                    let short_n: String = if entry.name.chars().count() > 22 {
-                        format!("{}…", entry.name.chars().take(21).collect::<String>())
-                    } else {
-                        entry.name.clone()
-                    };
-                    ui.horizontal(|ui| {
-                        ui.add_space(10.0);
-                        ui.label(RichText::new(short_n).size(11.5).strong().color(p.text_muted));
-                    });
-                    fluent_menu_separator(ui, p, mw);
+                let frame_resp = Frame::new()
+                    .fill(bubble_bg)
+                    .stroke(Stroke::new(1.0_f32, border_col))
+                    .corner_radius(CornerRadius::same(24))
+                    .shadow(p.toast_shadow)
+                    .inner_margin(Margin::symmetric(6, 8))
+                    .show(ui, |ui| {
+                        let inner_w = menu_w - 12.0;
+                        ui.set_min_width(inner_w);
+                        ui.spacing_mut().item_spacing.y = 2.0;
 
-                    if is_apk {
-                        if fluent_menu_item(
-                            ui,
-                            p,
-                            mw,
-                            Some(Icon::Package),
-                            t(lang, "安装到手机 (APK)", "Install APK to phone"),
-                            "Enter",
-                            false,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            app.install_remote_apk(&entry);
-                            close = true;
+                        // Compact filename caption pill at top of bubble
+                        let short_n: String = if entry.name.chars().count() > 20 {
+                            format!("{}…", entry.name.chars().take(19).collect::<String>())
+                        } else {
+                            entry.name.clone()
+                        };
+                        let (hdr_r, _) =
+                            ui.allocate_exact_size(Vec2::new(inner_w, 24.0), Sense::hover());
+                        ui.painter().text(
+                            Pos2::new(hdr_r.left() + 16.0, hdr_r.center().y),
+                            Align2::LEFT_CENTER,
+                            &short_n,
+                            FontId::proportional(11.5),
+                            p.text_muted,
+                        );
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(hdr_r.left() + 12.0, hdr_r.bottom() - 1.0),
+                                Pos2::new(hdr_r.right() - 12.0, hdr_r.bottom() - 1.0),
+                            ],
+                            Stroke::new(1.0_f32, border_col),
+                        );
+
+                        for (ic, lbl, action, tone) in &items {
+                            if matches!(tone, RowTone::Danger) {
+                                let (div_r, _) =
+                                    ui.allocate_exact_size(Vec2::new(inner_w, 6.0), Sense::hover());
+                                ui.painter().line_segment(
+                                    [
+                                        Pos2::new(div_r.left() + 12.0, div_r.center().y),
+                                        Pos2::new(div_r.right() - 12.0, div_r.center().y),
+                                    ],
+                                    Stroke::new(1.0_f32, border_col),
+                                );
+                            }
+
+                            let (r, resp) =
+                                ui.allocate_exact_size(Vec2::new(inner_w, 40.0), Sense::click());
+                            if resp.hovered() {
+                                let hov_bg = match tone {
+                                    RowTone::Danger => p.danger_soft,
+                                    _ if p.is_dark => {
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+                                    }
+                                    _ => Color32::from_rgba_unmultiplied(11, 87, 208, 20),
+                                };
+                                ui.painter()
+                                    .rect_filled(r, CornerRadius::same(14), hov_bg);
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            let (ic_col, txt_col) = match tone {
+                                RowTone::Normal => (p.text_primary, p.text_primary),
+                                RowTone::Accent => (p.accent, p.accent_text),
+                                RowTone::Danger => (p.danger, p.danger),
+                            };
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(
+                                    Pos2::new(r.left() + 24.0, r.center().y),
+                                    Vec2::splat(18.0),
+                                ),
+                                *ic,
+                                ic_col,
+                            );
+                            ui.painter().text(
+                                Pos2::new(r.left() + 48.0, r.center().y),
+                                Align2::LEFT_CENTER,
+                                *lbl,
+                                FontId::proportional(theme::type_scale::BODY),
+                                txt_col,
+                            );
+                            if resp.clicked() {
+                                match action {
+                                    FileMenuAction::InstallApk => {
+                                        app.install_remote_apk(&entry);
+                                    }
+                                    FileMenuAction::Open => {
+                                        if entry.is_dir {
+                                            app.load_remote_dir(&entry.full_path);
+                                        } else {
+                                            app.open_remote_file_in_os(&entry);
+                                        }
+                                    }
+                                    FileMenuAction::Download => {
+                                        app.download_remote_file(&entry);
+                                    }
+                                    FileMenuAction::Rename => {
+                                        app.fm_renaming = Some((entry.clone(), entry.name.clone()));
+                                    }
+                                    FileMenuAction::MultiSelect => {
+                                        app.fm_multi_select = true;
+                                        app.fm_selected_paths.insert(entry.full_path.clone());
+                                    }
+                                    FileMenuAction::Delete => {
+                                        app.delete_remote_entry(&entry);
+                                    }
+                                }
+                                close = true;
+                            }
                         }
-                        fluent_menu_separator(ui, p, mw);
-                    }
-                    if entry.is_dir {
-                        if fluent_menu_item(
-                            ui,
-                            p,
-                            mw,
-                            Some(Icon::Folder),
-                            t(lang, "打开文件夹", "Open folder"),
-                            "",
-                            false,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            app.load_remote_dir(&entry.full_path);
-                            close = true;
-                        }
-                    } else if fluent_menu_item(
-                        ui,
-                        p,
-                        mw,
-                        Some(Icon::File),
-                        t(lang, "打开 / 预览", "Open / Preview"),
-                        "",
-                        false,
-                        true,
-                    )
-                    .clicked()
-                    {
-                        app.open_remote_file_in_os(&entry);
-                        close = true;
-                    }
-                    if !entry.is_dir
-                        && fluent_menu_item(
-                            ui,
-                            p,
-                            mw,
-                            Some(Icon::Download),
-                            t(lang, "下载到电脑", "Download to PC"),
-                            "",
-                            false,
-                            true,
-                        )
-                        .clicked()
-                    {
-                        app.download_remote_file(&entry);
-                        close = true;
-                    }
-                    if fluent_menu_item(
-                        ui,
-                        p,
-                        mw,
-                        Some(Icon::Edit),
-                        t(lang, "重命名", "Rename"),
-                        "F2",
-                        false,
-                        true,
-                    )
-                    .clicked()
-                    {
-                        app.fm_renaming = Some((entry.clone(), entry.name.clone()));
-                        close = true;
-                    }
-                    fluent_menu_separator(ui, p, mw);
-                    if fluent_menu_item(
-                        ui,
-                        p,
-                        mw,
-                        Some(Icon::Trash),
-                        t(lang, "删除", "Delete"),
-                        "Del",
-                        true,
-                        true,
-                    )
-                    .clicked()
-                    {
-                        app.delete_remote_entry(&entry);
-                        close = true;
-                    }
-                });
+                    });
+
+                // Speech-bubble pointer triangle matching main screen app context menu
+                let br = frame_resp.response.rect;
+                let tip_x = pos.x.clamp(br.left() + 26.0, br.right() - 26.0);
+                let tri = if place_above {
+                    vec![
+                        Pos2::new(tip_x - 7.0, br.bottom() - 1.0),
+                        Pos2::new(tip_x + 7.0, br.bottom() - 1.0),
+                        Pos2::new(tip_x, br.bottom() + 7.0),
+                    ]
+                } else {
+                    vec![
+                        Pos2::new(tip_x - 7.0, br.top() + 1.0),
+                        Pos2::new(tip_x + 7.0, br.top() + 1.0),
+                        Pos2::new(tip_x, br.top() - 7.0),
+                    ]
+                };
+                ui.painter()
+                    .add(Shape::convex_polygon(tri, bubble_bg, Stroke::NONE));
             });
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
