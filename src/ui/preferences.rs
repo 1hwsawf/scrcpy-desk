@@ -240,9 +240,9 @@ fn render_android_root_page(
                 "{} · {} · {} FPS",
                 app.config.camera.facing_label_i18n(lang),
                 if app.config.camera.size.is_empty() {
-                    t(lang, "最高画质", "Max")
+                    t(lang, "最高画质", "Max").to_string()
                 } else {
-                    app.config.camera.size.as_str()
+                    app.config.camera.size.replace('x', "×")
                 },
                 app.config.camera.fps
             );
@@ -317,7 +317,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.1.7",
+                        "{} · v0.1.8",
                         t(lang, "运行环境、日志与缓存", "Environment, logs & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -634,30 +634,48 @@ impl<'a> SettingsCard<'a> {
         control: impl FnOnce(&mut Ui),
     ) {
         self.divider_if_needed();
-        self.ui.add_space(8.0);
         let avail = self.ui.available_width();
-        self.ui.horizontal(|ui| {
-            ui.set_min_height(if subtitle.is_some() { 42.0 } else { 32.0 });
-            ui.vertical(|ui| {
-                ui.set_max_width((avail - 110.0).max(150.0));
-                ui.label(
-                    RichText::new(title)
-                        .size(super::theme::type_scale::BODY)
-                        .color(self.p.text_primary),
-                );
-                if let Some(sub) = subtitle {
+        if let Some(sub) = subtitle {
+            self.ui.add_space(7.0);
+            self.ui.horizontal(|ui| {
+                ui.set_min_height(42.0);
+                ui.vertical(|ui| {
+                    ui.set_max_width((avail - 134.0).max(140.0));
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(
+                        RichText::new(title)
+                            .size(super::theme::type_scale::BODY)
+                            .color(self.p.text_primary),
+                    );
                     ui.label(
                         RichText::new(sub)
                             .size(super::theme::type_scale::LABEL)
                             .color(self.p.text_muted),
                     );
-                }
+                });
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    control(ui);
+                });
             });
-            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                control(ui);
-            });
-        });
-        self.ui.add_space(8.0);
+            self.ui.add_space(7.0);
+        } else {
+            self.ui.add_space(6.0);
+            self.ui.allocate_ui_with_layout(
+                Vec2::new(avail, 34.0),
+                egui::Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.label(
+                        RichText::new(title)
+                            .size(super::theme::type_scale::BODY)
+                            .color(self.p.text_primary),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        control(ui);
+                    });
+                },
+            );
+            self.ui.add_space(6.0);
+        }
     }
 
     fn block(&mut self, add_contents: impl FnOnce(&mut Ui)) {
@@ -676,6 +694,7 @@ fn render_general_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> 
     settings_card(ui, p, |card| {
         card.row(t(lang, "界面语言", "Language"), None, |ui| {
             egui::ComboBox::from_id_salt("set_lang_cb")
+                .width(126.0)
                 .selected_text(match app.config.language {
                     Language::Zh => "简体中文",
                     Language::En => "English",
@@ -718,6 +737,7 @@ fn render_general_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> 
             )),
             |ui| {
                 egui::ComboBox::from_id_salt("set_close_cb")
+                    .width(126.0)
                     .selected_text(match app.config.close_action {
                         CloseAction::Ask => t(lang, "每次询问", "Ask"),
                         CloseAction::MinimizeToTray => t(lang, "最小化到托盘", "Tray"),
@@ -839,6 +859,7 @@ fn render_video_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bo
             Some(&hz_sub),
             |ui| {
                 egui::ComboBox::from_id_salt("set_fps_cb")
+                    .width(126.0)
                     .selected_text(if app.config.mirror.max_fps == 0 {
                         format!("{} ({} Hz)", t(lang, "不限", "Max"), app.monitor_max_fps)
                     } else {
@@ -863,6 +884,7 @@ fn render_video_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bo
             Some(t(lang, "降低分辨率可减少无线高刷延迟", "Lower max size reduces wireless latency")),
             |ui| {
                 egui::ComboBox::from_id_salt("set_maxsize_cb")
+                    .width(126.0)
                     .selected_text(if app.config.mirror.max_size == 0 {
                         t(lang, "原始分辨率", "Native").to_string()
                     } else {
@@ -1016,6 +1038,7 @@ fn render_video_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bo
     settings_card(ui, p, |card| {
         card.row(t(lang, "视频编码格式", "Video Codec"), None, |ui| {
             egui::ComboBox::from_id_salt("set_vcodec_cb")
+                .width(126.0)
                 .selected_text(app.config.mirror.video_codec.to_uppercase())
                 .show_ui(ui, |ui| {
                     for c in ["h264", "h265", "av1"] {
@@ -1031,6 +1054,7 @@ fn render_video_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bo
         });
         card.row(t(lang, "图形渲染引擎", "Render Driver"), None, |ui| {
             egui::ComboBox::from_id_salt("set_rdrv_cb")
+                .width(126.0)
                 .selected_text(app.config.mirror.render_driver.to_uppercase())
                 .show_ui(ui, |ui| {
                     for (val, lbl) in [
@@ -1052,6 +1076,7 @@ fn render_video_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> bo
         });
         card.row(t(lang, "画面方向锁定", "Orientation Lock"), None, |ui| {
             egui::ComboBox::from_id_salt("set_orient_cb")
+                .width(126.0)
                 .selected_text(match app.config.mirror.orientation.as_str() {
                     "0" => "0°",
                     "90" => "90°",
@@ -1102,6 +1127,7 @@ fn render_audio_controls_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palet
         if app.config.mirror.enable_audio {
             card.row(t(lang, "音频来源", "Audio Source"), None, |ui| {
                 egui::ComboBox::from_id_salt("set_asrc_cb")
+                    .width(126.0)
                     .selected_text(match app.config.mirror.audio_source.as_str() {
                         "playback" => t(lang, "应用播放 (Playback)", "Playback"),
                         "mic" => t(lang, "手机麦克风 (Mic)", "Mic"),
@@ -1125,6 +1151,7 @@ fn render_audio_controls_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palet
             });
             card.row(t(lang, "音频编码格式", "Audio Codec"), None, |ui| {
                 egui::ComboBox::from_id_salt("set_acodec_cb")
+                    .width(126.0)
                     .selected_text(app.config.mirror.audio_codec.to_uppercase())
                     .show_ui(ui, |ui| {
                         for c in ["opus", "aac", "flac"] {
@@ -1140,6 +1167,7 @@ fn render_audio_controls_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palet
             });
             card.row(t(lang, "音频码率", "Audio Bitrate"), None, |ui| {
                 egui::ComboBox::from_id_salt("set_abit_cb")
+                    .width(126.0)
                     .selected_text(format!("{} Kbps", app.config.mirror.audio_bit_rate_kbps))
                     .show_ui(ui, |ui| {
                         for kbps in [64u32, 128, 192, 256] {
@@ -1174,6 +1202,7 @@ fn render_audio_controls_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palet
             Some(t(lang, "UHID 模拟物理键盘，兼容性更强", "UHID emulates physical keyboard")),
             |ui| {
                 egui::ComboBox::from_id_salt("set_kbd_cb")
+                    .width(126.0)
                     .selected_text(app.config.mirror.keyboard_mode.to_uppercase())
                     .show_ui(ui, |ui| {
                         for (val, lbl) in [
@@ -1194,6 +1223,7 @@ fn render_audio_controls_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palet
         );
         card.row(t(lang, "鼠标输入模式", "Mouse Mode"), None, |ui| {
             egui::ComboBox::from_id_salt("set_mouse_cb")
+                .width(126.0)
                 .selected_text(app.config.mirror.mouse_mode.to_uppercase())
                 .show_ui(ui, |ui| {
                     for (val, lbl) in [
@@ -1468,6 +1498,7 @@ fn render_camera_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> b
     settings_card(ui, p, |card| {
         card.row(t(lang, "摄像头镜头", "Camera Facing"), None, |ui| {
             egui::ComboBox::from_id_salt("set_cam_face_cb")
+                .width(126.0)
                 .selected_text(app.config.camera.facing_label_i18n(lang))
                 .show_ui(ui, |ui| {
                     for (val, lbl) in [
@@ -1482,18 +1513,20 @@ fn render_camera_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> b
                 });
         });
         card.row(t(lang, "摄像头分辨率", "Resolution"), None, |ui| {
+            let cur_size = if app.config.camera.size.is_empty() {
+                t(lang, "默认最高", "Max Default").to_string()
+            } else {
+                app.config.camera.size.replace('x', "×")
+            };
             egui::ComboBox::from_id_salt("set_cam_size_cb")
-                .selected_text(if app.config.camera.size.is_empty() {
-                    t(lang, "默认最高", "Max Default")
-                } else {
-                    &app.config.camera.size
-                })
+                .width(126.0)
+                .selected_text(cur_size)
                 .show_ui(ui, |ui| {
                     for s in ["", "1280x720", "1920x1080", "2560x1440", "3840x2160"] {
                         let lbl = if s.is_empty() {
-                            t(lang, "默认最高", "Max Default")
+                            t(lang, "默认最高", "Max Default").to_string()
                         } else {
-                            s
+                            s.replace('x', "×")
                         };
                         changed |= ui
                             .selectable_value(&mut app.config.camera.size, s.to_string(), lbl)
@@ -1503,6 +1536,7 @@ fn render_camera_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> b
         });
         card.row(t(lang, "摄像头帧率", "Camera FPS"), None, |ui| {
             egui::ComboBox::from_id_salt("set_cam_fps_cb")
+                .width(126.0)
                 .selected_text(format!("{} FPS", app.config.camera.fps))
                 .show_ui(ui, |ui| {
                     for f in [30u32, 60, 120] {
@@ -1529,6 +1563,7 @@ fn render_camera_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> b
     settings_card(ui, p, |card| {
         card.row(t(lang, "画面宽高比", "Aspect Ratio"), None, |ui| {
             egui::ComboBox::from_id_salt("set_cam_ar_cb")
+                .width(126.0)
                 .selected_text(if app.config.camera.aspect_ratio.is_empty() {
                     t(lang, "默认比例", "Default")
                 } else {
@@ -1553,6 +1588,7 @@ fn render_camera_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) -> b
         });
         card.row(t(lang, "旋转与水平镜像", "Orientation & Mirror"), None, |ui| {
             egui::ComboBox::from_id_salt("set_cam_ori_cb")
+                .width(126.0)
                 .selected_text(match app.config.camera.orientation.as_str() {
                     "0" => "0°",
                     "90" => "90°",
@@ -1624,7 +1660,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
                             .inner_margin(Margin::symmetric(8, 2))
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new("v0.1.7")
+                                    RichText::new("v0.1.8")
                                         .size(11.5)
                                         .strong()
                                         .color(p.accent_text),

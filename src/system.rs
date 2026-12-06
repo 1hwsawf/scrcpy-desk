@@ -247,6 +247,68 @@ pub fn destroy_window_icons(handles: (usize, usize)) {
     }
 }
 
+/// Synchronizes the Windows native titlebar dark mode & caption color (Windows 11+)
+/// with our Material You light/dark theme surface so the window header blends seamlessly.
+pub fn sync_main_window_titlebar_theme(is_dark: bool, r: u8, g: u8, b: u8) -> bool {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+        };
+
+        struct DwmState {
+            pid: u32,
+            dark_val: i32,
+            colorref: u32,
+            applied: bool,
+        }
+
+        unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let state = &mut *(lparam as *mut DwmState);
+            let mut win_pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut win_pid);
+            if win_pid == state.pid && IsWindowVisible(hwnd) != 0 {
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                    &state.dark_val as *const i32 as *const c_void,
+                    std::mem::size_of::<i32>() as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_CAPTION_COLOR as u32,
+                    &state.colorref as *const u32 as *const c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+                state.applied = true;
+            }
+            1
+        }
+
+        let colorref: u32 = (r as u32) | ((g as u32) << 8) | ((b as u32) << 16);
+        let mut state = DwmState {
+            pid: std::process::id(),
+            dark_val: if is_dark { 1 } else { 0 },
+            colorref,
+            applied: false,
+        };
+        unsafe {
+            EnumWindows(Some(enum_proc), &mut state as *mut DwmState as LPARAM);
+        }
+        state.applied
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (is_dark, r, g, b);
+        true
+    }
+}
+
 /// Restores & focuses a hidden or minimized Windows window by its title (used by the background tray thread).
 #[allow(dead_code)]
 pub fn restore_window_by_title(title: &str) {

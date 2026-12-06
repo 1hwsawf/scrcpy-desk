@@ -288,6 +288,7 @@ pub struct ScrcpyDeskApp {
     last_tray_serial: Option<String>,
     last_tray_label: String,
     pub sleep_prevented: bool,
+    last_titlebar_style: Option<(bool, u8, u8, u8)>,
     pub logs: Vec<LogEntry>,
     #[allow(dead_code)]
     pub log_filter: Option<LogLevel>,
@@ -443,6 +444,7 @@ impl ScrcpyDeskApp {
             last_tray_serial: None,
             last_tray_label: String::new(),
             sleep_prevented: false,
+            last_titlebar_style: None,
             logs: Vec::new(),
             log_filter: None,
             toasts: Vec::new(),
@@ -462,7 +464,7 @@ impl ScrcpyDeskApp {
                 LogLevel::Info,
                 "系统",
                 format!(
-                    "Scrcpy Desk v0.0.8 已启动（显示器最大刷新率 {}Hz）",
+                    "Scrcpy Desk v0.1.8 已启动（显示器最大刷新率 {}Hz）",
                     monitor_max_fps
                 ),
             );
@@ -2847,6 +2849,24 @@ impl eframe::App for ScrcpyDeskApp {
         }
 
         let palette = ui::theme::apply_theme(ctx, self.config.theme);
+        let desired_tb = if palette.is_dark {
+            (true, palette.canvas.r(), palette.canvas.g(), palette.canvas.b())
+        } else if self.settings_open || self.active_tab != ActiveTab::Deck {
+            (false, palette.canvas.r(), palette.canvas.g(), palette.canvas.b())
+        } else {
+            // Soft top veil tint harmonizing with Material You wavy wallpaper in light mode
+            (false, 0xF3, 0xF6, 0xFC)
+        };
+        if self.last_titlebar_style != Some(desired_tb)
+            && system::sync_main_window_titlebar_theme(
+                desired_tb.0,
+                desired_tb.1,
+                desired_tb.2,
+                desired_tb.3,
+            )
+        {
+            self.last_titlebar_style = Some(desired_tb);
+        }
         ui::render_root(self, ctx, &palette);
     }
 

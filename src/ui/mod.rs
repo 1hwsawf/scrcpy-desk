@@ -1047,26 +1047,35 @@ fn draw_camera_preview_stage(
         Color32::from_rgba_unmultiplied(147, 197, 253, 140),
     );
 
-    // Facing / status caption directly beneath camera graphic
+    // Crisp non-redundant status caption beneath camera graphic (e.g. "摄像头就绪 · 1080p 60FPS")
     let title_y = body_r.bottom() + if compact { 14.0 } else { 18.0 };
+    let res_tag = match app.config.camera.size.as_str() {
+        "1280x720" => "720p",
+        "1920x1080" => "1080p",
+        "2560x1440" => "2K",
+        "3840x2160" => "4K",
+        "" => t(lang, "原画", "Max"),
+        other => other,
+    };
     let cam_title = format!(
-        "{} · {}",
-        app.config.camera.facing_label_i18n(lang),
+        "{} · {} {}FPS",
         if cam_running {
             t(lang, "采集中", "Live")
         } else {
-            t(lang, "Android 12+", "Android 12+")
-        }
+            t(lang, "摄像头就绪", "Camera Ready")
+        },
+        res_tag,
+        app.config.camera.fps
     );
     painter.text(
         Pos2::new(card_r.center().x, title_y),
         Align2::CENTER_CENTER,
         &cam_title,
         FontId::proportional(13.5),
-        p.text_primary,
+        if cam_running { p.success } else { p.text_primary },
     );
 
-    // 2x3 Visual Parameter Cards Grid
+    // 2x3 Visual Parameter Cards Grid (Lens, FPS, Mic toggle in-place; others open settings)
     let tonal = |lb: Color32, lf: Color32, db: Color32, df: Color32| {
         if p.is_dark { (db, df) } else { (lb, lf) }
     };
@@ -1105,7 +1114,7 @@ fn draw_camera_preview_stage(
         _ => t(lang, "后置镜头", "Back"),
     };
 
-    let specs: [(Icon, &str, String, (Color32, Color32)); 6] = [
+    let specs: [(Icon, &str, String, (Color32, Color32), &str); 6] = [
         (
             Icon::Camera,
             t(lang, "镜头", "Lens"),
@@ -1116,6 +1125,7 @@ fn draw_camera_preview_stage(
                 Color32::from_rgb(0x36, 0x26, 0x56),
                 Color32::from_rgb(0xD3, 0xB8, 0xFF),
             ),
+            t(lang, "点击快速切换前/后置镜头", "Click to switch Front / Back lens"),
         ),
         (
             Icon::Monitor,
@@ -1127,6 +1137,7 @@ fn draw_camera_preview_stage(
                 Color32::from_rgb(0x1E, 0x3A, 0x68),
                 Color32::from_rgb(0xA8, 0xC7, 0xFA),
             ),
+            t(lang, "点击调整摄像头分辨率", "Click to configure resolution"),
         ),
         (
             Icon::Bolt,
@@ -1138,6 +1149,7 @@ fn draw_camera_preview_stage(
                 Color32::from_rgb(0x18, 0x3A, 0x26),
                 Color32::from_rgb(0x81, 0xC9, 0x95),
             ),
+            t(lang, "点击快速切换 30 / 60 / 120 FPS", "Click to cycle 30 / 60 / 120 FPS"),
         ),
         (
             Icon::AndroidTune,
@@ -1149,6 +1161,7 @@ fn draw_camera_preview_stage(
                 Color32::from_rgb(0x47, 0x2F, 0x16),
                 Color32::from_rgb(0xFD, 0xD6, 0x63),
             ),
+            t(lang, "点击调整摄像头码率", "Click to configure bitrate"),
         ),
         (
             Icon::Mic,
@@ -1164,6 +1177,7 @@ fn draw_camera_preview_stage(
             } else {
                 (p.surface_hover, p.text_muted)
             },
+            t(lang, "点击快速开关麦克风采集", "Click to toggle microphone"),
         ),
         (
             Icon::Rotate,
@@ -1175,6 +1189,7 @@ fn draw_camera_preview_stage(
                 Color32::from_rgb(0x4E, 0x22, 0x3B),
                 Color32::from_rgb(0xFA, 0xB8, 0xDF),
             ),
+            t(lang, "点击调整画幅比例与镜像", "Click to configure framing & mirror"),
         ),
     ];
 
@@ -1187,8 +1202,8 @@ fn draw_camera_preview_stage(
     let tile_w = (grid_w - gap_x) * 0.5;
     let tile_h = ((grid_h - gap_y * 2.0) / 3.0).clamp(32.0, 48.0);
 
-    let mut open_cam_settings = false;
-    for (idx, (ic, lbl, val, (ib_bg, ib_fg))) in specs.iter().enumerate() {
+    let mut clicked_tile: Option<usize> = None;
+    for (idx, (ic, lbl, val, (ib_bg, ib_fg), tip)) in specs.iter().enumerate() {
         let row = idx / 2;
         let col = idx % 2;
         let tr = Rect::from_min_size(
@@ -1205,6 +1220,14 @@ fn draw_camera_preview_stage(
             p.surface_subtle
         };
         ui.painter().rect_filled(tr, CornerRadius::same(14), tbg);
+        if tresp.hovered() && matches!(idx, 0 | 2 | 4) {
+            ui.painter().rect_stroke(
+                tr,
+                CornerRadius::same(14),
+                Stroke::new(1.0_f32, p.accent_border),
+                StrokeKind::Inside,
+            );
+        }
 
         let badge_r = (tile_h * 0.34).clamp(11.0, 14.5);
         let ic_c = Pos2::new(tr.left() + badge_r + 8.0, tr.center().y);
@@ -1235,17 +1258,40 @@ fn draw_camera_preview_stage(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let clicked = tresp.clicked();
-        tresp.on_hover_text(t(lang, "点击调整摄像头参数", "Click to configure camera"));
+        tresp.on_hover_text(*tip);
         if clicked {
-            open_cam_settings = true;
+            clicked_tile = Some(idx);
         }
     }
 
-    if open_cam_settings {
-        app.open_settings();
-        app.settings_subpage = Some(4);
-        app.settings_direct_subpage = true;
-        app.settings_subpage_anim = 0.0;
+    if let Some(idx) = clicked_tile {
+        match idx {
+            0 => {
+                app.config.camera.facing = match app.config.camera.facing.as_str() {
+                    "back" => "front".to_string(),
+                    _ => "back".to_string(),
+                };
+                app.save_config();
+            }
+            2 => {
+                app.config.camera.fps = match app.config.camera.fps {
+                    30 => 60,
+                    60 => 120,
+                    _ => 30,
+                };
+                app.save_config();
+            }
+            4 => {
+                app.config.camera.enable_mic = !app.config.camera.enable_mic;
+                app.save_config();
+            }
+            _ => {
+                app.open_settings();
+                app.settings_subpage = Some(4);
+                app.settings_direct_subpage = true;
+                app.settings_subpage_anim = 0.0;
+            }
+        }
     }
 }
 
@@ -1385,7 +1431,7 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
     } else if is_dark {
         Color32::from_rgb(0x4A, 0x4D, 0x56)
     } else {
-        Color32::from_rgb(0x76, 0x79, 0x82)
+        Color32::from_rgb(0xD5, 0xD8, 0xE2)
     };
 
     // Rounded capsule track
@@ -1401,7 +1447,7 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
         (
             Color32::from_rgb(0xDC, 0x26, 0x26),
             Color32::WHITE,
-            Color32::WHITE,
+            if is_dark { Color32::WHITE } else { Color32::from_rgb(0x93, 0x00, 0x0A) },
         )
     } else if is_dark {
         (
@@ -1413,7 +1459,7 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
         (
             Color32::from_rgb(0x1B, 0x1B, 0x1F),
             Color32::WHITE,
-            Color32::WHITE,
+            Color32::from_rgb(0x1B, 0x1B, 0x1F),
         )
     };
 

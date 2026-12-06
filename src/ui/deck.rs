@@ -645,10 +645,11 @@ fn render_favorites_only_row(
     is_online: bool,
     cell_w: f32,
 ) {
-    let _ = app.config.language;
+    let lang = app.config.language;
     let favs = app.config.pinned_tray_apps.clone();
     let mut launch_app: Option<(String, String)> = None;
     let mut open_ctx: Option<(Pos2, AndroidAppInfo)> = None;
+    let mut open_drawer = false;
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -683,8 +684,73 @@ fn render_favorites_only_row(
                 ));
             }
         }
+
+        if favs.len() < 4 {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(cell_w, 74.0), Sense::click());
+            if resp.hovered() {
+                let hover_bg = if p.is_dark {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+                } else {
+                    Color32::from_rgba_unmultiplied(15, 23, 42, 10)
+                };
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(14), hover_bg);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let icon_rect = Rect::from_center_size(
+                Pos2::new(rect.center().x, rect.top() + 26.0),
+                Vec2::splat(44.0),
+            );
+            ui.painter().rect(
+                icon_rect,
+                CornerRadius::same(13),
+                if resp.hovered() {
+                    p.accent_soft
+                } else {
+                    p.surface_subtle
+                },
+                Stroke::new(
+                    1.0_f32,
+                    if resp.hovered() {
+                        p.accent_border
+                    } else {
+                        p.border
+                    },
+                ),
+                StrokeKind::Inside,
+            );
+            draw_icon(
+                ui.painter(),
+                Rect::from_center_size(icon_rect.center(), Vec2::splat(18.0)),
+                Icon::Plus,
+                if resp.hovered() {
+                    p.accent_text
+                } else {
+                    p.text_muted
+                },
+            );
+            ui.painter().text(
+                Pos2::new(rect.center().x, icon_rect.bottom() + 12.0),
+                Align2::CENTER_CENTER,
+                t(lang, "全部应用", "All Apps"),
+                FontId::proportional(super::theme::type_scale::CAPTION),
+                p.text_muted,
+            );
+            let clicked = resp.clicked();
+            resp.on_hover_text(t(
+                lang,
+                "展开应用抽屉（右键任意应用可固定到常用）",
+                "Open app drawer (right-click any app to pin)",
+            ));
+            if clicked {
+                open_drawer = true;
+            }
+        }
     });
 
+    if open_drawer {
+        app.app_drawer_open = true;
+    }
     if let Some((pkg, name)) = launch_app {
         app.start_app_session(serial, LaunchMode::VirtualDisplay, Some((&pkg, &name)), false);
     }
@@ -832,18 +898,48 @@ fn render_expanded_app_drawer(
                     .cloned()
                     .collect();
 
+                // Compact side-by-side M3 quick-tool pills (`文件极客` + `投屏设置`) saving ~80px vertical space
+                let tool_gap = 8.0_f32;
+                let tool_w = ((avail_w - tool_gap) * 0.5).max(110.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = tool_gap;
+                    if draw_compact_tool_pill(
+                        ui,
+                        p,
+                        tool_w,
+                        t(lang, "文件极客", "Files"),
+                        true,
+                    )
+                    .clicked()
+                    {
+                        open_files_app = true;
+                    }
+                    if draw_compact_tool_pill(
+                        ui,
+                        p,
+                        tool_w,
+                        t(lang, "投屏设置", "Desk Settings"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        open_settings_app = true;
+                    }
+                });
+                ui.add_space(10.0);
+
                 ui.label(
                     RichText::new(t(lang, "常用应用", "Favorites"))
                         .size(12.0)
                         .strong()
                         .color(p.text_secondary),
                 );
-                ui.add_space(6.0);
+                ui.add_space(5.0);
 
                 Frame::new()
                     .fill(p.surface)
-                    .corner_radius(CornerRadius::same(24))
-                    .inner_margin(Margin::same(12))
+                    .corner_radius(CornerRadius::same(22))
+                    .inner_margin(Margin::symmetric(12, 10))
                     .show(ui, |ui| {
                         ui.set_width(card_inner_w);
                         if favs.is_empty() {
@@ -900,55 +996,20 @@ fn render_expanded_app_drawer(
                         }
                     });
 
-                // Dedicated `Scrcpy` category in App List (`文件极客` + `投屏设置`)
-                ui.add_space(12.0);
-                ui.label(
-                    RichText::new("Scrcpy")
-                        .size(super::theme::type_scale::LABEL)
-                        .strong()
-                        .color(p.accent),
-                );
-                ui.add_space(6.0);
-                Frame::new()
-                    .fill(p.surface)
-                    .corner_radius(CornerRadius::same(24))
-                    .inner_margin(Margin::same(12))
-                    .show(ui, |ui| {
-                        ui.set_width(card_inner_w);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            if draw_files_app_tile(ui, p, t(lang, "文件极客", "Files"), cell_w)
-                                .clicked()
-                            {
-                                open_files_app = true;
-                            }
-                            if draw_settings_app_tile(
-                                ui,
-                                p,
-                                t(lang, "投屏设置", "Desk Settings"),
-                                cell_w,
-                            )
-                            .clicked()
-                            {
-                                open_settings_app = true;
-                            }
-                        });
-                    });
-
-                // Compact `最近打开` row below Scrcpy tools when available
+                // Compact `最近打开` row when available
                 if !recents.is_empty() {
-                    ui.add_space(12.0);
+                    ui.add_space(10.0);
                     ui.label(
                         RichText::new(t(lang, "最近打开", "Recently Opened"))
                             .size(12.0)
                             .strong()
                             .color(p.text_secondary),
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(5.0);
                     Frame::new()
                         .fill(p.surface)
-                        .corner_radius(CornerRadius::same(24))
-                        .inner_margin(Margin::same(12))
+                        .corner_radius(CornerRadius::same(22))
+                        .inner_margin(Margin::symmetric(12, 10))
                         .show(ui, |ui| {
                             ui.set_width(card_inner_w);
                             ui.horizontal(|ui| {
@@ -989,7 +1050,7 @@ fn render_expanded_app_drawer(
                         });
                 }
 
-                ui.add_space(12.0);
+                ui.add_space(10.0);
             }
 
             // All Apps header
@@ -1092,123 +1153,63 @@ fn render_expanded_app_drawer(
     }
 }
 
-/// Draws the built-in `文件管理` (File Manager) app icon tile to the left of `投屏设置`.
-fn draw_files_app_tile(
+/// Compact horizontal M3 quick-tool pill (`文件极客` / `投屏设置`) saving ~80px vertical space.
+fn draw_compact_tool_pill(
     ui: &mut egui::Ui,
     p: &Palette,
-    label: &str,
     width: f32,
+    label: &str,
+    is_files: bool,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 46.0), Sense::click());
+    let bg = if resp.hovered() {
+        p.surface_subtle
+    } else {
+        p.surface
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(18), bg);
     if resp.hovered() {
-        let hover_bg = if p.is_dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
-        } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 12)
-        };
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(14), hover_bg);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.top() + 27.0),
-        Vec2::splat(44.0),
+
+    let icon_r = Rect::from_center_size(
+        Pos2::new(rect.left() + 25.0, rect.center().y),
+        Vec2::splat(28.0),
     );
-    let shadow_col = if p.is_dark {
-        Color32::from_rgba_unmultiplied(0, 0, 0, 75)
+    if is_files {
+        ui.painter().rect_filled(
+            icon_r,
+            CornerRadius::same(9),
+            Color32::from_rgb(0xEA, 0x8C, 0x00),
+        );
+        draw_icon(
+            ui.painter(),
+            Rect::from_center_size(icon_r.center(), Vec2::splat(15.0)),
+            Icon::Folder,
+            Color32::WHITE,
+        );
     } else {
-        Color32::from_rgba_unmultiplied(217, 119, 6, 36)
-    };
-    ui.painter().rect_filled(
-        icon_rect.translate(Vec2::new(0.0, 1.5)),
-        CornerRadius::same(13),
-        shadow_col,
-    );
-    ui.painter().rect_filled(
-        icon_rect,
-        CornerRadius::same(13),
-        Color32::from_rgb(0xEA, 0x8C, 0x00),
+        draw_android_settings_app_icon(ui.painter(), icon_r);
+    }
+
+    ui.painter().text(
+        Pos2::new(icon_r.right() + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.5),
+        p.text_primary,
     );
     draw_icon(
         ui.painter(),
-        Rect::from_center_size(icon_rect.center(), Vec2::splat(22.0)),
-        Icon::Folder,
-        Color32::WHITE,
+        Rect::from_center_size(
+            Pos2::new(rect.right() - 16.0, rect.center().y),
+            Vec2::splat(14.0),
+        ),
+        Icon::ChevronRight,
+        p.text_muted,
     );
 
-    let mut job = egui::text::LayoutJob::simple(
-        label.to_string(),
-        FontId::proportional(11.5),
-        p.text_primary,
-        (width - 4.0).max(52.0),
-    );
-    job.halign = egui::Align::Center;
-    job.wrap.max_rows = 2;
-    job.wrap.break_anywhere = true;
-    let galley = ui.painter().layout_job(job);
-    ui.painter()
-        .galley(Pos2::new(rect.center().x, rect.top() + 54.0), galley, p.text_primary);
     resp
-}
-
-/// Draws the built-in native Android `投屏设置` (Desk Settings) app icon tile inside `常用应用`.
-fn draw_settings_app_tile(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    label: &str,
-    width: f32,
-) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click());
-    if resp.hovered() {
-        let hover_bg = if p.is_dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
-        } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 12)
-        };
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(14), hover_bg);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.top() + 27.0),
-        Vec2::splat(44.0),
-    );
-    let shadow_col = if p.is_dark {
-        Color32::from_rgba_unmultiplied(0, 0, 0, 75)
-    } else {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 24)
-    };
-    ui.painter().rect_filled(
-        icon_rect.translate(Vec2::new(0.0, 1.5)),
-        CornerRadius::same(13),
-        shadow_col,
-    );
-    draw_android_settings_app_icon(ui.painter(), icon_rect);
-    let icon_border = if p.is_dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 36)
-    } else {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 26)
-    };
-    ui.painter().rect_stroke(
-        icon_rect,
-        CornerRadius::same(13),
-        Stroke::new(1.0_f32, icon_border),
-        StrokeKind::Inside,
-    );
-
-    let mut job = egui::text::LayoutJob::simple(
-        label.to_string(),
-        FontId::proportional(11.5),
-        p.text_primary,
-        (width - 4.0).max(52.0),
-    );
-    job.halign = egui::Align::Center;
-    job.wrap.max_rows = 2;
-    job.wrap.break_anywhere = true;
-    let galley = ui.painter().layout_job(job);
-    ui.painter()
-        .galley(Pos2::new(rect.center().x, rect.top() + 54.0), galley, p.text_primary);
-    resp.on_hover_text(label)
 }
 
 fn draw_app_tile(
@@ -1220,7 +1221,7 @@ fn draw_app_tile(
     width: f32,
     has_override: bool,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 82.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 74.0), Sense::click());
     if resp.hovered() {
         let hover_bg = if p.is_dark {
             Color32::from_rgba_unmultiplied(255, 255, 255, 18)
@@ -1232,22 +1233,21 @@ fn draw_app_tile(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    // Compute label galley first so icon + label are visually centered vertically inside hover rect
+    // Crisp single-line label with pixel-accurate ellipsis so every icon row aligns uniformly
     let mut job = egui::text::LayoutJob::simple(
         name.to_string(),
         FontId::proportional(super::theme::type_scale::CAPTION),
         p.text_primary,
-        (width - 4.0).max(52.0),
+        (width - 6.0).max(50.0),
     );
     job.halign = egui::Align::Center;
-    job.wrap.max_rows = 2;
+    job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
     let galley = ui.painter().layout_job(job);
-    let content_h = 44.0 + 5.0 + galley.size().y;
-    let top_y = rect.center().y - content_h * 0.5;
 
     let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.center().x, top_y + 22.0),
+        Pos2::new(rect.center().x, rect.top() + 26.0),
         Vec2::splat(44.0),
     );
 
@@ -1255,7 +1255,7 @@ fn draw_app_tile(
     let shadow_col = if p.is_dark {
         Color32::from_rgba_unmultiplied(0, 0, 0, 75)
     } else {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 24)
+        Color32::from_rgba_unmultiplied(15, 23, 42, 22)
     };
     ui.painter().rect_filled(
         icon_rect.translate(Vec2::new(0.0, 1.5)),
@@ -1269,12 +1269,11 @@ fn draw_app_tile(
             CornerRadius::same(13),
             if p.is_dark { p.surface_subtle } else { Color32::WHITE },
         );
-        ui.painter().image(
-            t_handle.id(),
-            icon_rect.shrink(1.0),
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        let inner = icon_rect.shrink(1.0);
+        // True GPU rounded-corner clipping so square PNG icons never bleed sharp corners!
+        egui::Image::from_texture((t_handle.id(), inner.size()))
+            .corner_radius(CornerRadius::same(12))
+            .paint_at(ui, inner);
     } else {
         let bg = app_fallback_color(package);
         ui.painter().rect_filled(icon_rect, CornerRadius::same(13), bg);
@@ -1292,7 +1291,7 @@ fn draw_app_tile(
     let icon_border = if p.is_dark {
         Color32::from_rgba_unmultiplied(255, 255, 255, 32)
     } else {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 28)
+        Color32::from_rgba_unmultiplied(15, 23, 42, 24)
     };
     ui.painter().rect_stroke(
         icon_rect,
@@ -1301,15 +1300,15 @@ fn draw_app_tile(
         StrokeKind::Inside,
     );
 
-    // Audit #11: Crisp subtle accent dot badge at top-right if app has custom display params
+    // Crisp subtle accent dot badge at top-right if app has custom display params
     if has_override {
         let badge_pos = Pos2::new(icon_rect.right() - 2.0, icon_rect.top() + 2.0);
-        ui.painter().circle_filled(badge_pos, 4.8, p.canvas);
-        ui.painter().circle_filled(badge_pos, 3.2, p.accent);
+        ui.painter().circle_filled(badge_pos, 4.5, p.surface);
+        ui.painter().circle_filled(badge_pos, 3.0, p.accent);
     }
 
     ui.painter()
-        .galley(Pos2::new(rect.center().x, icon_rect.bottom() + 5.0), galley, p.text_primary);
+        .galley(Pos2::new(rect.center().x, icon_rect.bottom() + 6.0), galley, p.text_primary);
 
     resp.on_hover_text(format!("{}\n{}", name, package))
 }
