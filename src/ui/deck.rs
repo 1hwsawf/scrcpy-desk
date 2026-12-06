@@ -24,12 +24,12 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
     let glass_sheet_bg = if p.is_dark {
         Color32::from_rgba_unmultiplied(0x19, 0x1C, 0x24, 226)
     } else {
-        Color32::from_rgba_unmultiplied(248, 250, 255, 226)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 226)
     };
     let glass_stroke = if p.is_dark {
         Color32::from_rgba_unmultiplied(255, 255, 255, 28)
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 230)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 246)
     };
 
     if is_wide {
@@ -48,8 +48,8 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                 Frame::new()
                     .fill(glass_sheet_bg)
                     .stroke(Stroke::new(1.0_f32, glass_stroke))
-                    .corner_radius(CornerRadius::same(20))
-                    .shadow(p.toast_shadow)
+                    .corner_radius(CornerRadius::same(22))
+                    .shadow(p.card_shadow)
                     .inner_margin(Margin::same(14))
                     .show(ui, |ui| {
                         let inner_sz = left_rect.size() - Vec2::splat(28.0);
@@ -68,7 +68,12 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
             let right_bg = if p.is_dark {
                 Color32::from_rgb(0x15, 0x18, 0x20)
             } else {
-                p.canvas
+                Color32::from_rgba_unmultiplied(255, 255, 255, 214)
+            };
+            let right_stroke = if p.is_dark {
+                Stroke::NONE
+            } else {
+                Stroke::new(1.0_f32, glass_stroke)
             };
             egui::Area::new(egui::Id::new("wide_right_workspace_v10"))
                 .order(Order::Middle)
@@ -79,7 +84,7 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                     ui.set_max_size(right_rect.size());
                     Frame::new()
                         .fill(right_bg)
-                        .stroke(Stroke::NONE)
+                        .stroke(right_stroke)
                         .corner_radius(CornerRadius::same(24))
                         .shadow(p.card_shadow)
                         .inner_margin(Margin::same(18))
@@ -197,20 +202,41 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
             ui.set_min_size(sheet_rect.size());
             ui.set_max_size(sheet_rect.size());
 
+            // High-density frosted white glass in Light Mode (rgba(255,255,255,0.88)) + subtle top highlight separator
             let sheet_fill = if anim < 0.35 {
-                p.surface
-            } else {
+                if p.is_dark {
+                    p.surface
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 226)
+                }
+            } else if p.is_dark {
                 p.canvas
+            } else {
+                Color32::from_rgba_unmultiplied(248, 250, 252, 246)
             };
+            let sheet_stroke = if p.is_dark {
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 16))
+            } else {
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 248))
+            };
+            let sheet_cr = CornerRadius {
+                nw: 28,
+                ne: 28,
+                sw: 0,
+                se: 0,
+            };
+            // Subtle upward ambient edge separation above the frosted bottom sheet in Light Mode
+            if !p.is_dark {
+                ui.painter().rect_filled(
+                    sheet_rect.translate(Vec2::new(0.0, -4.0)),
+                    sheet_cr,
+                    Color32::from_rgba_unmultiplied(15, 23, 42, 12),
+                );
+            }
             Frame::new()
                 .fill(sheet_fill)
-                .stroke(Stroke::NONE)
-                .corner_radius(CornerRadius {
-                    nw: 28,
-                    ne: 28,
-                    sw: 0,
-                    se: 0,
-                })
+                .stroke(sheet_stroke)
+                .corner_radius(sheet_cr)
                 .shadow(p.toast_shadow)
                 .inner_margin(Margin::symmetric(16, 10))
                 .show(ui, |ui| {
@@ -334,14 +360,18 @@ fn render_collapsed_controls(
     let is_running = !serial.is_empty() && app.is_device_mirroring(&serial);
     let fps = app.live_fps.get(&serial).copied();
 
-    // 1. Google Pixel Light Blue Full-Pill Segmented Mode Switch (260ms smooth glide, borderless tonal track)
+    // 1. Native System-Grade Segmented Mode Switch:
+    //    Light Mode: recessed track rgba(15,23,42,0.06), pure white sliding pill + shadow, bold deep charcoal #0F172A text.
+    //    Dark Mode: preserves OLED track & sliding pill.
     let seg_w = ui.available_width();
     let (seg_rect, _) = ui.allocate_exact_size(Vec2::new(seg_w, 40.0), Sense::hover());
-    ui.painter().rect_filled(
-        seg_rect,
-        CornerRadius::same(20),
-        p.surface_subtle,
-    );
+    let seg_track_bg = if p.is_dark {
+        p.surface_subtle
+    } else {
+        Color32::from_rgba_unmultiplied(15, 23, 42, 15)
+    };
+    ui.painter()
+        .rect_filled(seg_rect, CornerRadius::same(20), seg_track_bg);
 
     let modes = [
         (LaunchMode::Physical, t(lang, "实体主屏", "Mirror")),
@@ -396,17 +426,20 @@ fn render_collapsed_controls(
         Color32::WHITE
     };
     if !p.is_dark {
+        // Crisp 0 2px 8px rgba(0, 0, 0, 0.08) layered elevation shadow under active white pill
+        ui.painter().rect_filled(
+            slider_rect.translate(Vec2::new(0.0, 2.5)).expand(0.8),
+            CornerRadius::same(16),
+            Color32::from_rgba_unmultiplied(15, 23, 42, 16),
+        );
         ui.painter().rect_filled(
             slider_rect.translate(Vec2::new(0.0, 1.0)),
             CornerRadius::same(16),
-            Color32::from_rgba_unmultiplied(25, 36, 58, 16),
+            Color32::from_rgba_unmultiplied(15, 23, 42, 14),
         );
     }
-    ui.painter().rect_filled(
-        slider_rect,
-        CornerRadius::same(16),
-        pill_bg,
-    );
+    ui.painter()
+        .rect_filled(slider_rect, CornerRadius::same(16), pill_bg);
 
     // Smoothly interpolate label colors as the slider glides across
     let lerp_c = |a: Color32, b: Color32, t: f32| -> Color32 {
@@ -415,18 +448,32 @@ fn render_collapsed_controls(
     let active_ink = if p.is_dark {
         p.accent_text
     } else {
-        p.accent
+        Color32::from_rgb(0x0F, 0x17, 0x2A)
     };
     for (idx, (_, label)) in modes.iter().enumerate() {
         let weight = (1.0 - (anim_pos - idx as f32).abs()).clamp(0.0, 1.0);
         let text_col = lerp_c(p.text_secondary, active_ink, weight);
-        ui.painter().text(
-            item_rects[idx].center(),
-            Align2::CENTER_CENTER,
-            *label,
-            FontId::proportional(super::theme::type_scale::BODY),
-            text_col,
-        );
+        let pos = item_rects[idx].center();
+        let font = FontId::proportional(super::theme::type_scale::BODY);
+        ui.painter()
+            .text(pos, Align2::CENTER_CENTER, *label, font.clone(), text_col);
+        // Subtle optical boldening for active Light Mode charcoal label
+        if !p.is_dark && weight > 0.6 {
+            let bold_a = ((weight - 0.6) / 0.4 * 120.0).round() as u8;
+            let bold_col = Color32::from_rgba_unmultiplied(
+                text_col.r(),
+                text_col.g(),
+                text_col.b(),
+                bold_a,
+            );
+            ui.painter().text(
+                Pos2::new(pos.x + 0.35, pos.y),
+                Align2::CENTER_CENTER,
+                *label,
+                font,
+                bold_col,
+            );
+        }
     }
 
     if let Some(m) = next_mode {
@@ -439,7 +486,7 @@ fn render_collapsed_controls(
 
     ui.add_space(12.0);
 
-    // 2. Full-width Google Blue Primary CTA Pill + Tonal Soft-Blue Circular Settings Button
+    // 2. Full-width Primary CTA Pill + Circular Settings Button
     let cta_anim = ctx
         .data(|d| d.get_temp::<Instant>(egui::Id::new("cta_mode_changed_at")))
         .map(|t| (t.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0))
@@ -465,25 +512,44 @@ fn render_collapsed_controls(
     );
     let gear_resp = ui.interact(gear_r, ui.id().with("mode_settings_gear_btn"), Sense::click());
 
-    let (bg, ink, icon, label) = if is_running {
+    let (bg, border_stroke, ink, icon, label) = if is_running {
         let lbl = match fps {
             Some(v) => format!("{} · {} FPS", t(lang, "停止投屏", "Stop"), v),
             None => t(lang, "停止投屏", "Stop Mirror").to_string(),
         };
-        (
-            if presp.hovered() {
-                p.danger_hover
+        if p.is_dark {
+            (
+                if presp.hovered() {
+                    p.danger_hover
+                } else {
+                    p.danger_soft
+                },
+                Stroke::NONE,
+                if presp.hovered() {
+                    Color32::WHITE
+                } else {
+                    p.danger
+                },
+                Icon::Stop,
+                lbl,
+            )
+        } else {
+            // Refined Coral-Red Frosted Glass Stop CTA in Light Mode
+            let (fill, bd, fg) = if presp.hovered() {
+                (
+                    Color32::from_rgba_unmultiplied(239, 68, 68, 52),
+                    Color32::from_rgba_unmultiplied(220, 38, 38, 120),
+                    p.danger_hover,
+                )
             } else {
-                p.danger_soft
-            },
-            if presp.hovered() {
-                Color32::WHITE
-            } else {
-                p.danger
-            },
-            Icon::Stop,
-            lbl,
-        )
+                (
+                    p.danger_soft,
+                    Color32::from_rgba_unmultiplied(220, 38, 38, 66),
+                    p.danger,
+                )
+            };
+            (fill, Stroke::new(1.0_f32, bd), fg, Icon::Stop, lbl)
+        }
     } else {
         let lbl = match app.config.launch_mode {
             LaunchMode::Camera => t(lang, "打开摄像头", "Open Camera").to_string(),
@@ -498,6 +564,7 @@ fn render_collapsed_controls(
         };
         (
             bg_c,
+            Stroke::NONE,
             if is_online {
                 p.accent_btn_ink
             } else {
@@ -507,7 +574,13 @@ fn render_collapsed_controls(
             lbl,
         )
     };
-    ui.painter().rect_filled(pr, CornerRadius::same(24), bg);
+    ui.painter().rect(
+        pr,
+        CornerRadius::same(24),
+        bg,
+        border_stroke,
+        StrokeKind::Inside,
+    );
     let ink_anim = Color32::from_rgba_unmultiplied(
         ink.r(),
         ink.g(),
@@ -546,18 +619,31 @@ fn render_collapsed_controls(
         }
     }
 
-    // Mode-specific Settings Gear button (Google Pixel Tonal Circular Icon Button)
-    let gear_bg = if gear_resp.hovered() {
-        p.surface_hover
-    } else {
+    // Mode-specific Settings Gear button (clean frosted circular icon button)
+    let gear_bg = if p.is_dark {
+        if gear_resp.hovered() {
+            p.surface_hover
+        } else {
+            p.accent_soft
+        }
+    } else if gear_resp.hovered() {
         p.accent_soft
+    } else {
+        Color32::from_rgba_unmultiplied(15, 23, 42, 13)
+    };
+    let gear_fg = if p.is_dark {
+        p.accent_text
+    } else if gear_resp.hovered() {
+        p.accent
+    } else {
+        p.text_primary
     };
     ui.painter().rect_filled(gear_r, CornerRadius::same(24), gear_bg);
     draw_icon(
         ui.painter(),
         Rect::from_center_size(gear_r.center(), Vec2::splat(20.0)),
         Icon::AndroidGear,
-        p.accent_text,
+        gear_fg,
     );
     if gear_resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -575,10 +661,7 @@ fn render_collapsed_controls(
             LaunchMode::VirtualDisplay => 1,
             LaunchMode::Camera => 4,
         };
-        app.open_settings();
-        app.settings_subpage = Some(target_sub);
-        app.settings_direct_subpage = true;
-        app.settings_subpage_anim = 0.0;
+        app.open_settings_subpage(target_sub, true);
     }
 
     ui.add_space(10.0);

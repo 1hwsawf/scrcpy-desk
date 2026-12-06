@@ -177,19 +177,27 @@ pub struct ScrcpyDeskApp {
     pub drawer_drag_velocity: f32,
     pub app_search_focused: bool,
     pub settings_open: bool,
+    pub settings_open_linear: f32,
     pub settings_anim: f32,
+    pub settings_entered_at: Instant,
     pub settings_subpage: Option<usize>,
     pub settings_last_subpage: Option<usize>,
     pub settings_direct_subpage: bool,
+    pub settings_subpage_linear: f32,
     pub settings_subpage_anim: f32,
+    pub settings_subpage_entered_at: Instant,
     pub settings_search: String,
     /// 0 = All, 1 = Error, 2 = Warn
     pub settings_log_filter: u8,
     pub device_dropdown_open: bool,
 
-    // File Manager long-press to enter Multi-Select mode
-    pub fm_hold_candidate: Option<(String, Instant, Pos2)>,
-    pub fm_long_press_triggered_at: Option<Instant>,
+    // Desktop File Manager selection, keyboard focus, marquee box & search focus
+    pub fm_anchor_path: Option<String>,
+    pub fm_focused_path: Option<String>,
+    pub fm_marquee_start: Option<Pos2>,
+    pub fm_marquee_cur: Option<Pos2>,
+    pub fm_marquee_base_sel: HashSet<String>,
+    pub fm_request_search_focus: bool,
 
     // Close Choice Dialog
     pub show_close_dialog: bool,
@@ -365,16 +373,24 @@ impl ScrcpyDeskApp {
             drawer_drag_velocity: 0.0,
             app_search_focused: false,
             settings_open: false,
+            settings_open_linear: 0.0,
             settings_anim: 0.0,
+            settings_entered_at: now - Duration::from_secs(2),
             settings_subpage: None,
             settings_last_subpage: None,
             settings_direct_subpage: false,
+            settings_subpage_linear: 0.0,
             settings_subpage_anim: 0.0,
+            settings_subpage_entered_at: now - Duration::from_secs(2),
             settings_search: String::new(),
             settings_log_filter: 0,
             device_dropdown_open: false,
-            fm_hold_candidate: None,
-            fm_long_press_triggered_at: None,
+            fm_anchor_path: None,
+            fm_focused_path: None,
+            fm_marquee_start: None,
+            fm_marquee_cur: None,
+            fm_marquee_base_sel: HashSet::new(),
+            fm_request_search_focus: false,
             show_close_dialog: false,
             close_remember_choice: false,
             force_quit: false,
@@ -464,7 +480,7 @@ impl ScrcpyDeskApp {
                 LogLevel::Info,
                 "系统",
                 format!(
-                    "Scrcpy Desk v0.1.8 已启动（显示器最大刷新率 {}Hz）",
+                    "Scrcpy Desk v0.1.9 已启动（显示器最大刷新率 {}Hz）",
                     monitor_max_fps
                 ),
             );
@@ -890,11 +906,31 @@ impl ScrcpyDeskApp {
         self.close_all_context_menus();
         self.device_dropdown_open = false;
         self.settings_open = true;
+        self.settings_entered_at = Instant::now();
         self.settings_subpage = None;
         self.settings_last_subpage = None;
         self.settings_direct_subpage = false;
+        self.settings_subpage_linear = 0.0;
         self.settings_subpage_anim = 0.0;
         self.settings_search.clear();
+    }
+
+    pub fn open_settings_subpage(&mut self, sub_idx: usize, direct: bool) {
+        if direct {
+            self.open_settings();
+            self.settings_direct_subpage = true;
+            self.settings_subpage = Some(sub_idx);
+            self.settings_last_subpage = Some(sub_idx);
+            self.settings_subpage_linear = 1.0;
+            self.settings_subpage_anim = 1.0;
+            self.settings_subpage_entered_at = Instant::now();
+        } else {
+            self.settings_subpage = Some(sub_idx);
+            self.settings_last_subpage = Some(sub_idx);
+            self.settings_subpage_linear = 0.0;
+            self.settings_subpage_anim = 0.0;
+            self.settings_subpage_entered_at = Instant::now();
+        }
     }
 
     pub fn close_settings(&mut self) {
@@ -2705,31 +2741,45 @@ impl eframe::App for ScrcpyDeskApp {
             }
         }
 
-        // Smooth native Android open/close animation for Full-Window `投屏设置` (0.0 <-> 1.0)
+        // Native spring-damped cubic-bezier(0.22, 1, 0.36, 1) open/close for Full-Window `投屏设置` (280ms)
+        const SETTINGS_DUR: f32 = 0.28;
         let target_set = if self.settings_open { 1.0_f32 } else { 0.0_f32 };
-        let diff_set = target_set - self.settings_anim;
-        let settings_animating = diff_set.abs() > 0.0015;
+        let settings_animating = (target_set - self.settings_open_linear).abs() > 0.0005;
         if settings_animating {
-            self.settings_anim += diff_set * (1.0 - (-dt * 14.5).exp());
-            if (target_set - self.settings_anim).abs() <= 0.0015 {
-                self.settings_anim = target_set;
+            let step = dt / SETTINGS_DUR;
+            if target_set > self.settings_open_linear {
+                self.settings_open_linear = (self.settings_open_linear + step).min(1.0);
+                self.settings_anim = cubic_bezier_spring(self.settings_open_linear);
+            } else {
+                self.settings_open_linear = (self.settings_open_linear - step).max(0.0);
+                self.settings_anim = 1.0 - cubic_bezier_spring(1.0 - self.settings_open_linear);
             }
+        } else {
+            self.settings_open_linear = target_set;
+            self.settings_anim = target_set;
         }
 
-        // Smooth Shared-Axis X animation for Settings subpages (both enter 0->1 and exit 1->0)
+        // Symmetrical 280ms cubic-bezier(0.22, 1, 0.36, 1) Push/Pop for Settings subpages
         if let Some(sub) = self.settings_subpage {
             self.settings_last_subpage = Some(sub);
         }
         let target_sub = if self.settings_subpage.is_some() { 1.0_f32 } else { 0.0_f32 };
-        let diff_sub = target_sub - self.settings_subpage_anim;
-        let subpage_animating = diff_sub.abs() > 0.0015;
+        let subpage_animating = (target_sub - self.settings_subpage_linear).abs() > 0.0005;
         if subpage_animating {
-            self.settings_subpage_anim += diff_sub * (1.0 - (-dt * 14.5).exp());
-            if (target_sub - self.settings_subpage_anim).abs() <= 0.0015 {
-                self.settings_subpage_anim = target_sub;
+            let step = dt / SETTINGS_DUR;
+            if target_sub > self.settings_subpage_linear {
+                self.settings_subpage_linear = (self.settings_subpage_linear + step).min(1.0);
+                self.settings_subpage_anim = cubic_bezier_spring(self.settings_subpage_linear);
+            } else {
+                self.settings_subpage_linear = (self.settings_subpage_linear - step).max(0.0);
+                self.settings_subpage_anim =
+                    1.0 - cubic_bezier_spring(1.0 - self.settings_subpage_linear);
             }
+        } else {
+            self.settings_subpage_linear = target_sub;
+            self.settings_subpage_anim = target_sub;
         }
-        if self.settings_subpage.is_none() && self.settings_subpage_anim <= 0.002 {
+        if self.settings_subpage.is_none() && self.settings_subpage_anim <= 0.001 {
             self.settings_last_subpage = None;
         }
 
@@ -2826,22 +2876,27 @@ impl eframe::App for ScrcpyDeskApp {
             || self.file_context_menu.is_some()
             || self.device_context_menu.is_some())
             && self.context_menu_opened_at.elapsed() < Duration::from_millis(200);
+        let stagger_animating = (self.settings_open
+            && self.settings_entered_at.elapsed() < Duration::from_millis(420))
+            || (self.settings_subpage.is_some()
+                && self.settings_subpage_entered_at.elapsed() < Duration::from_millis(420));
 
-        // Audit #1: Only tick at 60 FPS during active UI animations/dragging — NOT continuously while mirroring!
+        // Full native vsync refresh (120Hz/240Hz smooth!) ONLY during active UI animations/interactions
         let in_anim = self.theme_reveal.is_some()
             || drawer_animating
             || self.drawer_dragging
             || settings_animating
             || subpage_animating
+            || stagger_animating
             || ctx_menu_animating
-            || self.fm_hold_candidate.is_some()
-            || self.tab_switched_at.elapsed() < Duration::from_millis(260)
+            || self.fm_marquee_start.is_some()
+            || self.tab_switched_at.elapsed() < Duration::from_millis(280)
             || self.device_switched_at.elapsed() < Duration::from_millis(260)
             || !self.toasts.is_empty()
             || self.is_refreshing;
 
         if in_anim {
-            ctx.request_repaint_after(Duration::from_millis(16));
+            ctx.request_repaint();
         } else if self.scrcpy.active_count() > 0 {
             ctx.request_repaint_after(Duration::from_millis(80));
         } else {
@@ -2854,8 +2909,8 @@ impl eframe::App for ScrcpyDeskApp {
         } else if self.settings_open || self.active_tab != ActiveTab::Deck {
             (false, palette.canvas.r(), palette.canvas.g(), palette.canvas.b())
         } else {
-            // Soft top veil tint harmonizing with Material You wavy wallpaper in light mode
-            (false, 0xF3, 0xF6, 0xFC)
+            // Top of the #EEF2F6 -> #E2E8F0 cool-slate light gradient
+            (false, 0xEE, 0xF2, 0xF6)
         };
         if self.last_titlebar_style != Some(desired_tb)
             && system::sync_main_window_titlebar_theme(
@@ -2876,6 +2931,34 @@ impl eframe::App for ScrcpyDeskApp {
         system::set_prevent_sleep(false);
         let _ = self.config.save();
     }
+}
+
+/// Exact CSS `cubic-bezier(0.22, 1.0, 0.36, 1.0)` spring-damped easing solver.
+pub fn cubic_bezier_spring(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let (x1, y1, x2, y2) = (0.22_f32, 1.0_f32, 0.36_f32, 1.0_f32);
+    let cx = 3.0 * x1;
+    let bx = 3.0 * (x2 - x1) - cx;
+    let ax = 1.0 - cx - bx;
+    let cy = 3.0 * y1;
+    let by = 3.0 * (y2 - y1) - cy;
+    let ay = 1.0 - cy - by;
+    let mut u = x;
+    for _ in 0..6 {
+        let xu = ((ax * u + bx) * u + cx) * u - x;
+        let dx = (3.0 * ax * u + 2.0 * bx) * u + cx;
+        if dx.abs() < 1e-6 {
+            break;
+        }
+        u = (u - xu / dx).clamp(0.0, 1.0);
+    }
+    (((ay * u + by) * u + cy) * u).clamp(0.0, 1.0)
 }
 
 fn short_serial(serial: &str) -> &str {

@@ -27,18 +27,13 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     // Ensure Material You wallpaper texture is loaded
     app.ensure_wallpaper_texture(ctx);
 
-    // 1. Full-bleed Portrait Canvas (Material You Wallpaper + Mode-Aware Dynamic Stage)
+    // 1. Full-bleed Portrait Canvas (Cool-Slate Frosted Gradient / Dark Material You Wallpaper + Dynamic Stage)
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.canvas).inner_margin(Margin::ZERO))
         .show(ctx, |ui| {
             let full = ui.max_rect();
             draw_immersive_background(app, ui, full, p);
             render_top_glass_bar(app, ui, full, p);
-
-            let is_hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
-            if is_hovering_files {
-                draw_drop_overlay(app, ui, full, p);
-            }
         });
 
     // 2. Active Sheet Overlay
@@ -48,10 +43,10 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
         ActiveTab::Wireless => wireless::render_wireless_sheet(app, ctx, p),
     }
 
-    // 3. Full-Window Native Android 15 `投屏设置` App Overlay (animated 100% edge-to-edge)
+    // 3. Full-Window Native iOS/Android 15+ `投屏设置` App Overlay (GPU-composited Push/Pop)
     preferences::render_fullscreen_settings(app, ctx, p);
 
-    // 4. Device Switcher Modal Dialog (设备菜单三)
+    // 4. Device Switcher Modal Dialog
     if app.device_dropdown_open && !app.settings_open {
         render_device_dropdown(app, ctx, p);
     }
@@ -70,7 +65,12 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
         render_close_choice_dialog(app, ctx, p);
     }
 
-    // 7. Toasts & Fixed 1:1 Circular Theme Reveal
+    // 7. Frosted Drag-and-Drop Overlay (Order::Tooltip so it covers Files & Deck cleanly)
+    if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+        render_drop_overlay_layer(app, ctx, p);
+    }
+
+    // 8. Toasts & Fixed 1:1 Circular Theme Reveal
     render_toasts(app, ctx, p);
     if let Some(ThemeRevealState::Animating {
         origin,
@@ -82,33 +82,18 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     }
 }
 
-/// Renders the Pixel Material You wavy wallpaper + dynamic mode-aware central preview stage:
-/// - Physical Mirror: live rounded smartphone screen preview
-/// - Virtual Display: active virtual desktop windows (single hero or space-optimal multi-app grid)
-/// - Camera: visual lens graphic + graphical parameter cards
+/// Renders the background + dynamic mode-aware central preview stage:
+/// - Light Mode: soft cool-gray gradient (#EEF2F6 -> #E2E8F0) with subtle atmospheric shimmer for frosted glass depth
+/// - Dark Mode: preserved Pixel Material You dark wallpaper & veil
 fn draw_immersive_background(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, rect: Rect, p: &Palette) {
     let painter = ui.painter();
 
-    // Base Material You wavy wallpaper (or smooth fallback gradient)
-    if let Some(wp) = &app.wallpaper_texture {
-        let ts = wp.size_vec2();
-        if ts.x > 1.0 && ts.y > 1.0 {
-            let scale = (rect.width() / ts.x).max(rect.height() / ts.y);
-            let draw_w = ts.x * scale;
-            let draw_h = ts.y * scale;
-            let uv_w = (rect.width() / draw_w).clamp(0.0, 1.0);
-            let uv_h = (rect.height() / draw_h).clamp(0.0, 1.0);
-            let uv = Rect::from_min_max(
-                Pos2::new((1.0 - uv_w) * 0.5, (1.0 - uv_h) * 0.5),
-                Pos2::new(1.0 - (1.0 - uv_w) * 0.5, 1.0 - (1.0 - uv_h) * 0.5),
-            );
-            painter.image(wp.id(), rect, uv, Color32::WHITE);
-        }
-    } else {
-        let top_c = Color32::from_rgb(0xB8, 0xCC, 0xDC);
-        let mid_c = Color32::from_rgb(0xA6, 0xBE, 0xB5);
-        let bot_c = Color32::from_rgb(0xE8, 0xD2, 0xBF);
-        let mid_y = rect.top() + rect.height() * 0.5;
+    if !p.is_dark {
+        // Refined iOS/macOS cool-slate vertical gradient (#EEF2F6 -> #E8EEF5 -> #E2E8F0)
+        let top_c = Color32::from_rgb(0xEE, 0xF2, 0xF6);
+        let mid_c = Color32::from_rgb(0xE8, 0xEE, 0xF5);
+        let bot_c = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+        let mid_y = rect.top() + rect.height() * 0.52;
         let mut grad = Mesh::default();
         grad.colored_vertex(rect.left_top(), top_c);
         grad.colored_vertex(rect.right_top(), top_c);
@@ -121,15 +106,45 @@ fn draw_immersive_background(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, rect: R
         grad.add_triangle(2, 3, 4);
         grad.add_triangle(3, 5, 4);
         painter.add(Shape::mesh(grad));
-    }
 
-    // Soft surface veil so wallpaper harmonizes with foreground glass cards
-    let veil = if p.is_dark {
-        Color32::from_rgba_unmultiplied(0x11, 0x13, 0x18, 145)
+        // Ultra-soft ambient cool-blue & ice-slate shimmer orbs so frosted glass cards visibly float
+        let orb1 = Pos2::new(rect.left() + rect.width() * 0.22, rect.top() + rect.height() * 0.24);
+        let orb2 = Pos2::new(rect.left() + rect.width() * 0.80, rect.top() + rect.height() * 0.54);
+        for (c, base_r, col) in [
+            (orb1, rect.width() * 0.42, Color32::from_rgb(0x3B, 0x82, 0xF6)),
+            (orb2, rect.width() * 0.38, Color32::from_rgb(0x0E, 0xA5, 0xE9)),
+        ] {
+            for (scale, alpha) in [(1.0_f32, 7u8), (0.68, 10u8), (0.40, 11u8)] {
+                painter.circle_filled(
+                    c,
+                    base_r * scale,
+                    Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), alpha),
+                );
+            }
+        }
     } else {
-        Color32::from_rgba_unmultiplied(0xF4, 0xF7, 0xFC, 108)
-    };
-    painter.rect_filled(rect, CornerRadius::ZERO, veil);
+        // Dark Mode preserved untouched
+        if let Some(wp) = &app.wallpaper_texture {
+            let ts = wp.size_vec2();
+            if ts.x > 1.0 && ts.y > 1.0 {
+                let scale = (rect.width() / ts.x).max(rect.height() / ts.y);
+                let draw_w = ts.x * scale;
+                let draw_h = ts.y * scale;
+                let uv_w = (rect.width() / draw_w).clamp(0.0, 1.0);
+                let uv_h = (rect.height() / draw_h).clamp(0.0, 1.0);
+                let uv = Rect::from_min_max(
+                    Pos2::new((1.0 - uv_w) * 0.5, (1.0 - uv_h) * 0.5),
+                    Pos2::new(1.0 - (1.0 - uv_w) * 0.5, 1.0 - (1.0 - uv_h) * 0.5),
+                );
+                painter.image(wp.id(), rect, uv, Color32::WHITE);
+            }
+        }
+        painter.rect_filled(
+            rect,
+            CornerRadius::ZERO,
+            Color32::from_rgba_unmultiplied(0x11, 0x13, 0x18, 145),
+        );
+    }
 
     // Only draw the central stage when Deck is visible and the bottom drawer isn't covering it
     let is_wide = rect.width() >= 680.0;
@@ -343,14 +358,21 @@ fn draw_virtual_display_stage(
     let card_bg = if p.is_dark {
         Color32::from_rgba_unmultiplied(0x1D, 0x21, 0x2B, 232)
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 234)
+        // Frosted glass white rgba(255,255,255,0.74) over cool-slate gradient
+        Color32::from_rgba_unmultiplied(255, 255, 255, 190)
     };
     let card_stroke = if p.is_dark {
         Color32::from_rgba_unmultiplied(255, 255, 255, 28)
     } else {
-        Color32::from_rgba_unmultiplied(25, 36, 58, 22)
+        // Crisp inner glass highlight stroke rgba(255,255,255,0.88)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 224)
     };
-    let shadow_col = Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 64 } else { 24 });
+    let shadow_outer =
+        Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 58 } else { 11 });
+    let shadow_inner =
+        Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 72 } else { 17 });
+    let coral_stroke = Color32::from_rgba_unmultiplied(220, 38, 38, if p.is_dark { 90 } else { 62 });
+    let coral_hover = Color32::from_rgba_unmultiplied(239, 68, 68, if p.is_dark { 190 } else { 52 });
 
     let mut close_key: Option<String> = None;
     let mut close_all_vd = false;
@@ -364,9 +386,14 @@ fn draw_virtual_display_stage(
 
         let painter = ui.painter();
         painter.rect_filled(
-            card_r.translate(Vec2::new(0.0, 4.0)),
+            card_r.translate(Vec2::new(0.0, 8.0)).expand(2.0),
+            CornerRadius::same(28),
+            shadow_outer,
+        );
+        painter.rect_filled(
+            card_r.translate(Vec2::new(0.0, 3.0)),
             CornerRadius::same(26),
-            shadow_col,
+            shadow_inner,
         );
         painter.rect(
             card_r,
@@ -378,7 +405,6 @@ fn draw_virtual_display_stage(
 
         // Vector multi-window Virtual Desktop graphic at top half
         let art_c = Pos2::new(card_r.center().x, card_r.top() + 74.0);
-        // Soft circular tonal aura
         painter.circle_filled(art_c, 48.0, p.accent_soft);
 
         // Back floating window (left-tilted)
@@ -422,7 +448,7 @@ fn draw_virtual_display_stage(
         painter.rect_filled(
             front_win.translate(Vec2::new(0.0, 3.0)),
             CornerRadius::same(13),
-            Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 80 } else { 32 }),
+            Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 80 } else { 26 }),
         );
         painter.rect(
             front_win,
@@ -435,7 +461,6 @@ fn draw_virtual_display_stage(
             Stroke::new(1.4_f32, p.accent),
             StrokeKind::Inside,
         );
-        // Top accent bar inside front window
         painter.rect_filled(
             Rect::from_min_size(
                 Pos2::new(front_win.left() + 10.0, front_win.top() + 10.0),
@@ -444,7 +469,6 @@ fn draw_virtual_display_stage(
             CornerRadius::same(3),
             p.accent,
         );
-        // Center Cast icon inside front window
         draw_icon(
             painter,
             Rect::from_center_size(
@@ -505,8 +529,10 @@ fn draw_virtual_display_stage(
             let cresp = ui.interact(cr, ui.id().with(("vd_empty_chip", idx)), Sense::click());
             let cbg = if cresp.hovered() {
                 p.accent_soft
-            } else {
+            } else if p.is_dark {
                 p.surface_subtle
+            } else {
+                Color32::from_rgba_unmultiplied(15, 23, 42, 13)
             };
             ui.painter().rect_filled(cr, CornerRadius::same(15), cbg);
             draw_icon(
@@ -530,27 +556,32 @@ fn draw_virtual_display_stage(
             }
         }
     } else if vd_sessions.len() == 1 {
-        // CASE 1: Single active VD program -> Spacious Hero Running Window Card
+        // CASE 1: Single active VD program -> Spacious Frosted Glass Hero Card with Radial Icon Glow
         let (key, label, pkg) = &vd_sessions[0];
-        let card_w = stage.width().min(276.0);
-        let card_h = stage.height().min(276.0);
+        let card_w = stage.width().min(282.0);
+        let card_h = stage.height().min(282.0);
         let card_r = Rect::from_center_size(stage.center(), Vec2::new(card_w, card_h));
 
         let painter = ui.painter();
         painter.rect_filled(
-            card_r.translate(Vec2::new(0.0, 5.0)),
+            card_r.translate(Vec2::new(0.0, 8.0)).expand(2.0),
             CornerRadius::same(28),
-            shadow_col,
+            shadow_outer,
+        );
+        painter.rect_filled(
+            card_r.translate(Vec2::new(0.0, 3.0)),
+            CornerRadius::same(26),
+            shadow_inner,
         );
         painter.rect(
             card_r,
-            CornerRadius::same(28),
+            CornerRadius::same(26),
             card_bg,
-            Stroke::new(1.2_f32, p.accent_border),
+            Stroke::new(1.0_f32, card_stroke),
             StrokeKind::Inside,
         );
 
-        // Top live pill + resolution badge
+        // Top live pill + refined cool-slate resolution micro-badge
         let live_pill = Rect::from_min_size(
             Pos2::new(card_r.left() + 16.0, card_r.top() + 15.0),
             Vec2::new(86.0, 24.0),
@@ -586,19 +617,36 @@ fn draw_virtual_display_stage(
             Pos2::new(card_r.right() - 94.0, card_r.top() + 15.0),
             Vec2::new(78.0, 24.0),
         );
-        painter.rect_filled(res_pill, CornerRadius::same(12), p.surface_subtle);
+        painter.rect(
+            res_pill,
+            CornerRadius::same(12),
+            if p.is_dark {
+                p.surface_subtle
+            } else {
+                Color32::from_rgba_unmultiplied(15, 23, 42, 13)
+            },
+            Stroke::new(
+                1.0_f32,
+                if p.is_dark {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+                } else {
+                    Color32::from_rgba_unmultiplied(15, 23, 42, 16)
+                },
+            ),
+            StrokeKind::Inside,
+        );
         painter.text(
             res_pill.center(),
             Align2::CENTER_CENTER,
             &res_txt,
-            FontId::proportional(11.0),
+            FontId::monospace(10.5),
             p.text_secondary,
         );
 
-        // Large centered rounded app icon (76x76)
+        // Large centered rounded app icon (76x76) cradled by subtle radial glow
         let icon_sz = (card_h * 0.28).clamp(58.0, 78.0);
         let icon_r = Rect::from_center_size(
-            Pos2::new(card_r.center().x, card_r.top() + 52.0 + icon_sz * 0.5),
+            Pos2::new(card_r.center().x, card_r.top() + 54.0 + icon_sz * 0.5),
             Vec2::splat(icon_sz),
         );
         draw_vd_session_icon(ui, icon_r, pkg.as_deref(), label, app, p);
@@ -630,18 +678,28 @@ fn draw_virtual_display_stage(
             p.text_secondary,
         );
 
-        // Bottom M3 Tonal Close Window button
+        // Bottom Refined Coral-Red Frosted Close Window button
         let btn_r = Rect::from_center_size(
             Pos2::new(card_r.center().x, card_r.bottom() - 28.0),
             Vec2::new(146.0, 34.0),
         );
         let bresp = ui.interact(btn_r, ui.id().with(("vd_hero_close", key)), Sense::click());
-        let (bbg, bfg) = if bresp.hovered() {
-            (p.danger, Color32::WHITE)
+        let (bbg, bfg, bbd) = if bresp.hovered() {
+            if p.is_dark {
+                (p.danger, Color32::WHITE, p.danger)
+            } else {
+                (coral_hover, p.danger_hover, Color32::from_rgba_unmultiplied(220, 38, 38, 110))
+            }
         } else {
-            (p.danger_soft, p.danger)
+            (p.danger_soft, p.danger, coral_stroke)
         };
-        ui.painter().rect_filled(btn_r, CornerRadius::same(17), bbg);
+        ui.painter().rect(
+            btn_r,
+            CornerRadius::same(17),
+            bbg,
+            Stroke::new(1.0_f32, bbd),
+            StrokeKind::Inside,
+        );
         draw_icon(
             ui.painter(),
             Rect::from_center_size(Pos2::new(btn_r.center().x - 36.0, btn_r.center().y), Vec2::splat(13.0)),
@@ -662,18 +720,24 @@ fn draw_virtual_display_stage(
             close_key = Some(key.clone());
         }
     } else {
-        // CASE 2+: Multiple active VD apps -> Space-Optimal Adaptive Grid!
+        // CASE 2+: Multiple active VD apps -> Space-Optimal Frosted Glass Adaptive Grid!
         let header_h = 28.0_f32;
         let header_r = Rect::from_min_size(stage.min, Vec2::new(stage.width(), header_h));
 
-        // Compact floating glass header pill ("虚拟桌面 · N 个程序" + "全部关闭")
+        // Floating glass header pill ("虚拟桌面 · N 个运行中" + Coral-Red "全部关闭")
         let count_txt = if lang.is_en() {
             format!("Virtual Desktop · {} running", vd_sessions.len())
         } else {
             format!("虚拟桌面 · {} 个运行中", vd_sessions.len())
         };
         let badge_r = Rect::from_min_size(header_r.min, Vec2::new(166.0, 24.0));
-        ui.painter().rect_filled(badge_r, CornerRadius::same(12), card_bg);
+        ui.painter().rect(
+            badge_r,
+            CornerRadius::same(12),
+            card_bg,
+            Stroke::new(1.0_f32, card_stroke),
+            StrokeKind::Inside,
+        );
         ui.painter().circle_filled(
             Pos2::new(badge_r.left() + 12.0, badge_r.center().y),
             4.0,
@@ -692,17 +756,28 @@ fn draw_virtual_display_stage(
             Vec2::new(78.0, 24.0),
         );
         let clr_resp = ui.interact(clr_r, ui.id().with("vd_close_all_btn"), Sense::click());
-        ui.painter().rect_filled(
+        let (c_fill, c_ink, c_bd) = if clr_resp.hovered() {
+            if p.is_dark {
+                (p.danger, Color32::WHITE, p.danger)
+            } else {
+                (coral_hover, p.danger_hover, Color32::from_rgba_unmultiplied(220, 38, 38, 110))
+            }
+        } else {
+            (p.danger_soft, p.danger, coral_stroke)
+        };
+        ui.painter().rect(
             clr_r,
             CornerRadius::same(12),
-            if clr_resp.hovered() { p.danger } else { p.danger_soft },
+            c_fill,
+            Stroke::new(1.0_f32, c_bd),
+            StrokeKind::Inside,
         );
         ui.painter().text(
             clr_r.center(),
             Align2::CENTER_CENTER,
             t(lang, "全部关闭", "Close All"),
             FontId::proportional(11.5),
-            if clr_resp.hovered() { Color32::WHITE } else { p.danger },
+            c_ink,
         );
         if clr_resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -729,7 +804,6 @@ fn draw_virtual_display_stage(
             } else {
                 cols
             };
-            // Expand/center last incomplete row cleanly for optimal space usage
             let (tile_x, tile_w) = if items_in_row < cols {
                 let expanded_w = ((grid_r.width() - gap * (items_in_row.saturating_sub(1) as f32))
                     / items_in_row as f32)
@@ -744,10 +818,16 @@ fn draw_virtual_display_stage(
             let tile_y = grid_r.top() + row as f32 * (cell_h + gap);
             let tile_r = Rect::from_min_size(Pos2::new(tile_x, tile_y), Vec2::new(tile_w, cell_h));
 
+            // Layered soft ambient elevation shadow + frosted glass card with inner white highlight
             ui.painter().rect_filled(
-                tile_r.translate(Vec2::new(0.0, 3.0)),
+                tile_r.translate(Vec2::new(0.0, 7.0)).expand(1.5),
+                CornerRadius::same(22),
+                shadow_outer,
+            );
+            ui.painter().rect_filled(
+                tile_r.translate(Vec2::new(0.0, 2.5)),
                 CornerRadius::same(20),
-                shadow_col,
+                shadow_inner,
             );
             ui.painter().rect(
                 tile_r,
@@ -774,9 +854,11 @@ fn draw_virtual_display_stage(
                 x_r.center(),
                 10.0,
                 if x_resp.hovered() {
-                    p.danger
-                } else {
+                    p.danger_soft
+                } else if p.is_dark {
                     p.surface_subtle
+                } else {
+                    Color32::from_rgba_unmultiplied(15, 23, 42, 13)
                 },
             );
             draw_icon(
@@ -784,7 +866,7 @@ fn draw_virtual_display_stage(
                 Rect::from_center_size(x_r.center(), Vec2::splat(10.0)),
                 Icon::Close,
                 if x_resp.hovered() {
-                    Color32::WHITE
+                    p.danger
                 } else {
                     p.text_secondary
                 },
@@ -796,10 +878,10 @@ fn draw_virtual_display_stage(
                 close_key = Some(key.clone());
             }
 
-            // Adaptive app icon sized proportionally to available tile area
+            // Adaptive app icon cradled by soft radial glow
             let icon_sz = (tile_w.min(cell_h) * 0.42).clamp(32.0, 60.0);
-            let show_res = cell_h >= 148.0;
-            let icon_y = tile_r.center().y - if show_res { 18.0 } else { 10.0 };
+            let show_res = cell_h >= 134.0;
+            let icon_y = tile_r.center().y - if show_res { 20.0 } else { 10.0 };
             let icon_r = Rect::from_center_size(
                 Pos2::new(tile_r.center().x, icon_y),
                 Vec2::splat(icon_sz),
@@ -821,6 +903,7 @@ fn draw_virtual_display_stage(
                 p.text_primary,
             );
 
+            // Refined cool-gray resolution micro-pill badge
             if show_res {
                 let (dw, dh) = pkg
                     .as_ref()
@@ -830,12 +913,36 @@ fn draw_virtual_display_stage(
                         app.config.virtual_display.default_width,
                         app.config.virtual_display.default_height,
                     ));
+                let res_s = format!("{}×{}", dw, dh);
+                let badge_w = (res_s.len() as f32 * 6.4 + 14.0).clamp(58.0, tile_w - 18.0);
+                let res_r = Rect::from_center_size(
+                    Pos2::new(tile_r.center().x, icon_r.bottom() + 33.0),
+                    Vec2::new(badge_w, 19.0),
+                );
+                ui.painter().rect(
+                    res_r,
+                    CornerRadius::same(9),
+                    if p.is_dark {
+                        p.surface_subtle
+                    } else {
+                        Color32::from_rgba_unmultiplied(15, 23, 42, 13)
+                    },
+                    Stroke::new(
+                        1.0_f32,
+                        if p.is_dark {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+                        } else {
+                            Color32::from_rgba_unmultiplied(15, 23, 42, 15)
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
                 ui.painter().text(
-                    Pos2::new(tile_r.center().x, icon_r.bottom() + 31.0),
+                    res_r.center(),
                     Align2::CENTER_CENTER,
-                    format!("{}×{}", dw, dh),
-                    FontId::proportional(10.5),
-                    p.text_muted,
+                    &res_s,
+                    FontId::monospace(10.0),
+                    p.text_secondary,
                 );
             }
         }
@@ -850,14 +957,12 @@ fn draw_virtual_display_stage(
         }
     }
     if open_vd_settings {
-        app.open_settings();
-        app.settings_subpage = Some(1);
-        app.settings_direct_subpage = true;
-        app.settings_subpage_anim = 0.0;
+        app.open_settings_subpage(1, true);
     }
 }
 
-/// Renders a rounded Android app icon (or AndroidCast icon for bare VD) inside `icon_r`.
+/// Renders a rounded Android app icon (or AndroidCast icon for bare VD) inside `icon_r`
+/// cradled by a subtle radial glow so cards never look flat or dead-white.
 fn draw_vd_session_icon(
     ui: &egui::Ui,
     icon_r: Rect,
@@ -870,10 +975,27 @@ fn draw_vd_session_icon(
     let cr = CornerRadius::same(r_px);
     let painter = ui.painter();
 
+    // Soft concentric radial glow cradling the app icon inside the frosted card
+    let glow_tint = pkg
+        .map(deck::app_fallback_color)
+        .unwrap_or(p.accent);
+    let base_r = icon_r.width() * 0.88;
+    for (mul, alpha) in [
+        (1.0_f32, if p.is_dark { 16u8 } else { 14u8 }),
+        (0.76, if p.is_dark { 22u8 } else { 18u8 }),
+        (0.56, if p.is_dark { 26u8 } else { 22u8 }),
+    ] {
+        painter.circle_filled(
+            icon_r.center(),
+            base_r * mul,
+            Color32::from_rgba_unmultiplied(glow_tint.r(), glow_tint.g(), glow_tint.b(), alpha),
+        );
+    }
+
     painter.rect_filled(
-        icon_r.translate(Vec2::new(0.0, 2.5)),
+        icon_r.translate(Vec2::new(0.0, 3.0)),
         cr,
-        Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 75 } else { 28 }),
+        Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 75 } else { 24 }),
     );
 
     if let Some(pkg_name) = pkg {
@@ -921,7 +1043,7 @@ fn draw_vd_session_icon(
             if p.is_dark {
                 Color32::from_rgba_unmultiplied(255, 255, 255, 34)
             } else {
-                Color32::from_rgba_unmultiplied(15, 23, 42, 22)
+                Color32::from_rgba_unmultiplied(255, 255, 255, 210)
             },
         ),
         StrokeKind::Inside,
@@ -951,19 +1073,34 @@ fn draw_camera_preview_stage(
     let card_bg = if p.is_dark {
         Color32::from_rgba_unmultiplied(0x1D, 0x21, 0x2B, 234)
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 236)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 190)
     };
     let card_stroke = if p.is_dark {
         Color32::from_rgba_unmultiplied(255, 255, 255, 28)
     } else {
-        Color32::from_rgba_unmultiplied(25, 36, 58, 22)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 224)
+    };
+    let shadow_outer = if p.is_dark {
+        Color32::from_rgba_unmultiplied(0, 0, 0, 72)
+    } else {
+        Color32::from_rgba_unmultiplied(15, 23, 42, 16)
+    };
+    let shadow_inner = if p.is_dark {
+        Color32::from_rgba_unmultiplied(0, 0, 0, 38)
+    } else {
+        Color32::from_rgba_unmultiplied(15, 23, 42, 10)
     };
 
     let painter = ui.painter();
     painter.rect_filled(
-        card_r.translate(Vec2::new(0.0, 5.0)),
+        card_r.translate(Vec2::new(0.0, 8.0)).expand(2.0),
+        CornerRadius::same(28),
+        shadow_outer,
+    );
+    painter.rect_filled(
+        card_r.translate(Vec2::new(0.0, 3.0)),
         CornerRadius::same(26),
-        Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 64 } else { 26 }),
+        shadow_inner,
     );
     painter.rect(
         card_r,
@@ -983,16 +1120,23 @@ fn draw_camera_preview_stage(
     };
     let body_r = Rect::from_center_size(Pos2::new(card_r.center().x, lens_y), body_sz);
 
-    // Ambient tonal halo
-    painter.circle_filled(
-        body_r.center(),
-        if compact { 38.0 } else { 46.0 },
-        if p.is_dark {
-            Color32::from_rgba_unmultiplied(0x52, 0x2E, 0x91, 95)
-        } else {
-            Color32::from_rgb(0xEC, 0xE4, 0xFC)
-        },
-    );
+    // Ambient radial halo (cool tech blue glow in Light Mode, deep violet in Dark Mode)
+    let halo_r = if compact { 40.0 } else { 48.0 };
+    if p.is_dark {
+        painter.circle_filled(
+            body_r.center(),
+            halo_r,
+            Color32::from_rgba_unmultiplied(0x52, 0x2E, 0x91, 95),
+        );
+    } else {
+        for (mul, a) in [(1.12_f32, 12u8), (0.86, 18u8), (0.62, 24u8)] {
+            painter.circle_filled(
+                body_r.center(),
+                halo_r * mul,
+                Color32::from_rgba_unmultiplied(37, 99, 235, a),
+            );
+        }
+    }
     // Camera top viewfinder hump
     let hump_r = Rect::from_center_size(
         Pos2::new(body_r.center().x, body_r.top() - 2.0),
@@ -1286,17 +1430,14 @@ fn draw_camera_preview_stage(
                 app.save_config();
             }
             _ => {
-                app.open_settings();
-                app.settings_subpage = Some(4);
-                app.settings_direct_subpage = true;
-                app.settings_subpage_anim = 0.0;
+                app.open_settings_subpage(4, true);
             }
         }
     }
 }
 
-/// Top floating unified Material You capsule (图一):
-/// Single full-width white pill containing Left = green status dot + device name, Right = Android 17 battery pill.
+/// Top floating frosted glass capsule bar:
+/// Single full-width frosted pill containing Left = status dot + device name, Right = refined battery indicator.
 fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, p: &Palette) {
     let lang = app.config.language;
     let is_wide_deck = full.width() >= 680.0 && app.active_tab == ActiveTab::Deck && !app.settings_open;
@@ -1321,10 +1462,10 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
         )
     } else {
         (
-            Color32::from_rgba_unmultiplied(255, 255, 255, 248),
-            Color32::from_rgba_unmultiplied(0xF5, 0xF4, 0xFA, 252),
-            Color32::from_rgb(0x1B, 0x1B, 0x1F),
-            Color32::from_rgba_unmultiplied(27, 27, 31, 14),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 212),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 240),
+            Color32::from_rgb(0x0F, 0x17, 0x2A),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 238),
         )
     };
 
@@ -1362,12 +1503,17 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
         pill_bg
     };
 
-    // Soft elevation shadow underneath unified white capsule (图一)
+    // Soft layered elevation shadow underneath frosted glass capsule
     if !p.is_dark {
+        ui.painter().rect_filled(
+            bar_rect.translate(Vec2::new(0.0, 5.0)).expand(1.0),
+            CornerRadius::same(23),
+            Color32::from_rgba_unmultiplied(15, 23, 42, 13),
+        );
         ui.painter().rect_filled(
             bar_rect.translate(Vec2::new(0.0, 2.0)),
             CornerRadius::same(22),
-            Color32::from_rgba_unmultiplied(27, 27, 31, 14),
+            Color32::from_rgba_unmultiplied(15, 23, 42, 10),
         );
     }
     ui.painter().rect(
@@ -1378,25 +1524,26 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
         StrokeKind::Inside,
     );
 
-    // Left: Green status dot + Device name
+    // Left: Status dot + Device name (exact vertical centerline)
+    let cy = bar_rect.center().y;
     ui.painter().circle_filled(
-        Pos2::new(bar_rect.left() + 18.0, bar_rect.center().y),
+        Pos2::new(bar_rect.left() + 18.0, cy),
         4.5,
         dot_color,
     );
     ui.painter().text(
-        Pos2::new(bar_rect.left() + 31.0, bar_rect.center().y),
+        Pos2::new(bar_rect.left() + 31.0, cy),
         Align2::LEFT_CENTER,
         &dev_label,
         FontId::proportional(14.0),
         pill_ink,
     );
 
-    // Right: Android 17 horizontal battery pill inside the same unified capsule
+    // Right: Vertically centered battery indicator inside the unified frosted capsule
     if let Some(dev) = &selected {
         if let Some(lvl) = dev.battery_level {
-            let bat_w = if dev.is_charging { 56.0 } else { 48.0 };
-            let bat_center = Pos2::new(bar_rect.right() - 14.0 - bat_w * 0.5, bar_rect.center().y);
+            let bat_w = if dev.is_charging { 56.0 } else { 46.0 };
+            let bat_center = Pos2::new(bar_rect.right() - 14.0 - bat_w * 0.5, cy);
             draw_android17_battery(ui.painter(), bat_center, lvl, dev.is_charging, p.is_dark);
         }
     }
@@ -1413,57 +1560,129 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
     }
 }
 
-/// Android 17 horizontal capsule battery icon with crisp Light & Dark mode contrast (fixes 图三):
-/// - Light normal: dark fill `#1B1B1F` on `#C5C6D0` track, bold white text
-/// - Dark normal: bright fill `#E8EAED` on `#4A4D56` track, bold dark `#111318` text (never black-on-dark!)
-/// - Charging: `#34C759` green fill + bold dark text + lightning bolt
-/// - Low (<=20%): `#DC2626` red fill + bold white text
+/// Horizontal capsule battery indicator:
+/// - Light Mode: refined macOS/iOS-grade soft slate fine-border capsule + centered charcoal digits
+///   (eliminates harsh black-on-white split contrast and fixes vertical alignment).
+/// - Dark Mode: preserves high-contrast OLED pill (`#E8EAED` fill on `#4A4D56` track).
 fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, charging: bool, is_dark: bool) {
+    if !is_dark {
+        let body_x = if charging { center.x - 5.0 } else { center.x - 1.5 };
+        let body = Rect::from_center_size(Pos2::new(body_x, center.y), Vec2::new(40.0, 19.0));
+
+        let (track_bg, fill_col, border_col, txt_col) = if charging {
+            (
+                Color32::from_rgba_unmultiplied(16, 185, 129, 24),
+                Color32::from_rgba_unmultiplied(16, 185, 129, 68),
+                Color32::from_rgb(0x10, 0xB9, 0x81),
+                Color32::from_rgb(0x06, 0x5F, 0x46),
+            )
+        } else if level <= 20 {
+            (
+                Color32::from_rgba_unmultiplied(239, 68, 68, 22),
+                Color32::from_rgba_unmultiplied(239, 68, 68, 56),
+                Color32::from_rgb(0xEF, 0x44, 0x44),
+                Color32::from_rgb(0xB9, 0x1C, 0x1C),
+            )
+        } else {
+            (
+                Color32::from_rgba_unmultiplied(15, 23, 42, 10),
+                Color32::from_rgba_unmultiplied(148, 163, 184, 88),
+                Color32::from_rgb(0x94, 0xA3, 0xB8),
+                Color32::from_rgb(0x33, 0x41, 0x55),
+            )
+        };
+
+        // Subtle inner level bar inset by 1.5px inside the crisp hairline border
+        painter.rect_filled(body, CornerRadius::same(6), track_bg);
+        let inner = body.shrink(1.5);
+        let fill_w = (inner.width() * (level.min(100) as f32 / 100.0)).max(5.0);
+        let fill_rect = Rect::from_min_size(inner.min, Vec2::new(fill_w, inner.height()));
+        let right_r = if level >= 95 { 4 } else { 1 };
+        painter.rect_filled(
+            fill_rect,
+            CornerRadius {
+                nw: 4,
+                sw: 4,
+                ne: right_r,
+                se: right_r,
+            },
+            fill_col,
+        );
+        painter.rect_stroke(
+            body,
+            CornerRadius::same(6),
+            Stroke::new(1.15_f32, border_col),
+            StrokeKind::Inside,
+        );
+
+        // Battery terminal cap or subtle emerald charging bolt, strictly centered on center.y
+        if charging {
+            let bx = body.right() + 5.5;
+            let by = center.y;
+            let pts = [
+                Pos2::new(bx + 1.0, by - 6.0),
+                Pos2::new(bx - 3.6, by + 0.6),
+                Pos2::new(bx - 0.2, by + 0.6),
+                Pos2::new(bx - 1.1, by + 6.0),
+                Pos2::new(bx + 3.6, by - 0.6),
+                Pos2::new(bx + 0.2, by - 0.6),
+            ];
+            painter.add(Shape::convex_polygon(
+                pts.to_vec(),
+                Color32::from_rgb(0x10, 0xB9, 0x81),
+                Stroke::NONE,
+            ));
+        } else {
+            let cap = Rect::from_min_size(
+                Pos2::new(body.right() + 1.8, center.y - 3.5),
+                Vec2::new(2.2, 7.0),
+            );
+            painter.rect_filled(cap, CornerRadius::same(1), border_col);
+        }
+
+        let label = format!("{}", level);
+        painter.text(
+            Pos2::new(body.center().x, body.center().y + 0.3),
+            Align2::CENTER_CENTER,
+            &label,
+            FontId::monospace(11.5),
+            txt_col,
+        );
+        return;
+    }
+
+    // Dark Mode battery (preserved high-contrast OLED pill)
     let body_x = if charging { center.x - 5.0 } else { center.x - 1.5 };
     let body = Rect::from_center_size(Pos2::new(body_x, center.y), Vec2::new(42.0, 20.0));
 
     let track_bg = if charging {
-        if is_dark {
-            Color32::from_rgb(0x2A, 0x4A, 0x34)
-        } else {
-            Color32::from_rgb(0xB8, 0xE6, 0xC6)
-        }
-    } else if is_dark {
-        Color32::from_rgb(0x4A, 0x4D, 0x56)
+        Color32::from_rgb(0x2A, 0x4A, 0x34)
     } else {
-        Color32::from_rgb(0xD5, 0xD8, 0xE2)
+        Color32::from_rgb(0x4A, 0x4D, 0x56)
     };
 
-    // Rounded capsule track
     painter.rect_filled(body, CornerRadius::same(6), track_bg);
 
     let (fill_color, text_on_fill, text_on_track) = if charging {
         (
             Color32::from_rgb(0x34, 0xC7, 0x59),
             Color32::from_rgb(0x0E, 0x1A, 0x12),
-            if is_dark { Color32::from_rgb(0xE8, 0xEA, 0xED) } else { Color32::from_rgb(0x0E, 0x1A, 0x12) },
+            Color32::from_rgb(0xE8, 0xEA, 0xED),
         )
     } else if level <= 20 {
         (
             Color32::from_rgb(0xDC, 0x26, 0x26),
             Color32::WHITE,
-            if is_dark { Color32::WHITE } else { Color32::from_rgb(0x93, 0x00, 0x0A) },
+            Color32::WHITE,
         )
-    } else if is_dark {
+    } else {
         (
             Color32::from_rgb(0xE8, 0xEA, 0xED),
             Color32::from_rgb(0x11, 0x13, 0x18),
             Color32::from_rgb(0xE8, 0xEA, 0xED),
         )
-    } else {
-        (
-            Color32::from_rgb(0x1B, 0x1B, 0x1F),
-            Color32::WHITE,
-            Color32::from_rgb(0x1B, 0x1B, 0x1F),
-        )
     };
 
-    // Rounded left corners + straight vertical cut on right (rounded right only when >= 96%)
     let fill_w = (body.width() * (level.min(100) as f32 / 100.0)).max(8.0);
     let fill_rect = Rect::from_min_size(body.min, Vec2::new(fill_w, body.height()));
     let right_r = if level >= 96 { 6 } else { 0 };
@@ -1479,7 +1698,6 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
     );
 
     if charging {
-        // External white lightning bolt with crisp dark outline on the right
         let bx = body.right() + 5.5;
         let by = center.y;
         let pts = [
@@ -1496,11 +1714,7 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
             Stroke::new(1.4_f32, Color32::from_rgb(0x11, 0x13, 0x18)),
         ));
     } else {
-        let cap_col = if is_dark {
-            Color32::from_rgb(0xB0, 0xB4, 0xBE)
-        } else {
-            Color32::from_rgb(0x5C, 0x5F, 0x66)
-        };
+        let cap_col = Color32::from_rgb(0xB0, 0xB4, 0xBE);
         let cap = Rect::from_min_size(
             Pos2::new(body.right() + 2.0, center.y - 4.0),
             Vec2::new(2.5, 8.0),
@@ -1508,7 +1722,6 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
         painter.rect_filled(cap, CornerRadius::same(1), cap_col);
     }
 
-    // Crisp split-clipped percentage text so every digit has maximum contrast on both filled & unfilled sides
     let label = format!("{}", level);
     let font = FontId::proportional(12.5);
     painter.with_clip_rect(fill_rect).text(
@@ -1533,40 +1746,127 @@ fn draw_android17_battery(painter: &egui::Painter, center: Pos2, level: u8, char
     }
 }
 
-fn draw_drop_overlay(app: &ScrcpyDeskApp, ui: &egui::Ui, full: Rect, p: &Palette) {
+/// Top-most frosted glass drag-and-drop upload overlay (Order::Tooltip so it works above Deck & Files!).
+fn render_drop_overlay_layer(app: &ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     let lang = app.config.language;
-    let overlay = full.shrink(14.0);
-    ui.painter().rect_filled(
-        full,
-        CornerRadius::ZERO,
-        Color32::from_rgba_unmultiplied(12, 14, 18, 195),
-    );
-    ui.painter().rect(
-        overlay,
-        CornerRadius::same(22),
-        p.accent_soft,
-        Stroke::new(2.0_f32, p.accent),
-        StrokeKind::Inside,
-    );
+    let full = ctx.screen_rect();
     let target = if app.active_tab == ActiveTab::Files {
         app.fm_current_dir.as_str()
     } else {
         app.config.push_target_dir.as_str()
     };
-    ui.painter().text(
-        Pos2::new(overlay.center().x, overlay.center().y - 12.0),
-        Align2::CENTER_CENTER,
-        format!("{} {}", t(lang, "松开上传到", "Drop to upload to"), target),
-        FontId::proportional(16.0),
-        p.text_primary,
-    );
-    ui.painter().text(
-        Pos2::new(overlay.center().x, overlay.center().y + 16.0),
-        Align2::CENTER_CENTER,
-        t(lang, ".apk 文件将自动安装到手机", ".apk files will auto-install to device"),
-        FontId::proportional(12.5),
-        p.success,
-    );
+
+    egui::Area::new(egui::Id::new("drop_upload_overlay_v9"))
+        .order(Order::Tooltip)
+        .fixed_pos(full.min)
+        .interactable(false)
+        .show(ctx, |ui| {
+            ui.set_min_size(full.size());
+            let painter = ui.painter();
+
+            // Soft atmospheric frost scrim
+            painter.rect_filled(
+                full,
+                CornerRadius::ZERO,
+                if p.is_dark {
+                    Color32::from_rgba_unmultiplied(10, 14, 22, 188)
+                } else {
+                    Color32::from_rgba_unmultiplied(238, 242, 246, 205)
+                },
+            );
+
+            // Outer dashed-feel rounded drop target border
+            let outer = full.shrink(14.0);
+            painter.rect(
+                outer,
+                CornerRadius::same(24),
+                if p.is_dark {
+                    Color32::from_rgba_unmultiplied(37, 99, 235, 22)
+                } else {
+                    Color32::from_rgba_unmultiplied(37, 99, 235, 16)
+                },
+                Stroke::new(2.0_f32, p.accent),
+                StrokeKind::Inside,
+            );
+
+            // Centered frosted glass floating card
+            let card_w = (full.width() - 56.0).clamp(240.0, 340.0);
+            let card_h = 158.0_f32;
+            let card_r = Rect::from_center_size(full.center(), Vec2::new(card_w, card_h));
+            painter.rect_filled(
+                card_r.translate(Vec2::new(0.0, 8.0)).expand(2.0),
+                CornerRadius::same(24),
+                Color32::from_rgba_unmultiplied(15, 23, 42, if p.is_dark { 80 } else { 22 }),
+            );
+            painter.rect(
+                card_r,
+                CornerRadius::same(22),
+                if p.is_dark {
+                    Color32::from_rgba_unmultiplied(0x1E, 0x22, 0x2E, 242)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 238)
+                },
+                Stroke::new(
+                    1.0_f32,
+                    if p.is_dark {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 32)
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 250)
+                    },
+                ),
+                StrokeKind::Inside,
+            );
+
+            // Upload icon badge
+            let ic_c = Pos2::new(card_r.center().x, card_r.top() + 42.0);
+            painter.circle_filled(ic_c, 22.0, p.accent_soft);
+            draw_icon(
+                painter,
+                Rect::from_center_size(ic_c, Vec2::splat(22.0)),
+                Icon::Upload,
+                p.accent,
+            );
+
+            painter.text(
+                Pos2::new(card_r.center().x, card_r.top() + 84.0),
+                Align2::CENTER_CENTER,
+                t(lang, "松开以上传至当前目录", "Drop to upload to current folder"),
+                FontId::proportional(15.5),
+                p.text_primary,
+            );
+
+            // Target directory pill
+            let short_target = target
+                .strip_prefix("/sdcard/")
+                .map(|r| format!("内部存储 › {}", r.replace('/', " › ")))
+                .unwrap_or_else(|| {
+                    if target == "/sdcard" {
+                        t(lang, "内部存储", "Internal Storage").to_string()
+                    } else {
+                        target.to_string()
+                    }
+                });
+            let pill_r = Rect::from_center_size(
+                Pos2::new(card_r.center().x, card_r.top() + 112.0),
+                Vec2::new((card_w - 36.0).max(140.0), 22.0),
+            );
+            painter.rect_filled(pill_r, CornerRadius::same(11), p.surface_subtle);
+            painter.text(
+                pill_r.center(),
+                Align2::CENTER_CENTER,
+                &short_target,
+                FontId::monospace(11.0),
+                p.text_secondary,
+            );
+
+            painter.text(
+                Pos2::new(card_r.center().x, card_r.bottom() - 16.0),
+                Align2::CENTER_CENTER,
+                t(lang, ".apk 文件将自动安装到手机", ".apk files will auto-install to device"),
+                FontId::proportional(11.5),
+                p.success,
+            );
+        });
 }
 
 fn render_device_dropdown(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
@@ -1958,7 +2258,7 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
         let bubble_bg = if p.is_dark {
             Color32::from_rgb(0x28, 0x2C, 0x36)
         } else {
-            Color32::from_rgb(0xEC, 0xEF, 0xF7)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 246)
         };
 
         let area_resp = egui::Area::new(egui::Id::new("app_icon_ctx_menu_v7"))
@@ -1973,10 +2273,10 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                         if p.is_dark {
                             Color32::from_rgba_unmultiplied(255, 255, 255, 22)
                         } else {
-                            Color32::from_rgba_unmultiplied(26, 28, 32, 18)
+                            Color32::from_rgba_unmultiplied(15, 23, 42, 20)
                         },
                     ))
-                    .corner_radius(CornerRadius::same(24))
+                    .corner_radius(CornerRadius::same(22))
                     .shadow(p.toast_shadow)
                     .inner_margin(Margin::symmetric(6, 8))
                     .show(ui, |ui| {
@@ -2219,12 +2519,12 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
         let bubble_bg = if p.is_dark {
             Color32::from_rgb(0x28, 0x2C, 0x36)
         } else {
-            Color32::from_rgb(0xEC, 0xEF, 0xF7)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 246)
         };
         let border_col = if p.is_dark {
             Color32::from_rgba_unmultiplied(255, 255, 255, 22)
         } else {
-            Color32::from_rgba_unmultiplied(26, 28, 32, 18)
+            Color32::from_rgba_unmultiplied(15, 23, 42, 20)
         };
 
         let area_resp = egui::Area::new(egui::Id::new("file_ctx_menu_v7"))
@@ -2235,7 +2535,7 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                 let frame_resp = Frame::new()
                     .fill(bubble_bg)
                     .stroke(Stroke::new(1.0_f32, border_col))
-                    .corner_radius(CornerRadius::same(24))
+                    .corner_radius(CornerRadius::same(22))
                     .shadow(p.toast_shadow)
                     .inner_margin(Margin::symmetric(6, 8))
                     .show(ui, |ui| {
@@ -2287,7 +2587,7 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                                     _ if p.is_dark => {
                                         Color32::from_rgba_unmultiplied(255, 255, 255, 18)
                                     }
-                                    _ => Color32::from_rgba_unmultiplied(11, 87, 208, 20),
+                                    _ => Color32::from_rgba_unmultiplied(37, 99, 235, 18),
                                 };
                                 ui.painter()
                                     .rect_filled(r, CornerRadius::same(14), hov_bg);
@@ -2333,8 +2633,11 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                                         app.fm_renaming = Some((entry.clone(), entry.name.clone()));
                                     }
                                     FileMenuAction::MultiSelect => {
-                                        app.fm_multi_select = true;
                                         app.fm_selected_paths.insert(entry.full_path.clone());
+                                        app.fm_multi_select = !app.fm_selected_paths.is_empty();
+                                        app.fm_selected_path = Some(entry.full_path.clone());
+                                        app.fm_anchor_path = Some(entry.full_path.clone());
+                                        app.fm_focused_path = Some(entry.full_path.clone());
                                     }
                                     FileMenuAction::Delete => {
                                         app.delete_remote_entry(&entry);

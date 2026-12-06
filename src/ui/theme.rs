@@ -68,53 +68,53 @@ impl Palette {
         }
     }
 
-    /// Google Pixel 9 Lavender Indigo Day Mode Palette (丁香紫雾: #EFEBF5 canvas, #FFFFFF cards, #5B4BD6 primary)
+    /// Modern iOS/macOS Frosted Cool-Slate & Tech Blue Light Palette (#F4F6F9 canvas, #FFFFFF frosted glass, #2563EB primary)
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            canvas: Color32::from_rgb(0xEF, 0xEB, 0xF5),           // Pixel 9 warm lavender-gray canvas
-            header: Color32::from_rgb(0xFF, 0xFF, 0xFF),           // surfaceContainerLowest
-            surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),          // pure crisp white cards
-            surface_subtle: Color32::from_rgb(0xE4, 0xDE, 0xF0),   // soft lavender tonal track
-            surface_elevated: Color32::from_rgb(0xDD, 0xD5, 0xEC), // surfaceContainer
-            surface_hover: Color32::from_rgb(0xD5, 0xCB, 0xE9),    // surfaceContainerHigh
+            canvas: Color32::from_rgb(0xF4, 0xF6, 0xF9),           // Crisp cool gray-white canvas
+            header: Color32::from_rgb(0xFF, 0xFF, 0xFF),           // Translucent frosted top bar base
+            surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),          // Crisp elevated glass surface
+            surface_subtle: Color32::from_rgb(0xEE, 0xF2, 0xF6),   // Cool slate recessed container
+            surface_elevated: Color32::from_rgb(0xE2, 0xE8, 0xF0), // Cool slate hairline/divider
+            surface_hover: Color32::from_rgb(0xE6, 0xEC, 0xF4),    // Clean slate hover tint
             input_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
 
-            border: Color32::from_rgb(0xD8, 0xD1, 0xE6),           // subtle lavender outlineVariant
-            border_strong: Color32::from_rgb(0x7C, 0x78, 0x8C),    // outline
+            border: Color32::from_rgb(0xDC, 0xE3, 0xEE),           // Crisp hairline border
+            border_strong: Color32::from_rgb(0x94, 0xA3, 0xB8),    // Slate 400 outline
 
-            text_primary: Color32::from_rgb(0x1C, 0x1B, 0x22),     // onSurface
-            text_secondary: Color32::from_rgb(0x58, 0x55, 0x66),   // onSurfaceVariant
-            text_muted: Color32::from_rgb(0x7C, 0x78, 0x8C),       // outline
+            text_primary: Color32::from_rgb(0x0F, 0x17, 0x2A),     // Deep Charcoal Slate 900
+            text_secondary: Color32::from_rgb(0x47, 0x55, 0x69),   // Slate 600
+            text_muted: Color32::from_rgb(0x64, 0x74, 0x8B),       // Slate 500
 
-            accent: Color32::from_rgb(0x5B, 0x4B, 0xD6),           // Pixel 9 Indigo-Violet primary
-            accent_hover: Color32::from_rgb(0x4B, 0x3B, 0xC4),
+            accent: Color32::from_rgb(0x25, 0x63, 0xEB),           // Clean Tech Blue 600
+            accent_hover: Color32::from_rgb(0x1D, 0x4E, 0xD8),     // Tech Blue 700
             accent_btn_ink: Color32::WHITE,
-            accent_soft: Color32::from_rgb(0xE3, 0xDD, 0xFB),      // primaryContainer
-            accent_border: Color32::from_rgb(0xA5, 0x99, 0xEC),
-            accent_text: Color32::from_rgb(0x29, 0x1A, 0x78),      // onPrimaryContainer
-            tertiary_soft: Color32::from_rgb(0xF6, 0xDF, 0xF2),    // tertiaryContainer
-            tertiary_text: Color32::from_rgb(0x4A, 0x1B, 0x43),    // onTertiaryContainer
+            accent_soft: Color32::from_rgba_unmultiplied(37, 99, 235, 28), // Soft translucent tech-blue tint
+            accent_border: Color32::from_rgb(0x93, 0xC5, 0xFD),    // Blue 300 highlight stroke
+            accent_text: Color32::from_rgb(0x1D, 0x4E, 0xD8),      // High-contrast Blue 700 text
+            tertiary_soft: Color32::from_rgb(0xE0, 0xF2, 0xFE),    // Sky 100
+            tertiary_text: Color32::from_rgb(0x03, 0x69, 0xA1),    // Sky 700
 
-            success: Color32::from_rgb(0x1E, 0x8E, 0x3E),
-            success_soft: Color32::from_rgb(0xC4, 0xEE, 0xD0),
-            warning: Color32::from_rgb(0x9A, 0x5B, 0x00),
-            warning_soft: Color32::from_rgb(0xFF, 0xE0, 0xB2),
-            danger: Color32::from_rgb(0xBA, 0x1A, 0x1A),           // error
-            danger_hover: Color32::from_rgb(0x93, 0x00, 0x0A),
-            danger_soft: Color32::from_rgb(0xFF, 0xDA, 0xD6),      // errorContainer
+            success: Color32::from_rgb(0x16, 0xA3, 0x4A),
+            success_soft: Color32::from_rgb(0xDC, 0xFC, 0xE7),
+            warning: Color32::from_rgb(0xB4, 0x53, 0x09),
+            warning_soft: Color32::from_rgb(0xFE, 0xF3, 0xC7),
+            danger: Color32::from_rgb(0xDC, 0x26, 0x26),           // High-contrast Red 600
+            danger_hover: Color32::from_rgb(0xB9, 0x1C, 0x1C),     // Red 700
+            danger_soft: Color32::from_rgba_unmultiplied(239, 68, 68, 31), // Refined coral-red frost rgba(239,68,68,0.12)
 
             card_shadow: Shadow {
-                offset: [0, 2],
-                blur: 10,
-                spread: 0,
-                color: Color32::from_rgba_unmultiplied(41, 26, 120, 10),
-            },
-            toast_shadow: Shadow {
                 offset: [0, 8],
                 blur: 24,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(41, 26, 120, 22),
+                color: Color32::from_rgba_unmultiplied(15, 23, 42, 16), // 0 8px 24px rgba(15,23,42,0.06)
+            },
+            toast_shadow: Shadow {
+                offset: [0, 10],
+                blur: 28,
+                spread: 0,
+                color: Color32::from_rgba_unmultiplied(15, 23, 42, 26),
             },
         }
     }

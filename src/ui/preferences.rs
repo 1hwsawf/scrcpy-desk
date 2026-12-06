@@ -2,8 +2,9 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Frame, Margin, Order, Pos2, Rect, RichText,
     Sense, Stroke, StrokeKind, Ui, Vec2,
 };
+use eframe::emath::TSTransform;
 
-use crate::app::{LogLevel, ScrcpyDeskApp, GITHUB_REPO_URL};
+use crate::app::{cubic_bezier_spring, LogLevel, ScrcpyDeskApp, GITHUB_REPO_URL};
 use crate::config::{CloseAction, LaunchMode, ThemeMode};
 use crate::i18n::{t, Language};
 use crate::paths;
@@ -15,20 +16,32 @@ use crate::ui::widgets::{
     studio_button, studio_slider, studio_slider_stepped, studio_toggle, ButtonVariant,
 };
 
-/// Full-window native Android `投屏设置` (Desk Settings) — matching 图二 & 图四.
-/// Smooth Shared-Axis X transitions between Root ↔ Subpage and smooth Activity open/close.
+/// Evaluates a staggered entrance progress (0.0 -> 1.0) using `cubic-bezier(0.22, 1, 0.36, 1)`
+/// with 30ms step per item (max cumulative delay 150ms).
+fn eval_stagger(started: std::time::Instant, index: usize) -> f32 {
+    let delay = ((index as f32) * 0.030).min(0.150);
+    let elapsed = (started.elapsed().as_secs_f32() - delay).max(0.0);
+    cubic_bezier_spring((elapsed / 0.24).clamp(0.0, 1.0))
+}
+
+/// Full-window native iOS/Android 15+ `投屏设置` (Desk Settings):
+/// - GPU-composited Push/Pop layer transitions (`TSTransform` + opacity only, 120Hz/240Hz smooth)
+/// - Push: Subpage slides `translateX(24px -> 0)` + `opacity(0 -> 1)`, Root recedes `translateX(-12px) scale(0.98)` + `opacity(1 -> 0.85)`
+/// - Pop: Exact symmetrical spring-damped rebound (`cubic-bezier(0.22, 1, 0.36, 1)`, 280ms)
 pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     let anim = app.settings_anim.clamp(0.0, 1.0);
-    if !app.settings_open && anim <= 0.002 {
+    if !app.settings_open && anim <= 0.001 {
         app.settings_subpage = None;
         app.settings_last_subpage = None;
         app.settings_direct_subpage = false;
+        app.settings_subpage_linear = 0.0;
+        app.settings_subpage_anim = 0.0;
         return;
     }
 
     let screen = ctx.screen_rect();
 
-    // Handle Escape (clear search first, then back) & mouse right-click back (ignore when popup/input active)
+    // Handle Escape (clear search first, then pop subpage, then close) & mouse right-click back
     if app.settings_open {
         let popup_open = ctx.memory(|m| m.any_popup_open());
         let typing = ctx.wants_keyboard_input();
@@ -40,10 +53,7 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
             } else {
                 app.close_settings();
             }
-        } else if !popup_open
-            && !typing
-            && ctx.input(|i| i.pointer.secondary_clicked())
-        {
+        } else if !popup_open && !typing && ctx.input(|i| i.pointer.secondary_clicked()) {
             if app.settings_subpage.is_some() && !app.settings_direct_subpage {
                 app.settings_subpage = None;
             } else {
@@ -52,82 +62,129 @@ pub fn render_fullscreen_settings(app: &mut ScrcpyDeskApp, ctx: &egui::Context, 
         }
     }
 
-    // Smooth single-stage exponential open/close curve (no double-easing!)
-    let y_offset = (1.0 - anim) * 28.0;
-    let alpha = (anim * 255.0).round() as u8;
-    let bg = Color32::from_rgba_unmultiplied(p.canvas.r(), p.canvas.g(), p.canvas.b(), alpha);
-
-    let area_rect = Rect::from_min_size(
-        Pos2::new(screen.left(), screen.top() + y_offset),
-        screen.size(),
-    );
-
+    let sub_t = app.settings_subpage_anim.clamp(0.0, 1.0);
+    let active_sub = app.settings_subpage.or(app.settings_last_subpage);
     let mut changed = false;
 
-    egui::Area::new(egui::Id::new("android_fullscreen_settings_v8"))
+    // 0. Base canvas backdrop layer (prevents main deck bleed while root scales to 0.98)
+    egui::Area::new(egui::Id::new("settings_backdrop_v9"))
         .order(Order::Foreground)
-        .fixed_pos(area_rect.min)
+        .fixed_pos(screen.min)
+        .interactable(false)
         .show(ctx, |ui| {
-            ui.set_clip_rect(screen);
-            Frame::new()
-                .fill(bg)
-                .stroke(Stroke::NONE)
-                .inner_margin(Margin::ZERO)
-                .show(ui, |ui| {
-                    ui.set_min_size(screen.size());
-                    ui.set_max_size(screen.size());
-                    ui.multiply_opacity(anim);
+            let (_, _) = ui.allocate_exact_size(screen.size(), Sense::hover());
+            let bg = Color32::from_rgba_unmultiplied(
+                p.canvas.r(),
+                p.canvas.g(),
+                p.canvas.b(),
+                (anim * 255.0).round() as u8,
+            );
+            ui.painter().rect_filled(screen, CornerRadius::ZERO, bg);
+        });
 
-                    let sub_t = app.settings_subpage_anim.clamp(0.0, 1.0);
-                    let active_sub = app.settings_subpage.or(app.settings_last_subpage);
+    // 1. Root Page GPU-Composited Layer (`translateX(0 -> -12px) scale(1 -> 0.98)`, `opacity: 1 -> 0.85`)
+    if active_sub.is_none() || (!app.settings_direct_subpage && sub_t < 0.998) {
+        let root_scale = (0.988 + 0.012 * anim) * (1.0 - 0.02 * sub_t);
+        let root_dx = -12.0 * sub_t;
+        let root_dy = (1.0 - anim) * 14.0;
+        let root_opacity = (anim * (1.0 - 0.15 * sub_t)).clamp(0.0, 1.0);
+        let c = screen.center().to_vec2();
+        let root_tf = if (root_scale - 1.0).abs() < 0.0002
+            && root_dx.abs() < 0.05
+            && root_dy.abs() < 0.05
+        {
+            TSTransform::IDENTITY
+        } else {
+            TSTransform::new(c * (1.0 - root_scale) + Vec2::new(root_dx, root_dy), root_scale)
+        };
 
-                    // 1. Render Root Page whenever it is visible (fully open OR during Shared-Axis X transition)
-                    if active_sub.is_none() || (!app.settings_direct_subpage && sub_t < 0.995) {
-                        let root_dx = -sub_t * (screen.width() * 0.16);
-                        let root_rect = Rect::from_min_size(
-                            Pos2::new(area_rect.left() + root_dx, area_rect.top()),
-                            screen.size(),
-                        );
-                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(root_rect), |ui| {
-                            ui.set_min_size(root_rect.size());
-                            ui.set_max_size(root_rect.size());
-                            ui.multiply_opacity((1.0 - sub_t * 0.45).clamp(0.0, 1.0));
-                            if app.settings_subpage.is_none() {
-                                changed |= render_android_root_page(app, ui, p, screen.height());
-                            } else {
-                                ui.add_enabled_ui(false, |ui| {
-                                    let _ = render_android_root_page(app, ui, p, screen.height());
-                                });
-                            }
-                        });
-                    }
-
-                    // 2. Render Subpage layer sliding smoothly in from right (0->1) and out to right (1->0)
-                    if let Some(sub_idx) = active_sub {
-                        if sub_t > 0.003 || app.settings_direct_subpage {
-                            let eff_t = if app.settings_direct_subpage { 1.0 } else { sub_t };
-                            let slide_x = (1.0 - eff_t) * (screen.width() * 0.28);
-                            let sub_rect = Rect::from_min_size(
-                                Pos2::new(area_rect.left() + slide_x, area_rect.top()),
-                                screen.size(),
-                            );
-                            let sub_bg = Color32::from_rgba_unmultiplied(
-                                p.canvas.r(),
-                                p.canvas.g(),
-                                p.canvas.b(),
-                                (eff_t * 255.0).round() as u8,
-                            );
-                            ui.painter().rect_filled(sub_rect, CornerRadius::ZERO, sub_bg);
-                            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(sub_rect), |ui| {
-                                ui.set_min_size(sub_rect.size());
-                                ui.set_max_size(sub_rect.size());
-                                ui.multiply_opacity(eff_t);
-                                changed |= render_android_subpage(app, ui, p, sub_idx, sub_rect.height());
+        let root_area = egui::Area::new(egui::Id::new("settings_root_layer_v9"))
+            .order(Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                ui.set_clip_rect(screen);
+                Frame::new()
+                    .fill(p.canvas)
+                    .stroke(Stroke::NONE)
+                    .inner_margin(Margin::ZERO)
+                    .show(ui, |ui| {
+                        ui.set_min_size(screen.size());
+                        ui.set_max_size(screen.size());
+                        ui.multiply_opacity(root_opacity);
+                        if app.settings_subpage.is_none() {
+                            changed |= render_android_root_page(app, ui, p, screen.height());
+                        } else {
+                            ui.add_enabled_ui(false, |ui| {
+                                let _ = render_android_root_page(app, ui, p, screen.height());
                             });
                         }
+                    });
+                // Subtle depth-dimming veil while subpage glides above
+                if sub_t > 0.005 {
+                    let dim_a = if p.is_dark {
+                        (sub_t * 52.0).round() as u8
+                    } else {
+                        (sub_t * 24.0).round() as u8
+                    };
+                    ui.painter().rect_filled(
+                        screen,
+                        CornerRadius::ZERO,
+                        Color32::from_rgba_unmultiplied(15, 23, 42, dim_a),
+                    );
+                }
+            });
+        ctx.set_transform_layer(root_area.response.layer_id, root_tf);
+    }
+
+    // 2. Subpage GPU-Composited Layer (`translateX(24px -> 0)`, `opacity: 0 -> 1`)
+    if let Some(sub_idx) = active_sub {
+        if sub_t > 0.002 || app.settings_direct_subpage {
+            let eff_t = if app.settings_direct_subpage { 1.0 } else { sub_t };
+            let sub_dx = (1.0 - eff_t) * 24.0;
+            let sub_dy = (1.0 - anim) * 14.0;
+            let sub_opacity = (anim * eff_t).clamp(0.0, 1.0);
+            let sub_tf = if sub_dx.abs() < 0.05 && sub_dy.abs() < 0.05 {
+                TSTransform::IDENTITY
+            } else {
+                TSTransform::new(Vec2::new(sub_dx, sub_dy), 1.0)
+            };
+
+            let sub_area = egui::Area::new(egui::Id::new("settings_subpage_layer_v9"))
+                .order(Order::Foreground)
+                .fixed_pos(screen.min)
+                .show(ctx, |ui| {
+                    ui.set_clip_rect(screen);
+                    // Reset per-frame stagger card counter for subpage cards
+                    let started = app.settings_subpage_entered_at;
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("settings_sub_stagger_idx"), 0usize);
+                        d.insert_temp(egui::Id::new("settings_sub_stagger_at"), started);
+                    });
+                    Frame::new()
+                        .fill(p.canvas)
+                        .stroke(Stroke::NONE)
+                        .inner_margin(Margin::ZERO)
+                        .show(ui, |ui| {
+                            ui.set_min_size(screen.size());
+                            ui.set_max_size(screen.size());
+                            ui.multiply_opacity(sub_opacity);
+                            changed |= render_android_subpage(app, ui, p, sub_idx, screen.height());
+                        });
+                    // Subtle left-edge depth divider during active Push/Pop glide
+                    if eff_t > 0.01 && eff_t < 0.99 {
+                        let edge_a = ((1.0 - (eff_t - 0.5).abs() * 2.0) * 26.0).max(0.0) as u8;
+                        ui.painter().line_segment(
+                            [screen.left_top(), screen.left_bottom()],
+                            Stroke::new(
+                                1.5_f32,
+                                Color32::from_rgba_unmultiplied(15, 23, 42, edge_a),
+                            ),
+                        );
                     }
                 });
-        });
+            ctx.set_transform_layer(sub_area.response.layer_id, sub_tf);
+        }
+    }
 
     if changed {
         app.save_config();
@@ -317,7 +374,7 @@ fn render_android_root_page(
                     Icon::AndroidInfo,
                     t(lang, "日志与关于", "Logs & About"),
                     format!(
-                        "{} · v0.1.8",
+                        "{} · v0.1.9",
                         t(lang, "运行环境、日志与缓存", "Environment, logs & cache")
                     ),
                     "log adb scrcpy about version cache reset 日志 关于 版本 缓存 重置",
@@ -332,6 +389,7 @@ fn render_android_root_page(
 
             let q = app.settings_search.trim().to_ascii_lowercase();
             let scroll_max_h = (viewport_h - 104.0).max(240.0);
+            let entered_at = app.settings_entered_at;
 
             egui::ScrollArea::vertical()
                 .id_salt("android_settings_root_scroll_v9")
@@ -340,6 +398,8 @@ fn render_android_root_page(
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                     let mut matched_any = false;
+                    let mut stagger_idx = 0usize;
+                    let mut open_sub: Option<usize> = None;
 
                     for group_id in 0..=2usize {
                         let group_items: Vec<_> = categories
@@ -374,20 +434,20 @@ fn render_android_root_page(
                         for (i, (_, idx, c_bg, c_fg, icon, title, subtitle, _)) in
                             group_items.iter().enumerate()
                         {
-                            let top_r = if i == 0 { 24 } else { 4 };
-                            let bot_r = if i + 1 == count { 24 } else { 4 };
+                            let top_r = if i == 0 { 24 } else { 6 };
+                            let bot_r = if i + 1 == count { 24 } else { 6 };
                             let cr = CornerRadius {
                                 nw: top_r,
                                 ne: top_r,
                                 sw: bot_r,
                                 se: bot_r,
                             };
+                            let st = eval_stagger(entered_at, stagger_idx);
+                            stagger_idx += 1;
                             if render_android_category_row(
-                                ui, p, cr, *c_bg, *c_fg, *icon, title, subtitle,
+                                ui, p, cr, *c_bg, *c_fg, *icon, title, subtitle, st,
                             ) {
-                                app.settings_subpage = Some(*idx);
-                                app.settings_last_subpage = Some(*idx);
-                                app.settings_subpage_anim = 0.0;
+                                open_sub = Some(*idx);
                             }
                             if i + 1 < count {
                                 ui.add_space(2.0);
@@ -395,6 +455,10 @@ fn render_android_root_page(
                         }
 
                         ui.add_space(14.0);
+                    }
+
+                    if let Some(sub_idx) = open_sub {
+                        app.open_settings_subpage(sub_idx, false);
                     }
 
                     if !matched_any {
@@ -422,46 +486,100 @@ fn render_android_category_row(
     icon: Icon,
     title: &str,
     subtitle: &str,
+    stagger_t: f32,
 ) -> bool {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 72.0), Sense::click());
 
-    let hover_t = ui.ctx().animate_bool_responsive(resp.id.with("cat_hov"), resp.hovered());
-    let bg = if hover_t > 0.01 {
-        egui::lerp(egui::Rgba::from(p.surface)..=egui::Rgba::from(p.surface_subtle), hover_t).into()
-    } else {
-        p.surface
+    // 150ms smooth hover highlight + 120ms tactile `:active` scale(0.98) press feedback (zero layout reflow!)
+    let hover_t = ui.ctx().animate_value_with_time(
+        resp.id.with("cat_hov_v9"),
+        if resp.hovered() { 1.0 } else { 0.0 },
+        0.15,
+    );
+    let active_t = ui.ctx().animate_value_with_time(
+        resp.id.with("cat_act_v9"),
+        if resp.is_pointer_button_down_on() { 1.0 } else { 0.0 },
+        0.12,
+    );
+
+    let scale = 1.0 - 0.02 * active_t;
+    let stagger_dy = (1.0 - stagger_t) * 7.0;
+    let draw_rect = Rect::from_center_size(
+        rect.center() + Vec2::new(0.0, stagger_dy),
+        rect.size() * scale,
+    );
+
+    let opacity = (0.18 + 0.82 * stagger_t).clamp(0.0, 1.0);
+    let fade = |c: Color32| {
+        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), ((c.a() as f32) * opacity).round() as u8)
     };
-    ui.painter().rect_filled(rect, cr, bg);
+
+    let base_bg = if p.is_dark {
+        p.surface
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 232)
+    };
+    let hover_bg = if p.is_dark {
+        p.surface_subtle
+    } else {
+        Color32::from_rgb(0xF8, 0xFA, 0xFC)
+    };
+    let bg: Color32 = if hover_t > 0.01 {
+        egui::lerp(egui::Rgba::from(base_bg)..=egui::Rgba::from(hover_bg), hover_t).into()
+    } else {
+        base_bg
+    };
+
+    // Subtle hairline border (brightens cleanly on hover without moving geometry)
+    let rest_bd = if p.is_dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 215)
+    };
+    let hov_bd = if p.is_dark {
+        Color32::from_rgba_unmultiplied(168, 199, 250, 72)
+    } else {
+        Color32::from_rgba_unmultiplied(37, 99, 235, 92)
+    };
+    let bd: Color32 = egui::lerp(egui::Rgba::from(rest_bd)..=egui::Rgba::from(hov_bd), hover_t).into();
+
+    ui.painter().rect(
+        draw_rect,
+        cr,
+        fade(bg),
+        Stroke::new(1.0_f32, fade(bd)),
+        StrokeKind::Inside,
+    );
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    // Android Pixel Settings circular icon badge (42dp diameter)
-    let icon_center = Pos2::new(rect.left() + 34.0, rect.center().y);
-    ui.painter().circle_filled(icon_center, 21.0, circle_bg);
+    // Circular icon badge (42dp diameter, scaled uniformly with press)
+    let icon_center = Pos2::new(draw_rect.left() + 34.0 * scale, draw_rect.center().y);
+    ui.painter()
+        .circle_filled(icon_center, 21.0 * scale, fade(circle_bg));
     draw_icon(
         ui.painter(),
-        Rect::from_center_size(icon_center, Vec2::splat(20.0)),
+        Rect::from_center_size(icon_center, Vec2::splat(20.0 * scale)),
         icon,
-        icon_fg,
+        fade(icon_fg),
     );
 
-    // Title + muted subtitle (NO trailing chevron — matches 图四!)
-    let text_x = rect.left() + 70.0;
+    let text_x = draw_rect.left() + 70.0 * scale;
     ui.painter().text(
-        Pos2::new(text_x, rect.center().y - 10.5),
+        Pos2::new(text_x, draw_rect.center().y - 10.5 * scale),
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(super::theme::type_scale::TITLE_MD),
-        p.text_primary,
+        fade(p.text_primary),
     );
     ui.painter().text(
-        Pos2::new(text_x, rect.center().y + 11.0),
+        Pos2::new(text_x, draw_rect.center().y + 11.0 * scale),
         Align2::LEFT_CENTER,
         subtitle,
         FontId::proportional(13.0),
-        p.text_secondary,
+        fade(p.text_secondary),
     );
 
     resp.clicked()
@@ -592,19 +710,46 @@ fn section_title(ui: &mut Ui, p: &Palette, title: &str) {
 }
 
 fn settings_card(ui: &mut Ui, p: &Palette, add_contents: impl FnOnce(&mut SettingsCard<'_>)) {
-    Frame::new()
-        .fill(p.surface)
-        .corner_radius(CornerRadius::same(24))
-        .inner_margin(Margin::symmetric(16, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width().max(180.0));
-            let mut card = SettingsCard {
-                ui,
-                p,
-                first: true,
-            };
-            add_contents(&mut card);
-        });
+    let (idx, started) = ui.ctx().data_mut(|d| {
+        let idx = d
+            .get_temp::<usize>(egui::Id::new("settings_sub_stagger_idx"))
+            .unwrap_or(0);
+        d.insert_temp(egui::Id::new("settings_sub_stagger_idx"), idx + 1);
+        let started = d
+            .get_temp::<std::time::Instant>(egui::Id::new("settings_sub_stagger_at"))
+            .unwrap_or_else(std::time::Instant::now);
+        (idx, started)
+    });
+    let st = eval_stagger(started, idx);
+    let card_fill = if p.is_dark {
+        p.surface
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 236)
+    };
+    let card_stroke = if p.is_dark {
+        Stroke::NONE
+    } else {
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 230))
+    };
+
+    ui.scope(|ui| {
+        ui.multiply_opacity((0.15 + 0.85 * st).clamp(0.0, 1.0));
+        Frame::new()
+            .fill(card_fill)
+            .stroke(card_stroke)
+            .corner_radius(CornerRadius::same(22))
+            .shadow(if p.is_dark { egui::Shadow::NONE } else { p.card_shadow })
+            .inner_margin(Margin::symmetric(16, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width().max(180.0));
+                let mut card = SettingsCard {
+                    ui,
+                    p,
+                    first: true,
+                };
+                add_contents(&mut card);
+            });
+    });
 }
 
 struct SettingsCard<'a> {
@@ -1660,7 +1805,7 @@ fn render_logs_env_section(app: &mut ScrcpyDeskApp, ui: &mut Ui, p: &Palette) ->
                             .inner_margin(Margin::symmetric(8, 2))
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new("v0.1.8")
+                                    RichText::new("v0.1.9")
                                         .size(11.5)
                                         .strong()
                                         .color(p.accent_text),
