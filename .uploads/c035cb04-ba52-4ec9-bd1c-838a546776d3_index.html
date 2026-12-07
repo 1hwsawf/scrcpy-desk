@@ -1,0 +1,2243 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>iOS 26 — Liquid Glass 1:1 Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --sf-font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      --glass-bg: rgba(255, 255, 255, 0.24);
+      --glass-dock-bg: rgba(255, 255, 255, 0.28);
+      --glass-rim: rgba(255, 255, 255, 0.46);
+      --glass-rim-subtle: rgba(255, 255, 255, 0.20);
+      --glass-blur: blur(28px) saturate(185%);
+      --cc-tile-bg: rgba(28, 28, 34, 0.56);
+      --cc-tile-rim: rgba(255, 255, 255, 0.18);
+      --app-bg: #F2F2F7;
+      --app-card: #FFFFFF;
+      --app-text: #000000;
+      --app-subtext: #8E8E93;
+      --app-sep: rgba(60, 60, 67, 0.14);
+    }
+
+    body.dark-mode {
+      --glass-bg: rgba(24, 26, 34, 0.46);
+      --glass-dock-bg: rgba(28, 30, 38, 0.52);
+      --glass-rim: rgba(255, 255, 255, 0.22);
+      --glass-rim-subtle: rgba(255, 255, 255, 0.12);
+      --cc-tile-bg: rgba(22, 22, 28, 0.64);
+      --app-bg: #000000;
+      --app-card: #1C1C1E;
+      --app-text: #FFFFFF;
+      --app-subtext: #8E8E93;
+      --app-sep: rgba(84, 84, 88, 0.55);
+    }
+
+    body.reduce-transparency {
+      --glass-bg: rgba(242, 244, 248, 0.92);
+      --glass-dock-bg: rgba(242, 244, 248, 0.94);
+      --glass-blur: none;
+      --cc-tile-bg: rgba(44, 44, 48, 0.94);
+    }
+
+    body.dark-mode.reduce-transparency {
+      --glass-bg: rgba(28, 28, 30, 0.94);
+      --glass-dock-bg: rgba(28, 28, 30, 0.96);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--sf-font);
+      background: radial-gradient(circle at 22% 18%, #1d2438 0%, #0a0c14 58%, #040508 100%);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* 1:1 iPhone 16 Pro / 17 Pro Hardware Frame (393x852 inner, 6px bezel, 61px outer / 55px inner) */
+    #iphone-stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform-origin: center center;
+      will-change: transform;
+    }
+
+    .iphone-bezel {
+      position: relative;
+      width: 405px;
+      height: 864px;
+      padding: 6px;
+      border-radius: 61px;
+      background: linear-gradient(145deg, #62656e 0%, #2c2e34 24%, #1a1b1f 52%, #3d4048 80%, #636670 100%);
+      box-shadow:
+        0 38px 95px -16px rgba(0, 0, 0, 0.82),
+        0 0 0 1px rgba(255, 255, 255, 0.24),
+        inset 0 0 0 1.5px rgba(0, 0, 0, 0.85);
+    }
+
+    .hw-btn {
+      position: absolute;
+      background: linear-gradient(90deg, #3e4047, #61646d, #292b31);
+      border-radius: 2px;
+    }
+    .hw-action { left: -3px; top: 152px; width: 3px; height: 30px; }
+    .hw-vol-up { left: -3px; top: 204px; width: 3px; height: 58px; }
+    .hw-vol-down { left: -3px; top: 276px; width: 3px; height: 58px; }
+    .hw-power { right: -3px; top: 224px; width: 3px; height: 82px; }
+
+    #phone-viewport {
+      position: relative;
+      width: 393px;
+      height: 852px;
+      border-radius: 55px;
+      overflow: hidden;
+      background: #000;
+      box-shadow: inset 0 0 0 0.8px rgba(255, 255, 255, 0.10);
+    }
+
+    /* Wallpapers */
+    .wp-aurora {
+      background:
+        radial-gradient(115% 85% at 15% 12%, rgba(92, 225, 230, 0.88) 0%, transparent 52%),
+        radial-gradient(100% 95% at 88% 22%, rgba(94, 92, 230, 0.92) 0%, transparent 55%),
+        radial-gradient(120% 100% at 50% 88%, rgba(255, 86, 146, 0.74) 0%, transparent 58%),
+        linear-gradient(165deg, #0b1936 0%, #1a1742 48%, #090d1c 100%);
+    }
+    .wp-ocean {
+      background:
+        radial-gradient(120% 80% at 25% 15%, rgba(56, 189, 248, 0.92) 0%, transparent 55%),
+        radial-gradient(100% 100% at 80% 40%, rgba(14, 116, 144, 0.85) 0%, transparent 55%),
+        radial-gradient(130% 110% at 45% 95%, rgba(2, 132, 199, 0.82) 0%, transparent 60%),
+        linear-gradient(180deg, #0c4a6e 0%, #082f49 55%, #041322 100%);
+    }
+    .wp-sunset {
+      background:
+        radial-gradient(110% 85% at 20% 18%, rgba(251, 146, 60, 0.92) 0%, transparent 52%),
+        radial-gradient(100% 90% at 82% 28%, rgba(236, 72, 153, 0.88) 0%, transparent 54%),
+        radial-gradient(130% 100% at 50% 95%, rgba(126, 34, 206, 0.86) 0%, transparent 60%),
+        linear-gradient(170deg, #431407 0%, #3b0764 55%, #130722 100%);
+    }
+    .wp-night {
+      background:
+        radial-gradient(90% 70% at 75% 18%, rgba(59, 130, 246, 0.36) 0%, transparent 55%),
+        radial-gradient(100% 90% at 20% 82%, rgba(99, 102, 241, 0.32) 0%, transparent 58%),
+        linear-gradient(180deg, #090d16 0%, #0f172a 55%, #020617 100%);
+    }
+
+    /* Liquid Glass Surfaces */
+    .lg-glass {
+      background: var(--glass-bg);
+      backdrop-filter: var(--glass-blur);
+      -webkit-backdrop-filter: var(--glass-blur);
+      box-shadow:
+        inset 0 0 0 1px var(--glass-rim-subtle),
+        inset 0 1px 1px var(--glass-rim),
+        0 12px 30px -8px rgba(0, 0, 0, 0.24);
+      position: relative;
+    }
+
+    /* Concentric Dock: 12px margin from screen edges (393 - 24 = 369px), border-radius: 41px, padding: 14px */
+    .lg-dock {
+      background: var(--glass-dock-bg);
+      backdrop-filter: blur(32px) saturate(200%);
+      -webkit-backdrop-filter: blur(32px) saturate(200%);
+      box-shadow:
+        inset 0 0 0 1px var(--glass-rim-subtle),
+        inset 0 1px 1px var(--glass-rim),
+        0 14px 36px -6px rgba(0, 0, 0, 0.26);
+      width: 369px;
+      border-radius: 41px;
+      padding: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: relative;
+    }
+
+    /* Control Center Liquid Glass Module */
+    .cc-glass {
+      background: var(--cc-tile-bg);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      box-shadow:
+        inset 0 0 0 1px var(--cc-tile-rim),
+        inset 0 1px 0 rgba(255, 255, 255, 0.24),
+        0 8px 22px -4px rgba(0, 0, 0, 0.24);
+      position: relative;
+    }
+
+    /* Home Grid: 4 columns of 60px icons, 2x2 widget = 158px (60+38+60), 4x2 widget = 338px */
+    .home-grid {
+      display: grid;
+      width: 338px;
+      margin: 0 auto;
+      grid-template-columns: repeat(4, 60px);
+      column-gap: 32.66px;
+      row-gap: 14px;
+      grid-auto-rows: 80px;
+      justify-items: center;
+      align-items: start;
+    }
+
+    .ios-squircle {
+      border-radius: 22.5%;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+    }
+
+    .ios-label {
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 14px;
+      margin-top: 5px;
+      color: #FFFFFF;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+      letter-spacing: -0.1px;
+    }
+
+    /* Dynamic Island */
+    #dynamic-island {
+      position: absolute;
+      top: 11px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 70;
+      width: 120px;
+      height: 35px;
+      border-radius: 22px;
+      background: #000000;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45), inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+      transition:
+        width 400ms cubic-bezier(0.28, 1.22, 0.36, 1),
+        height 400ms cubic-bezier(0.28, 1.22, 0.36, 1),
+        border-radius 360ms cubic-bezier(0.28, 1.22, 0.36, 1);
+      cursor: pointer;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    #dynamic-island.expanded {
+      width: 354px;
+      height: 158px;
+      border-radius: 38px;
+      padding: 16px 18px;
+    }
+
+    @keyframes eqBar {
+      0%, 100% { transform: scaleY(0.28); }
+      50% { transform: scaleY(1); }
+    }
+    .eq-bar {
+      width: 2.5px;
+      border-radius: 2px;
+      background: #FA2D48;
+      transform-origin: bottom;
+      animation: eqBar 0.72s ease-in-out infinite;
+    }
+    .eq-paused .eq-bar { animation: none; transform: scaleY(0.32); }
+
+    /* Jiggle Edit Mode */
+    @keyframes jiggleA { 0%, 100% { transform: rotate(-1.6deg); } 50% { transform: rotate(1.6deg); } }
+    @keyframes jiggleB { 0%, 100% { transform: rotate(1.5deg); } 50% { transform: rotate(-1.5deg); } }
+    .is-jiggling-a { animation: jiggleA 0.28s infinite ease-in-out; }
+    .is-jiggling-b { animation: jiggleB 0.31s infinite ease-in-out; }
+
+    /* =================================================================== */
+    /* CONTROL CENTER TACTILE PRESS & STATEFUL MICRO-ANIMATIONS            */
+    /* =================================================================== */
+    .cc-pressable {
+      transition:
+        transform 220ms cubic-bezier(0.22, 1.32, 0.36, 1),
+        background-color 240ms ease,
+        color 240ms ease,
+        filter 180ms ease;
+    }
+    .cc-pressable.is-pressed {
+      transform: scale(0.88) !important;
+      filter: brightness(1.14);
+    }
+
+    .cc-on-blue { background-color: #0A84FF !important; color: #FFFFFF !important; }
+    .cc-on-green { background-color: #30D158 !important; color: #FFFFFF !important; }
+    .cc-on-orange { background-color: #FF9F0A !important; color: #FFFFFF !important; }
+    .cc-on-white-coral { background-color: rgba(255, 255, 255, 0.94) !important; color: #FF453A !important; }
+    .cc-on-white-indigo { background-color: rgba(255, 255, 255, 0.94) !important; color: #5E5CE6 !important; }
+    .cc-on-white-amber { background-color: rgba(255, 255, 255, 0.94) !important; color: #1C1C1E !important; }
+
+    @keyframes ccAnimPop {
+      0% { transform: scale(1); }
+      45% { transform: scale(1.24); }
+      100% { transform: scale(1); }
+    }
+    @keyframes ccAnimFly {
+      0% { transform: translate(0, 0) scale(1); }
+      45% { transform: translate(4px, -4px) scale(1.16); }
+      100% { transform: translate(0, 0) scale(1); }
+    }
+    @keyframes ccAnimSpin {
+      0% { transform: rotate(0deg) scale(1); }
+      50% { transform: rotate(210deg) scale(1.1); }
+      100% { transform: rotate(360deg) scale(1); }
+    }
+    @keyframes ccAnimBell {
+      0% { transform: rotate(0deg); }
+      20% { transform: rotate(-16deg); }
+      45% { transform: rotate(14deg); }
+      70% { transform: rotate(-8deg); }
+      85% { transform: rotate(4deg); }
+      100% { transform: rotate(0deg); }
+    }
+    .cc-anim-pop { animation: ccAnimPop 340ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+    .cc-anim-fly { animation: ccAnimFly 400ms cubic-bezier(0.22, 1, 0.36, 1); }
+    .cc-anim-spin { animation: ccAnimSpin 460ms cubic-bezier(0.22, 1, 0.36, 1); }
+    .cc-anim-bell { transform-origin: 12px 4px; animation: ccAnimBell 460ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+    /* Orientation Lock Shackle */
+    .cc-lock-shackle {
+      transform-origin: 13.5px 11px;
+      transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    [data-cc-toggle="orientation"]:not(.cc-on-white-coral) .cc-lock-shackle {
+      transform: translateY(-1.5px) rotate(-24deg);
+    }
+
+    /* Silent Slash */
+    .cc-silent-slash {
+      stroke-dasharray: 28;
+      stroke-dashoffset: 28;
+      transition: stroke-dashoffset 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    [data-cc-toggle="silent"].cc-on-white-coral .cc-silent-slash {
+      stroke-dashoffset: 0;
+    }
+
+    /* Dark Mode Moon <-> Sun Morph */
+    .cc-theme-svg { transition: transform 480ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+    [data-cc-toggle="darkmode"].is-sun .cc-theme-svg { transform: rotate(90deg); }
+    .cc-theme-core { transform-origin: 12px 12px; transition: transform 440ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+    [data-cc-toggle="darkmode"].is-sun .cc-theme-core { transform: scale(0.55); }
+    .cc-theme-mask-cut { transform-origin: 12px 12px; transition: transform 440ms cubic-bezier(0.22, 1, 0.36, 1); }
+    [data-cc-toggle="darkmode"].is-sun .cc-theme-mask-cut { transform: translate(11px, -11px) scale(0.12); }
+    .cc-theme-rays { transform-origin: 12px 12px; transition: transform 440ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 280ms ease; transform: scale(0.25) rotate(-45deg); opacity: 0; }
+    [data-cc-toggle="darkmode"].is-sun .cc-theme-rays { transform: scale(1) rotate(0deg); opacity: 1; }
+
+    /* Flashlight Beam */
+    .cc-flash-beam {
+      transform-origin: 12px 8px;
+      opacity: 0;
+      transform: scaleY(0.3);
+      transition: opacity 240ms ease, transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    [data-cc-toggle="flashlight"].cc-on-white-amber .cc-flash-beam {
+      opacity: 1;
+      transform: scaleY(1);
+    }
+
+    /* Low Power Mode Battery Bar */
+    .cc-lp-bar {
+      transform-origin: 5px 12px;
+      transition: transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1), fill 220ms ease;
+    }
+    [data-cc-toggle="lowpower"].cc-on-white-amber .cc-lp-bar {
+      transform: scaleX(1.9);
+      fill: #FF9F0A;
+    }
+
+    /* Screen Recording Dot -> Stop Square + Pulse */
+    .cc-rec-dot {
+      transform-origin: 12px 12px;
+      transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1), rx 260ms ease;
+    }
+    [data-cc-toggle="screenrec"].cc-on-white-coral .cc-rec-dot {
+      transform: scale(0.76);
+    }
+    @keyframes recPulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.1); opacity: 0.65; }
+    }
+    [data-cc-toggle="screenrec"].cc-on-white-coral .cc-rec-ring {
+      transform-origin: 12px 12px;
+      animation: recPulse 1.25s ease-in-out infinite;
+    }
+
+    /* Volume Mute Slash */
+    .cc-vol-slash {
+      stroke-dasharray: 28;
+      stroke-dashoffset: 28;
+      opacity: 0;
+      transition: stroke-dashoffset 180ms ease, opacity 120ms ease;
+    }
+    .cc-vol-slash.is-muted { stroke-dashoffset: 0; opacity: 1; }
+
+    /* Control Center Edit Mode */
+    #cc-tiles-grid.is-cc-editing > * {
+      overflow: visible !important;
+      box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.55), 0 8px 24px rgba(0, 0, 0, 0.25) !important;
+    }
+    .cc-edit-minus {
+      position: absolute;
+      top: -6px;
+      left: -6px;
+      z-index: 40;
+      width: 22px;
+      height: 22px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.94);
+      color: #1C1C1E;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+      cursor: pointer;
+    }
+    .cc-edit-corner {
+      position: absolute;
+      bottom: -3px;
+      right: -3px;
+      z-index: 40;
+      width: 22px;
+      height: 22px;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="iphone-stage">
+    <div class="iphone-bezel">
+      <!-- Titanium Side Buttons -->
+      <div class="hw-btn hw-action" title="操作按钮"></div>
+      <div class="hw-btn hw-vol-up" title="音量+"></div>
+      <div class="hw-btn hw-vol-down" title="音量-"></div>
+      <div class="hw-btn hw-power" title="电源键"></div>
+
+      <!-- Inner Screen Viewport (393 x 852, 55px corner radius) -->
+      <div id="phone-viewport">
+        <!-- Wallpaper Layer -->
+        <div id="wallpaper-layer" class="wp-aurora absolute inset-0 transition-all duration-500 will-change-transform"></div>
+
+        <!-- Real-Time Screen Brightness Dimmer -->
+        <div id="screen-brightness-overlay" class="absolute inset-0 z-[90] bg-black opacity-0 pointer-events-none transition-opacity duration-75"></div>
+
+        <!-- Dynamic Island -->
+        <div id="dynamic-island" role="button" aria-label="灵动岛">
+          <!-- Compact State -->
+          <div id="di-compact" class="w-full h-full px-3 flex items-center justify-between">
+            <div class="flex items-center gap-1.5">
+              <div class="w-5 h-5 rounded-[6px] flex items-center justify-center shrink-0" style="background: linear-gradient(135deg, #FF2D55, #5E5CE6);">
+                <svg class="w-3 h-3 text-white" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+              </div>
+              <span id="di-rec-dot" class="hidden w-2.5 h-2.5 rounded-full bg-[#FF3B30] animate-pulse"></span>
+            </div>
+            <div id="di-eq" class="flex items-end gap-[2px] h-3">
+              <span class="eq-bar h-full" style="animation-delay:0ms"></span>
+              <span class="eq-bar h-full" style="animation-delay:170ms"></span>
+              <span class="eq-bar h-full" style="animation-delay:320ms"></span>
+              <span class="eq-bar h-full" style="animation-delay:110ms"></span>
+            </div>
+          </div>
+          <!-- Expanded State -->
+          <div id="di-expanded" class="hidden w-full h-full flex-col justify-between">
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-11 h-11 rounded-[12px] flex items-center justify-center shrink-0 shadow" style="background: linear-gradient(135deg, #FF2D55, #5E5CE6);">
+                  <svg class="w-6 h-6 text-white" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                </div>
+                <div class="min-w-0">
+                  <p id="di-song-title" class="text-[14px] font-semibold text-white truncate">Midnight City</p>
+                  <p id="di-song-artist" class="text-[11.5px] text-white/60 truncate">M83 · Hurry Up, We're Dreaming</p>
+                </div>
+              </div>
+              <div id="di-eq-exp" class="flex items-end gap-[2.5px] h-4 shrink-0">
+                <span class="eq-bar h-full" style="animation-delay:0ms"></span>
+                <span class="eq-bar h-full" style="animation-delay:170ms"></span>
+                <span class="eq-bar h-full" style="animation-delay:320ms"></span>
+                <span class="eq-bar h-full" style="animation-delay:110ms"></span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 text-[10px] text-white/50 tabular-nums">
+              <span>1:34</span>
+              <div class="flex-1 h-1 rounded-full bg-white/20 overflow-hidden">
+                <div class="w-2/5 h-full bg-white rounded-full"></div>
+              </div>
+              <span>-2:29</span>
+            </div>
+            <div class="flex items-center justify-center gap-8 text-white">
+              <button type="button" data-media-action="prev" class="p-1 active:scale-90 opacity-90">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+              </button>
+              <button type="button" data-media-action="toggle" class="media-play-icon p-1 active:scale-90">
+                <svg class="w-7 h-7" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+              </button>
+              <button type="button" data-media-action="next" class="p-1 active:scale-90 opacity-90">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Status Bar (54px) -->
+        <header id="status-bar" class="absolute top-0 inset-x-0 z-50 h-[54px] px-[24px] pt-[5px] flex items-center justify-between pointer-events-none">
+          <!-- Left: Live Time -->
+          <div class="pointer-events-auto flex items-center gap-1.5 pl-1">
+            <span id="status-clock" class="text-[15.5px] font-semibold tracking-tight text-white tabular-nums">13:27</span>
+            <span id="status-rec-pill" class="hidden w-2 h-2 rounded-full bg-[#FF3B30] animate-pulse"></span>
+          </div>
+
+          <!-- Right: Signal / Airplane + Wi-Fi/5G + Battery (Click OR Pull Down to open Control Center) -->
+          <button id="cc-pull-trigger" type="button" aria-label="打开控制中心" class="pointer-events-auto flex items-center gap-[5px] py-1.5 px-1.5 -mr-1 rounded-full cursor-pointer active:opacity-75 touch-none">
+            <!-- Airplane Status Icon (hidden unless Airplane Mode ON) -->
+            <svg id="sb-airplane" class="hidden w-[15px] h-[15px] text-white" viewBox="0 0 24 24" fill="currentColor"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>
+            <!-- Cellular Signal Bars -->
+            <svg id="sb-signal" class="w-[17px] h-[11.5px] text-white" viewBox="0 0 18 12" fill="currentColor">
+              <rect x="0.5" y="8" width="3" height="3.5" rx="0.9"/>
+              <rect x="5" y="5.8" width="3" height="5.7" rx="0.9"/>
+              <rect x="9.5" y="3.4" width="3" height="8.1" rx="0.9"/>
+              <rect x="14" y="1" width="3" height="10.5" rx="0.9"/>
+            </svg>
+            <!-- Wi-Fi Icon -->
+            <svg id="sb-wifi" class="w-[15.5px] h-[11.5px] text-white" viewBox="0 0 18 13" fill="currentColor">
+              <path d="M9 10.2a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7zm-3.5-2.1a5.1 5.1 0 0 1 7 0 .85.85 0 0 1-1.2 1.2 3.4 3.4 0 0 0-4.6 0 .85.85 0 0 1-1.2-1.2zm-2.6-2.6a8.8 8.8 0 0 1 12.2 0 .85.85 0 0 1-1.2 1.2 7.1 7.1 0 0 0-9.8 0 .85.85 0 0 1-1.2-1.2zm-2.5-2.6a12.4 12.4 0 0 1 17.2 0 .85.85 0 0 1-1.2 1.2 10.7 10.7 0 0 0-14.8 0 .85.85 0 0 1-1.2-1.2z"/>
+            </svg>
+            <!-- 5G fallback when Wi-Fi off & Cellular on -->
+            <span id="sb-5g" class="hidden text-[12px] font-semibold leading-none text-white">5G</span>
+            <!-- Battery Pill -->
+            <span class="inline-flex items-center gap-[1.5px]">
+              <span class="relative w-[26px] h-[12.5px] rounded-[4px] bg-white/35 overflow-hidden inline-flex items-center justify-center">
+                <span id="sb-battery-fill" class="absolute left-0 inset-y-0 bg-white rounded-l-[3.5px] transition-colors duration-300" style="width: 84%;"></span>
+                <span class="relative z-10 text-[9px] font-bold leading-none tabular-nums text-black/85">84</span>
+              </span>
+              <span class="w-[1.5px] h-[4px] rounded-r-full bg-white/55"></span>
+            </span>
+          </button>
+        </header>
+
+        <!-- Jiggle Edit Mode Top-Right "完成" Pill -->
+        <button id="home-edit-done-btn" type="button" class="hidden absolute top-[54px] right-[20px] z-50 lg-glass px-4 py-1.5 rounded-full text-[13px] font-semibold text-white active:scale-95 transition-transform">完成</button>
+
+        <!-- Home Screen Shell -->
+        <div id="desktop-shell" class="relative z-10 flex flex-col justify-between h-full pt-[56px] will-change-transform">
+          <!-- 4-Page Horizontal Pager (0: Today, 1: Main Home, 2: Page 2, 3: App Library) -->
+          <main id="desktop-pager-viewport" class="relative flex-1 overflow-hidden pt-[14px]">
+            <div id="desktop-pager-track" class="flex w-[400%] h-full will-change-transform">
+
+              <!-- PAGE 0: Native Today View (负一屏) -->
+              <section class="w-1/4 shrink-0 px-[20px] flex flex-col gap-3.5 overflow-y-auto no-scrollbar pb-8">
+                <button id="today-search-btn" type="button" class="lg-glass w-full h-[38px] rounded-full px-4 flex items-center justify-center gap-1.5 text-[14px] text-white/90 active:scale-[0.98]">
+                  <svg class="w-4 h-4 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                  <span>搜索</span>
+                </button>
+
+                <!-- Batteries Widget -->
+                <article class="lg-glass rounded-[26px] p-4 flex flex-col gap-3">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[12.5px] font-semibold text-white/90">电池</span>
+                    <span class="text-[11px] text-white/60">实时电量</span>
+                  </div>
+                  <div class="grid grid-cols-3 gap-2 text-center">
+                    <div class="flex flex-col items-center gap-1">
+                      <div class="relative w-13 h-13 flex items-center justify-center">
+                        <svg class="w-13 h-13 -rotate-90" viewBox="0 0 56 56">
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="5"/>
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="#30D158" stroke-width="5" stroke-linecap="round" stroke-dasharray="144.5" stroke-dashoffset="23"/>
+                        </svg>
+                        <svg class="w-4 h-4 text-white absolute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2.5"/></svg>
+                      </div>
+                      <span class="text-[12px] font-semibold tabular-nums">84%</span>
+                      <span class="text-[10px] text-white/65">iPhone</span>
+                    </div>
+                    <div class="flex flex-col items-center gap-1">
+                      <div class="relative w-13 h-13 flex items-center justify-center">
+                        <svg class="w-13 h-13 -rotate-90" viewBox="0 0 56 56">
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="5"/>
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="#30D158" stroke-width="5" stroke-linecap="round" stroke-dasharray="144.5" stroke-dashoffset="10"/>
+                        </svg>
+                        <svg class="w-4 h-4 text-white absolute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 10a4 4 0 0 1 8 0v8a1 1 0 0 1-2 0v-4H8a2 2 0 0 1-2-2v-2z"/></svg>
+                      </div>
+                      <span class="text-[12px] font-semibold tabular-nums">93%</span>
+                      <span class="text-[10px] text-white/65">AirPods Pro</span>
+                    </div>
+                    <div class="flex flex-col items-center gap-1">
+                      <div class="relative w-13 h-13 flex items-center justify-center">
+                        <svg class="w-13 h-13 -rotate-90" viewBox="0 0 56 56">
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="5"/>
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="#30D158" stroke-width="5" stroke-linecap="round" stroke-dasharray="144.5" stroke-dashoffset="46"/>
+                        </svg>
+                        <svg class="w-4 h-4 text-white absolute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="6" width="10" height="12" rx="3"/></svg>
+                      </div>
+                      <span class="text-[12px] font-semibold tabular-nums">68%</span>
+                      <span class="text-[10px] text-white/65">Watch</span>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Calendar & Screen Time -->
+                <div class="grid grid-cols-2 gap-3.5">
+                  <article class="lg-glass rounded-[26px] p-3.5 flex flex-col justify-between h-[154px]">
+                    <div>
+                      <p id="today-cal-weekday" class="text-[11px] font-semibold text-[#FF453A]">星期一</p>
+                      <p id="today-cal-day" class="text-[28px] font-light leading-tight tabular-nums">7</p>
+                    </div>
+                    <div class="flex flex-col gap-1.5">
+                      <div class="pl-2 border-l-2 border-[#0A84FF]">
+                        <p class="text-[11px] font-semibold leading-tight truncate">设计评审会议</p>
+                        <p class="text-[10px] text-white/65 tabular-nums">14:30</p>
+                      </div>
+                      <div class="pl-2 border-l-2 border-[#30D158]">
+                        <p class="text-[11px] font-semibold leading-tight truncate">晚间健身打卡</p>
+                        <p class="text-[10px] text-white/65 tabular-nums">19:00</p>
+                      </div>
+                    </div>
+                  </article>
+
+                  <article class="lg-glass rounded-[26px] p-3.5 flex flex-col justify-between h-[154px]">
+                    <div class="flex items-center justify-between">
+                      <span class="text-[11px] font-semibold text-white/80">屏幕使用时间</span>
+                      <span class="text-[10px] text-[#30D158]">-12%</span>
+                    </div>
+                    <div>
+                      <p class="text-[20px] font-semibold leading-tight tabular-nums">3小时18分</p>
+                      <p class="text-[10px] text-white/60 mt-0.5">今日日均活跃</p>
+                    </div>
+                    <div class="flex items-end justify-between gap-1.5 h-10 pt-1">
+                      <div class="flex-1 bg-[#0A84FF]/85 rounded-t-sm h-[45%]"></div>
+                      <div class="flex-1 bg-[#0A84FF]/85 rounded-t-sm h-[72%]"></div>
+                      <div class="flex-1 bg-[#5E5CE6]/90 rounded-t-sm h-[58%]"></div>
+                      <div class="flex-1 bg-[#0A84FF]/85 rounded-t-sm h-[90%]"></div>
+                      <div class="flex-1 bg-[#FF9F0A]/90 rounded-t-sm h-[64%]"></div>
+                      <div class="flex-1 bg-[#0A84FF]/85 rounded-t-sm h-[40%]"></div>
+                      <div class="flex-1 bg-[#30D158]/90 rounded-t-sm h-[52%]"></div>
+                    </div>
+                  </article>
+                </div>
+
+                <!-- Siri Suggestions -->
+                <article class="lg-glass rounded-[26px] p-3.5 flex flex-col gap-2.5">
+                  <span class="text-[12px] font-semibold text-white/85">Siri 建议</span>
+                  <div id="today-siri-grid" class="grid grid-cols-4 gap-2.5 justify-items-center"></div>
+                </article>
+              </section>
+
+              <!-- PAGE 1: Default Main Home Screen -->
+              <section class="w-1/4 shrink-0 px-[27.5px] flex flex-col">
+                <div id="home-grid-page-1" class="home-grid"></div>
+              </section>
+
+              <!-- PAGE 2: Second Home Screen -->
+              <section class="w-1/4 shrink-0 px-[27.5px] flex flex-col">
+                <div id="home-grid-page-2" class="home-grid"></div>
+              </section>
+
+              <!-- PAGE 3: App Library (App 资源库) -->
+              <section class="w-1/4 shrink-0 px-[20px] flex flex-col gap-4 overflow-y-auto no-scrollbar pb-8">
+                <div class="lg-glass w-full h-[40px] rounded-full px-4 flex items-center gap-2">
+                  <svg class="w-4 h-4 opacity-75 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                  <input id="library-search-input" type="text" placeholder="App 资源库" class="bg-transparent border-none text-[14.5px] text-white placeholder-white/70 focus:outline-none w-full">
+                </div>
+                <div id="app-library-categories" class="grid grid-cols-2 gap-4"></div>
+              </section>
+
+            </div>
+          </main>
+
+          <!-- Bottom: Search Pill + Page Dots + Concentric Dock -->
+          <footer class="relative z-20 flex flex-col items-center pb-[12px] pointer-events-none">
+            <div id="home-dock-wrap" class="w-full flex flex-col items-center will-change-transform pointer-events-auto">
+              <!-- Search Pill & Clickable Page Dots -->
+              <div class="relative flex items-center justify-center h-[28px] mb-[14px] gap-2.5">
+                <button id="search-pill-btn" type="button" class="lg-glass h-[28px] px-3.5 rounded-full inline-flex items-center justify-center gap-1 text-[12px] font-medium text-white active:scale-95 transition-all">
+                  <svg class="w-3 h-3 opacity-90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                  <span>搜索</span>
+                </button>
+                <div id="home-page-dots" class="flex items-center gap-1.5">
+                  <button type="button" data-goto-page="1" aria-label="第1页" class="w-[7px] h-[7px] rounded-full bg-white transition-opacity"></button>
+                  <button type="button" data-goto-page="2" aria-label="第2页" class="w-[7px] h-[7px] rounded-full bg-white/40 transition-opacity"></button>
+                </div>
+              </div>
+
+              <!-- Concentric Floating Dock (369px, 41px radius, 14px padding) -->
+              <nav id="floating-dock" aria-label="程序坞" class="lg-dock"></nav>
+            </div>
+          </footer>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- 1:1 NATIVE iOS 18/26 CONTROL CENTER OVERLAY                     -->
+        <!-- =============================================================== -->
+        <section id="control-center-overlay" aria-label="控制中心" class="absolute inset-0 z-[65] opacity-0 pointer-events-none overflow-hidden flex flex-col justify-between" style="visibility: hidden;">
+          <div id="cc-sheet" class="relative inset-x-0 top-0 pt-[54px] px-[22px] flex-1 flex flex-col will-change-transform">
+            <!-- Top Bar: + Edit, Status Info, Power -->
+            <div class="flex items-center justify-between mb-4 px-1">
+              <button id="cc-edit-btn" type="button" aria-label="编辑控制中心" class="cc-pressable w-9 h-9 rounded-full bg-white/15 inline-flex items-center justify-center text-white">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <div class="flex items-center gap-1.5 text-[12px] font-medium text-white/90 pointer-events-none">
+                <span class="w-2 h-2 rounded-full bg-[#30D158]"></span>
+                <span>iPhone 17 Pro</span>
+              </div>
+              <button id="cc-power-btn" type="button" aria-label="关机" class="cc-pressable w-9 h-9 rounded-full bg-white/15 inline-flex items-center justify-center text-white">
+                <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+              </button>
+            </div>
+
+            <!-- Main CC Content + Right-Edge 3-Page Vertical Navigation -->
+            <div class="relative flex-1 flex">
+              <div id="cc-pages-viewport" class="relative flex-1 pr-6">
+
+                <!-- CC PAGE 0: Main Controls -->
+                <div data-cc-page-panel="0" class="cc-page w-full transition-all duration-300">
+                  <div id="cc-tiles-grid" class="grid grid-cols-4 gap-[12px]">
+                    <!-- 2x2 Connectivity Quad (border-radius: 36px concentric with circles inside) -->
+                    <div class="cc-interactive-card col-span-2 row-span-2 cc-glass rounded-[36px] p-2.5 grid grid-cols-2 gap-2 place-items-center h-[152px]">
+                      <button data-cc-toggle="airplane" type="button" aria-label="飞行模式" class="cc-pressable w-[58px] h-[58px] rounded-full bg-white/14 inline-flex items-center justify-center text-white">
+                        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>
+                      </button>
+                      <button data-cc-toggle="airdrop" type="button" aria-label="隔空投送" class="cc-pressable cc-on-blue w-[58px] h-[58px] rounded-full inline-flex items-center justify-center text-white">
+                        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M8.5 15.5a5 5 0 1 1 7 0"/><path d="M5.6 18.4a9 9 0 1 1 12.8 0"/></svg>
+                      </button>
+                      <button data-cc-toggle="wifi" type="button" aria-label="无线局域网" class="cc-pressable cc-on-blue w-[58px] h-[58px] rounded-full inline-flex items-center justify-center text-white">
+                        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
+                      </button>
+                      <button data-cc-toggle="bluetooth" type="button" aria-label="蓝牙" class="cc-pressable cc-on-blue w-[58px] h-[58px] rounded-full inline-flex items-center justify-center text-white">
+                        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
+                      </button>
+                    </div>
+
+                    <!-- 2x2 Media Now Playing Card (border-radius: 36px) -->
+                    <div class="cc-interactive-card col-span-2 row-span-2 cc-glass rounded-[36px] p-3.5 flex flex-col justify-between h-[152px]">
+                      <div class="flex items-start justify-between">
+                        <div class="w-11 h-11 rounded-[14px] flex items-center justify-center shadow" style="background: linear-gradient(135deg, #FF2D55, #5E5CE6);">
+                          <svg class="w-6 h-6 text-white" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                        </div>
+                        <button type="button" aria-label="隔空播放" class="cc-pressable w-7 h-7 rounded-full bg-white/15 inline-flex items-center justify-center text-white/90">
+                          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><polygon points="12 15 17 21 7 21 12 15" fill="currentColor"/></svg>
+                        </button>
+                      </div>
+                      <div class="min-w-0">
+                        <p id="cc-song-title" class="text-[13.5px] font-semibold text-white truncate">Midnight City</p>
+                        <p id="cc-song-artist" class="text-[11px] text-white/65 truncate">M83</p>
+                      </div>
+                      <div class="flex items-center justify-between px-1 text-white">
+                        <button type="button" data-media-action="prev" class="cc-pressable opacity-85"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
+                        <button type="button" data-media-action="toggle" class="cc-pressable media-play-icon"><svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+                        <button type="button" data-media-action="next" class="cc-pressable opacity-85"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+                      </div>
+                    </div>
+
+                    <!-- Row 3 Left: Orientation Lock & Silent Mode (Perfect Circles) -->
+                    <button data-cc-toggle="orientation" type="button" aria-label="竖排方向锁定" class="cc-pressable cc-glass w-full aspect-square rounded-full inline-flex items-center justify-center text-white">
+                      <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>
+                        <rect x="9.5" y="11" width="5" height="4" rx="1"/>
+                        <path class="cc-lock-shackle" d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11"/>
+                      </svg>
+                    </button>
+                    <button data-cc-toggle="silent" type="button" aria-label="静音模式" class="cc-pressable cc-glass w-full aspect-square rounded-full inline-flex items-center justify-center text-white">
+                      <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <g class="cc-bell-body"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></g>
+                        <line class="cc-silent-slash" x1="3" y1="3" x2="21" y2="21"/>
+                      </svg>
+                    </button>
+
+                    <!-- Row 3-4 Right: Brightness & Volume Capsule Sliders (border-radius: 36px) -->
+                    <div data-cc-slider="brightness" aria-label="亮度" class="col-span-1 row-span-2 cc-vslider cc-glass relative w-full h-[152px] rounded-[36px] overflow-hidden cursor-ns-resize flex flex-col justify-end items-center pb-4">
+                      <div class="cc-vslider-fill absolute inset-x-0 bottom-0 bg-white/95 pointer-events-none" style="height: 88%;"></div>
+                      <svg class="w-7 h-7 relative z-10 text-[#1C1C1E] pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <circle class="cc-sun-core" cx="12" cy="12" r="4" fill="currentColor"/>
+                        <g class="cc-sun-rays">
+                          <line x1="12" y1="2.5" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="21.5"/>
+                          <line x1="2.5" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="21.5" y2="12"/>
+                          <line x1="5.3" y1="5.3" x2="7.1" y2="7.1"/><line x1="16.9" y1="16.9" x2="18.7" y2="18.7"/>
+                          <line x1="18.7" y1="5.3" x2="16.9" y2="7.1"/><line x1="7.1" y1="16.9" x2="5.3" y2="18.7"/>
+                        </g>
+                      </svg>
+                    </div>
+
+                    <div data-cc-slider="volume" aria-label="音量" class="col-span-1 row-span-2 cc-vslider cc-glass relative w-full h-[152px] rounded-[36px] overflow-hidden cursor-ns-resize flex flex-col justify-end items-center pb-4">
+                      <div class="cc-vslider-fill absolute inset-x-0 bottom-0 bg-white/95 pointer-events-none" style="height: 62%;"></div>
+                      <svg class="w-7 h-7 relative z-10 text-[#1C1C1E] pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"/>
+                        <path class="cc-vol-wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                        <path class="cc-vol-wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                        <line class="cc-vol-slash" x1="3" y1="3" x2="21" y2="21"/>
+                      </svg>
+                    </div>
+
+                    <!-- Row 4 Left: Focus 2x1 Full Capsule Pill -->
+                    <button data-cc-toggle="focus" type="button" aria-label="专注模式" class="cc-pressable col-span-2 cc-glass rounded-full h-[70px] px-3.5 flex items-center gap-2.5 text-white">
+                      <span class="cc-focus-icon-wrap w-10 h-10 rounded-full bg-white/15 inline-flex items-center justify-center shrink-0">
+                        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                      </span>
+                      <span id="cc-focus-label" class="text-[13.5px] font-medium truncate">专注模式</span>
+                    </button>
+
+                    <!-- Row 5: Flashlight, Timer, Calculator, Camera (Perfect Circles) -->
+                    <button data-cc-toggle="flashlight" type="button" aria-label="手电筒" class="cc-pressable cc-glass w-full aspect-square rounded-full inline-flex items-center justify-center text-white">
+                      <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                        <polygon class="cc-flash-beam" points="7,7 17,7 20,2 4,2" fill="#FF9F0A" stroke="none"/>
+                        <path d="M16 7c0 2-1.5 2.5-1.5 4.5V20a1.5 1.5 0 0 1-1.5 1.5h-2A1.5 1.5 0 0 1 9.5 20v-8.5C9.5 9.5 8 9 8 7V5h8z"/>
+                        <line x1="8" y1="7" x2="16" y2="7"/>
+                      </svg>
+                    </button>
+                    <button data-cc-launch="clock" type="button" aria-label="计时器" class="cc-pressable cc-glass w-full aspect-square rounded-full inline-flex items-center justify-center text-white">
+                      <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M10 2h4"/></svg>
+                    </button>
+                    <button data-cc-launch="calculator" type="button" aria-label="计算器" class="cc-pressable cc-glass w-full aspect-square rounded-full inline-flex items-center justify-center text-white">
+                      <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="3"/><line x1="8" y1="6" x2="16" y2="6"/><circle cx="8.5" cy="11.5" r="1" fill="currentColor"/><circle cx="12" cy="11.5" r="1" fill="currentColor"/><circle cx="15.5" cy="11.5" r="1" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1" fill="currentColor"/><circle cx="12" cy="15.5" r="1" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1" fill="currentColor"/></svg>
+                    </button>
+                    <button data-cc-launch="camera" type="button" aria-label="相机" class="cc-pressable cc-glass w-full aspect-square rounded-full inline-flex items-center justify-center text-white">
+                      <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+                    </button>
+
+                    <!-- Row 6: Dark Mode (Moon<->Sun Morph), Low Power, Screen Rec, Cellular -->
+                    <button data-cc-toggle="darkmode" type="button" aria-label="深色模式" class="cc-pressable cc-glass is-sun w-full aspect-square rounded-full inline-flex items-center justify-center text-white">
+                      <svg class="cc-theme-svg w-7 h-7" viewBox="0 0 24 24" fill="none">
+                        <mask id="moon-mask">
+                          <rect x="0" y="0" width="24" height="24" fill="white"/>
+                          <circle class="cc-theme-mask-cut" cx="16" cy="8" r="6" fill="black"/>
+                        </mask>
+                        <circle class="cc-theme-core" cx="12" cy="12" r="7" fill="currentColor" mask="url(#moon-mask)"/>
+                        <g class="cc-theme-rays" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                          <line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/>
+                          <line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/>
+                          <line x1="4.9" y1="4.9" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.1" y2="19.1"/>
+                          <line x1="19.1" y1="4.9" x2="17.7" y2="6.3"/><line x1="6.3" y1="17.7" x2="4.9" y2="19.1"/>
+                        </g>
+                      </svg>
+                    </button>
+                    <button data-cc-toggle="lowpower" type="button" aria-label="低电量模式" class="cc-pressable cc-glass w-full aspect-square rounded-full inline-flex items-center justify-center text-white">
+                      <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <rect x="2" y="7" width="17" height="10" rx="2.5"/><line x1="21" y1="10" x2="21" y2="14"/>
+                        <rect class="cc-lp-bar" x="5" y="10" width="5" height="4" rx="0.6" fill="currentColor" stroke="none"/>
+                      </svg>
+                    </button>
+                    <button data-cc-toggle="screenrec" type="button" aria-label="屏幕录制" class="cc-pressable cc-glass w-full aspect-square rounded-full inline-flex items-center justify-center text-white">
+                      <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle class="cc-rec-ring" cx="12" cy="12" r="8"/>
+                        <rect class="cc-rec-dot" x="7.5" y="7.5" width="9" height="9" rx="4.5" fill="currentColor" stroke="none"/>
+                      </svg>
+                    </button>
+                    <button data-cc-toggle="cellular" type="button" aria-label="蜂窝网络" class="cc-pressable cc-glass cc-on-green w-full aspect-square rounded-full inline-flex items-center justify-center text-white">
+                      <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                        <path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- CC PAGE 1: Expanded Media & Spatial Audio -->
+                <div data-cc-page-panel="1" class="cc-page hidden w-full flex-col gap-4 transition-all duration-300">
+                  <div class="cc-interactive-card cc-glass rounded-[36px] p-5 flex flex-col gap-5">
+                    <div class="flex items-center gap-3.5">
+                      <div class="w-16 h-16 rounded-[16px] flex items-center justify-center shadow-lg shrink-0" style="background: linear-gradient(135deg, #FF2D55, #5E5CE6);">
+                        <svg class="w-8 h-8 text-white" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                      </div>
+                      <div class="min-w-0">
+                        <p class="cc-p1-title text-[16px] font-semibold truncate">Midnight City</p>
+                        <p class="cc-p1-artist text-[12.5px] text-white/65 truncate">M83 · Hurry Up, We're Dreaming</p>
+                      </div>
+                    </div>
+                    <div class="flex flex-col gap-1.5">
+                      <div class="h-1.5 w-full rounded-full bg-white/20 overflow-hidden"><div class="w-2/5 h-full bg-white rounded-full"></div></div>
+                      <div class="flex justify-between text-[11px] text-white/60 tabular-nums"><span>1:34</span><span>4:03</span></div>
+                    </div>
+                    <div class="flex items-center justify-around py-1 text-white">
+                      <button type="button" data-media-action="prev" class="cc-pressable"><svg class="w-8 h-8" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
+                      <button type="button" data-media-action="toggle" class="cc-pressable media-play-icon w-14 h-14 rounded-full bg-white/15 inline-flex items-center justify-center"><svg class="w-7 h-7" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+                      <button type="button" data-media-action="next" class="cc-pressable"><svg class="w-8 h-8" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+                    </div>
+                  </div>
+                  <div class="cc-interactive-card cc-glass rounded-[28px] p-4 flex items-center justify-between">
+                    <span class="text-[13.5px] font-medium">空间音频 · 头部追踪</span>
+                    <button type="button" class="cc-pressable cc-on-blue px-3.5 py-1.5 rounded-full text-[12px] font-semibold">已开启</button>
+                  </div>
+                </div>
+
+                <!-- CC PAGE 2: Expanded Connectivity -->
+                <div data-cc-page-panel="2" class="cc-page hidden w-full transition-all duration-300">
+                  <div class="cc-interactive-card cc-glass rounded-[36px] p-4 grid grid-cols-2 gap-3">
+                    <button data-cc-toggle="airplane" type="button" class="cc-pressable rounded-full p-2.5 bg-white/12 flex items-center gap-2.5 text-left"><span class="w-9 h-9 rounded-full bg-white/15 inline-flex items-center justify-center"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg></span><span class="text-[13px] font-medium">飞行模式</span></button>
+                    <button data-cc-toggle="wifi" type="button" class="cc-pressable cc-on-blue rounded-full p-2.5 flex items-center gap-2.5 text-left"><span class="w-9 h-9 rounded-full bg-white/15 inline-flex items-center justify-center"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg></span><span class="text-[13px] font-medium">无线局域网</span></button>
+                    <button data-cc-toggle="bluetooth" type="button" class="cc-pressable cc-on-blue rounded-full p-2.5 flex items-center gap-2.5 text-left"><span class="w-9 h-9 rounded-full bg-white/15 inline-flex items-center justify-center"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg></span><span class="text-[13px] font-medium">蓝牙</span></button>
+                    <button data-cc-toggle="cellular" type="button" class="cc-pressable cc-on-green rounded-full p-2.5 flex items-center gap-2.5 text-left"><span class="w-9 h-9 rounded-full bg-white/15 inline-flex items-center justify-center"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg></span><span class="text-[13px] font-medium">蜂窝网络</span></button>
+                  </div>
+                </div>
+
+              </div>
+
+              <!-- Right-Edge Vertical 3-Page Switcher -->
+              <div class="absolute right-[-4px] top-1/2 -translate-y-1/2 flex flex-col items-center gap-6 text-white">
+                <button data-cc-page="0" type="button" aria-label="常用控制" class="cc-page-dot opacity-100 active:scale-90 transition-opacity">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+                </button>
+                <button data-cc-page="1" type="button" aria-label="媒体播放" class="cc-page-dot opacity-35 active:scale-90 transition-opacity">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                </button>
+                <button data-cc-page="2" type="button" aria-label="连接性" class="cc-page-dot opacity-35 active:scale-90 transition-opacity">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><circle cx="12" cy="19" r="1.5" fill="currentColor"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Visible Bottom Home Indicator inside Control Center (Tap OR Swipe Up to Dismiss) -->
+          <div id="cc-home-indicator-zone" class="w-full h-[36px] flex items-end justify-center pb-[9px] cursor-pointer touch-none">
+            <div class="w-[134px] h-[5px] rounded-full bg-white/85"></div>
+          </div>
+
+          <!-- Slide-to-Power-Off Confirmation Overlay -->
+          <div id="cc-power-sheet" class="hidden absolute inset-0 z-50 flex flex-col items-center justify-between py-20 px-8" style="background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(28px);">
+            <div class="w-full max-w-[270px] h-[64px] rounded-full bg-white/15 p-1.5 flex items-center gap-3 border border-white/15">
+              <div class="w-[52px] h-[52px] rounded-full bg-white text-[#FF3B30] flex items-center justify-center shadow">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+              </div>
+              <span class="text-[16px] font-medium text-white/90 tracking-wide">滑动来关机</span>
+            </div>
+            <button id="cc-power-cancel" type="button" class="flex flex-col items-center gap-2 active:scale-90 transition-transform">
+              <span class="w-14 h-14 rounded-full bg-white/20 flex items-center justify-center text-white">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </span>
+              <span class="text-[13px] text-white/85">取消</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- SPOTLIGHT SEARCH OVERLAY                                        -->
+        <!-- =============================================================== -->
+        <div id="spotlight-overlay" class="hidden absolute inset-0 z-[60] flex flex-col px-5 pt-[66px] pb-8" style="background: rgba(10, 14, 24, 0.46); backdrop-filter: blur(32px) saturate(185%); -webkit-backdrop-filter: blur(32px) saturate(185%);">
+          <div class="flex items-center gap-2.5">
+            <div class="lg-glass flex-1 h-[40px] rounded-full px-3.5 flex items-center gap-2">
+              <svg class="w-4 h-4 opacity-75 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="spotlight-input" type="text" placeholder="搜索 App..." class="bg-transparent border-none text-[15px] text-white placeholder-white/65 focus:outline-none w-full">
+            </div>
+            <button id="spotlight-close" type="button" class="text-[15px] font-medium text-white px-1 active:opacity-60">取消</button>
+          </div>
+          <p class="text-[12px] font-semibold text-white/65 mt-5 mb-3 px-1">Siri 建议与匹配结果</p>
+          <div id="spotlight-results" class="grid grid-cols-4 gap-y-4 justify-items-center"></div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- APP LAUNCH MORPH WINDOW (Interactive Built-in Apps)             -->
+        <!-- =============================================================== -->
+        <div id="app-launch-window" class="hidden absolute z-[55] overflow-hidden flex flex-col shadow-2xl" style="background: var(--app-bg); color: var(--app-text);">
+          <div id="app-window-content" class="flex-1 flex flex-col overflow-hidden"></div>
+        </div>
+
+        <!-- Global Bottom Home Indicator (for Apps / Spotlight) -->
+        <div id="global-home-indicator" class="hidden absolute bottom-0 inset-x-0 z-[58] h-[30px] items-end justify-center pb-[9px] cursor-pointer touch-none">
+          <div class="w-[134px] h-[5px] rounded-full bg-current opacity-60"></div>
+        </div>
+
+        <!-- Toast Pill -->
+        <div id="ios-toast" class="pointer-events-none absolute top-[58px] left-1/2 -translate-x-1/2 z-[85] lg-glass px-4 py-1.5 rounded-full text-[12.5px] font-medium text-white opacity-0 transition-opacity duration-200 whitespace-nowrap"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. RESPONSIVE VIEWPORT SCALING (Always fits cleanly on screen)
+    // =========================================================================
+    function scalePhoneStage() {
+      const stage = document.getElementById('iphone-stage');
+      const pad = 20;
+      const scaleX = (window.innerWidth - pad) / 405;
+      const scaleY = (window.innerHeight - pad) / 864;
+      const scale = Math.min(1, scaleX, scaleY);
+      stage.style.transform = `scale(${scale.toFixed(4)})`;
+    }
+    window.addEventListener('resize', scalePhoneStage);
+    scalePhoneStage();
+
+    // =========================================================================
+    // 2. SPRING PHYSICS SOLVER
+    // =========================================================================
+    class Spring {
+      constructor({ stiffness = 340, damping = 32, mass = 1, value = 0, precision = 0.005 } = {}) {
+        this.stiffness = stiffness;
+        this.damping = damping;
+        this.mass = mass;
+        this.value = value;
+        this.target = value;
+        this.precision = precision;
+        this.velocity = 0;
+        this.rafId = null;
+        this.onUpdate = null;
+        this.onRest = null;
+        this.lastTime = 0;
+      }
+      setTarget(target) {
+        this.target = target;
+        if (!this.rafId) {
+          this.lastTime = performance.now();
+          this.rafId = requestAnimationFrame((t) => this.step(t));
+        }
+      }
+      snap(value) {
+        if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = null; }
+        this.value = value;
+        this.target = value;
+        this.velocity = 0;
+        if (this.onUpdate) this.onUpdate(value);
+      }
+      step(now) {
+        const dt = Math.min((now - this.lastTime) / 1000, 0.032) || 0.016;
+        this.lastTime = now;
+        const accel = (-this.stiffness * (this.value - this.target) - this.damping * this.velocity) / this.mass;
+        this.velocity += accel * dt;
+        this.value += this.velocity * dt;
+        if (this.onUpdate) this.onUpdate(this.value);
+        if (Math.abs(this.velocity) < this.precision && Math.abs(this.value - this.target) < this.precision) {
+          this.value = this.target;
+          this.velocity = 0;
+          if (this.onUpdate) this.onUpdate(this.value);
+          this.rafId = null;
+          if (this.onRest) this.onRest();
+          return;
+        }
+        this.rafId = requestAnimationFrame((t) => this.step(t));
+      }
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('ios-toast');
+      t.textContent = msg;
+      t.classList.remove('opacity-0');
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => t.classList.add('opacity-0'), 1800);
+    }
+
+    // =========================================================================
+    // 3. LIVE CLOCK & DATE
+    // =========================================================================
+    const WEEKDAYS_ZH = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+    function updateLiveClock() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const ss = String(now.getSeconds()).padStart(2, '0');
+      document.getElementById('status-clock').textContent = `${hh}:${mm}`;
+      const wd = document.getElementById('today-cal-weekday');
+      const dy = document.getElementById('today-cal-day');
+      if (wd) wd.textContent = WEEKDAYS_ZH[now.getDay()];
+      if (dy) dy.textContent = String(now.getDate());
+
+      const sec = now.getSeconds();
+      const min = now.getMinutes() + sec / 60;
+      const hr = (now.getHours() % 12) + min / 60;
+      document.querySelectorAll('.live-clock-hr').forEach((el) => el.setAttribute('transform', `rotate(${(hr * 30).toFixed(1)} 30 30)`));
+      document.querySelectorAll('.live-clock-min').forEach((el) => el.setAttribute('transform', `rotate(${(min * 6).toFixed(1)} 30 30)`));
+      document.querySelectorAll('.live-clock-sec').forEach((el) => el.setAttribute('transform', `rotate(${(sec * 6).toFixed(1)} 30 30)`));
+
+      const dig = document.getElementById('clock-app-digital');
+      if (dig) dig.textContent = `${hh}:${mm}:${ss}`;
+    }
+    setInterval(updateLiveClock, 1000);
+
+    // =========================================================================
+    // 4. NATIVE iOS APP CATALOG & CRISP SVG ICONS
+    // =========================================================================
+    const ALL_APPS = [
+      { id: 'facetime', name: 'FaceTime', bg: 'linear-gradient(180deg, #5CE875 0%, #19B838 100%)', cat: '建议' },
+      { id: 'calendar', name: '日历', bg: '#FFFFFF', cat: '效率与财务' },
+      { id: 'photos', name: '照片', bg: '#FFFFFF', cat: '娱乐' },
+      { id: 'camera', name: '相机', bg: 'linear-gradient(180deg, #EAEAF0 0%, #B4B8C0 100%)', cat: '娱乐' },
+      { id: 'mail', name: '邮件', bg: 'linear-gradient(180deg, #1E7EF8 0%, #5AC8FA 100%)', badge: '5', cat: '效率与财务' },
+      { id: 'clock', name: '时钟', bg: '#1C1C1E', cat: '最近添加' },
+      { id: 'maps', name: '地图', bg: '#ECEFF4', cat: '建议' },
+      { id: 'weather', name: '天气', bg: 'linear-gradient(180deg, #1A62C6 0%, #53B3F9 100%)', cat: '最近添加' },
+      { id: 'notes', name: '备忘录', bg: '#FFFFFF', cat: '效率与财务' },
+      { id: 'reminders', name: '提醒事项', bg: '#FFFFFF', cat: '效率与财务' },
+      { id: 'appstore', name: 'App Store', bg: 'linear-gradient(180deg, #27B2FF 0%, #0066F5 100%)', cat: '建议' },
+      { id: 'settings', name: '设置', bg: 'linear-gradient(180deg, #E2E4E9 0%, #8E929B 100%)', cat: '最近添加' },
+      { id: 'calculator', name: '计算器', bg: 'linear-gradient(180deg, #2C2C2E 0%, #141416 100%)', cat: '效率与财务' },
+      { id: 'health', name: '健康', bg: '#FFFFFF', cat: '建议' },
+      { id: 'wallet', name: '钱包', bg: '#1C1C1E', cat: '效率与财务' },
+      { id: 'music', name: '音乐', bg: 'linear-gradient(180deg, #FF5C77 0%, #FA233B 100%)', cat: '娱乐' },
+      { id: 'podcasts', name: '播客', bg: 'linear-gradient(180deg, #D55EFF 0%, #7C2AE8 100%)', cat: '娱乐' },
+      { id: 'books', name: '图书', bg: 'linear-gradient(180deg, #FF9E2C 0%, #FF6200 100%)', cat: '娱乐' },
+      { id: 'stocks', name: '股市', bg: '#18181A', cat: '效率与财务' },
+      { id: 'home', name: '家庭', bg: '#FFFFFF', cat: '最近添加' },
+      { id: 'watch', name: 'Watch', bg: '#141416', cat: '最近添加' },
+      { id: 'files', name: '文件', bg: '#FFFFFF', cat: '效率与财务' },
+      { id: 'phone', name: '电话', bg: 'linear-gradient(180deg, #5CE875 0%, #19B838 100%)', cat: '建议' },
+      { id: 'safari', name: 'Safari', bg: '#FFFFFF', cat: '建议' },
+      { id: 'messages', name: '信息', bg: 'linear-gradient(180deg, #5CE875 0%, #19B838 100%)', badge: '2', cat: '建议' },
+    ];
+    const APP_BY_ID = Object.fromEntries(ALL_APPS.map((a) => [a.id, a]));
+
+    function renderIOSIconSVG(id) {
+      const now = new Date();
+      const wdShort = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()];
+      const dayNum = now.getDate();
+      const sheen = `<div class="absolute inset-0 pointer-events-none" style="background: linear-gradient(160deg, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.02) 45%, transparent 65%); box-shadow: inset 0 0.8px 0.8px rgba(255,255,255,0.45);"></div>`;
+
+      switch (id) {
+        case 'facetime': return `${sheen}<svg class="relative z-10 w-[72%] h-[72%]" viewBox="0 0 48 48" fill="none"><rect x="6" y="13.5" width="24" height="21" rx="5.5" fill="#FFF"/><path d="M31.5 20.2L40.6 14.5C41.8 13.7 43.4 14.6 43.4 16V32C43.4 33.4 41.8 34.3 40.6 33.5L31.5 27.8V20.2Z" fill="#FFF"/></svg>`;
+        case 'calendar': return `<div class="relative z-10 w-full h-full flex flex-col items-center justify-center leading-none"><span class="text-[9.5px] font-semibold text-[#FF3B30] mt-0.5">${wdShort}</span><span class="text-[30px] font-normal text-[#1C1C1E] -mt-0.5 tabular-nums">${dayNum}</span></div>`;
+        case 'photos': return `<svg class="relative z-10 w-[84%] h-[84%]" viewBox="0 0 60 60"><g transform="translate(30,30)"><rect x="-5.4" y="-24" width="10.8" height="21" rx="5.4" fill="#FF8A00" opacity="0.88"/><rect x="-5.4" y="-24" width="10.8" height="21" rx="5.4" fill="#FFD60A" opacity="0.88" transform="rotate(45)"/><rect x="-5.4" y="-24" width="10.8" height="21" rx="5.4" fill="#5AC838" opacity="0.88" transform="rotate(90)"/><rect x="-5.4" y="-24" width="10.8" height="21" rx="5.4" fill="#34C7D8" opacity="0.88" transform="rotate(135)"/><rect x="-5.4" y="-24" width="10.8" height="21" rx="5.4" fill="#2D8CFF" opacity="0.88" transform="rotate(180)"/><rect x="-5.4" y="-24" width="10.8" height="21" rx="5.4" fill="#9B51E0" opacity="0.88" transform="rotate(225)"/><rect x="-5.4" y="-24" width="10.8" height="21" rx="5.4" fill="#DF48B8" opacity="0.88" transform="rotate(270)"/><rect x="-5.4" y="-24" width="10.8" height="21" rx="5.4" fill="#FF3B30" opacity="0.88" transform="rotate(315)"/><circle cx="0" cy="0" r="4.5" fill="#FFF"/></g></svg>`;
+        case 'camera': return `${sheen}<svg class="relative z-10 w-[82%] h-[82%]" viewBox="0 0 60 60" fill="none"><rect x="21" y="13" width="18" height="7" rx="3" fill="#2C2C2E"/><rect x="7" y="17" width="46" height="30" rx="6" fill="#2C2C2E"/><circle cx="30" cy="32" r="10.5" fill="#1C1C1E" stroke="#8E8E93" stroke-width="1.8"/><circle cx="30" cy="32" r="6.5" fill="#3A3A3C"/><circle cx="30" cy="32" r="3.5" fill="#141416"/><circle cx="46" cy="22" r="2" fill="#FFD60A"/></svg>`;
+        case 'mail': return `${sheen}<svg class="relative z-10 w-[74%] h-[74%]" viewBox="0 0 48 48" fill="none"><rect x="6" y="12.5" width="36" height="23" rx="3.2" fill="#FFF"/><path d="M7.5 14L24 25.8L40.5 14" stroke="#389CFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+        case 'clock': return `<svg class="relative z-10 w-[88%] h-[88%]" viewBox="0 0 60 60"><circle cx="30" cy="30" r="25" fill="#FFF"/><g fill="#1C1C1E" font-size="6.2" font-weight="600" text-anchor="middle" dominant-baseline="central"><text x="30" y="10.5">12</text><text x="49.5" y="30">3</text><text x="30" y="49.5">6</text><text x="10.5" y="30">9</text></g><line class="live-clock-hr" x1="30" y1="30" x2="30" y2="17" stroke="#1C1C1E" stroke-width="2.5" stroke-linecap="round"/><line class="live-clock-min" x1="30" y1="30" x2="30" y2="12" stroke="#1C1C1E" stroke-width="1.9" stroke-linecap="round"/><line class="live-clock-sec" x1="30" y1="34" x2="30" y2="10" stroke="#FF9500" stroke-width="1.1" stroke-linecap="round"/><circle cx="30" cy="30" r="2" fill="#FF9500"/></svg>`;
+        case 'maps': return `<svg class="relative z-10 w-full h-full" viewBox="0 0 60 60" fill="none"><rect width="60" height="60" fill="#ECEFF2"/><rect x="0" y="0" width="24" height="28" fill="#82D968"/><rect x="28" y="0" width="32" height="24" fill="#9DE388"/><rect x="0" y="34" width="22" height="26" fill="#FF92B2"/><rect x="28" y="32" width="32" height="28" fill="#D4F0C8"/><path d="M0 16L60 48" stroke="#FFD84D" stroke-width="4.5"/><path d="M25 0V60M0 31H60" stroke="#FFF" stroke-width="6"/><circle cx="24" cy="34" r="11" fill="#0A84FF" stroke="#FFF" stroke-width="2"/><path d="M24 27L28.5 38L24 35.5L19.5 38L24 27Z" fill="#FFF"/></svg>`;
+        case 'weather': return `${sheen}<svg class="relative z-10 w-[84%] h-[84%]" viewBox="0 0 60 60" fill="none"><circle cx="38" cy="23" r="10" fill="#FFD60A"/><path d="M17.5 41.5H39C43.5 41.5 47 38 47 33.5C47 29.4 43.9 26 39.9 25.5C38.5 20.6 34 17 28.7 17C22.4 17 17.3 22.1 17.3 28.4C13.8 29.2 11 32.5 11 36.5C11 39.4 13.9 41.5 17.5 41.5Z" fill="#FFF" opacity="0.96"/></svg>`;
+        case 'notes': return `<div class="relative z-10 w-full h-full flex flex-col"><div class="h-[28%] w-full" style="background: linear-gradient(180deg, #FCE043 0%, #F5B800 100%);"></div><div class="h-[2px] w-full border-b border-dashed border-[#D1D5DB]"></div><div class="flex-1 flex flex-col justify-evenly px-2 py-1"><div class="h-[1.2px] bg-[#E5E7EB]"></div><div class="h-[1.2px] bg-[#E5E7EB]"></div><div class="h-[1.2px] bg-[#E5E7EB]"></div></div></div>`;
+        case 'reminders': return `<div class="relative z-10 w-full h-full flex flex-col justify-evenly px-2.5 py-2"><div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#0A84FF]"></span><div class="h-[1.5px] flex-1 bg-[#D1D1D6]"></div></div><div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#FF3B30]"></span><div class="h-[1.5px] flex-1 bg-[#D1D1D6]"></div></div><div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#FF9500]"></span><div class="h-[1.5px] flex-1 bg-[#D1D1D6]"></div></div></div>`;
+        case 'stocks': return `<svg class="relative z-10 w-full h-full" viewBox="0 0 60 60" fill="none"><path d="M0 37L8 33L15 40L24 28L33 34L42 20L50 26L60 18" stroke="#FFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="42" y1="0" x2="42" y2="60" stroke="#0A84FF" stroke-width="1.5"/><circle cx="42" cy="20" r="3" fill="#0A84FF"/></svg>`;
+        case 'calculator': return `${sheen}<svg class="relative z-10 w-[78%] h-[78%]" viewBox="0 0 48 48" fill="none"><rect x="8.5" y="7.5" width="31" height="8" rx="3" fill="rgba(255,255,255,0.14)"/><circle cx="14" cy="21.5" r="3.6" fill="#636366"/><circle cx="24" cy="21.5" r="3.6" fill="#636366"/><circle cx="34" cy="21.5" r="3.6" fill="#FF9F0A"/><circle cx="14" cy="30.2" r="3.6" fill="#48484A"/><circle cx="24" cy="30.2" r="3.6" fill="#48484A"/><circle cx="34" cy="30.2" r="3.6" fill="#FF9F0A"/><rect x="10.4" y="35.6" width="17.2" height="7.2" rx="3.6" fill="#48484A"/><circle cx="34" cy="39.2" r="3.6" fill="#FF9F0A"/></svg>`;
+        case 'appstore': return `${sheen}<svg class="relative z-10 w-[74%] h-[74%]" viewBox="0 0 48 48" fill="none"><path d="M24 9.5L11.5 31.8M24 9.5L36.5 31.8M9.5 29H38.5M10.2 35.2L8.4 38.5M37.8 35.2L39.6 38.5" stroke="#FFF" stroke-width="4.4" stroke-linecap="round"/></svg>`;
+        case 'health': return `<svg class="relative z-10 w-[84%] h-[84%]" viewBox="0 0 60 60" fill="none"><path d="M39.5 14C36.6 14 34.4 15.7 33.5 17.3C32.6 15.7 30.4 14 27.5 14C23.4 14 20.5 17.2 20.5 21.2C20.5 27.2 29.8 33.4 33.5 36.2C37.2 33.4 46.5 27.2 46.5 21.2C46.5 17.2 43.6 14 39.5 14Z" fill="#FF2D55"/></svg>`;
+        case 'wallet': return `<svg class="relative z-10 w-[78%] h-[78%]" viewBox="0 0 48 48" fill="none"><rect x="8" y="9" width="32" height="10" rx="2.5" fill="#0A84FF"/><rect x="8" y="13" width="32" height="10" rx="2.5" fill="#FFCC00"/><rect x="8" y="17" width="32" height="10" rx="2.5" fill="#34C759"/><rect x="8" y="21" width="32" height="10" rx="2.5" fill="#FF5E3A"/><path d="M8 24H19C19.8 26.4 21.7 28 24 28C26.3 28 28.2 26.4 29 24H40V36C40 37.7 38.7 39 37 39H11C9.3 39 8 37.7 8 36V24Z" fill="#E5E5EA"/></svg>`;
+        case 'settings': return `${sheen}<svg class="relative z-10 w-[86%] h-[86%]" viewBox="0 0 60 60" fill="none"><circle cx="30" cy="30" r="21" stroke="#2C2C2E" stroke-width="5" stroke-dasharray="3.2 2.4"/><circle cx="30" cy="30" r="18.5" fill="#52555E" stroke="#E5E7EB" stroke-width="1.5"/><circle cx="30" cy="30" r="13.5" fill="#D1D5DB" stroke="#3A3A3C" stroke-width="1.5"/><circle cx="30" cy="30" r="9.5" fill="#3A3A3C"/><circle cx="30" cy="30" r="4" fill="#D1D5DB"/></svg>`;
+        case 'podcasts': return `${sheen}<svg class="relative z-10 w-[76%] h-[76%]" viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="16" stroke="rgba(255,255,255,0.85)" stroke-width="2.4" stroke-dasharray="74 26" stroke-dashoffset="-13" stroke-linecap="round"/><circle cx="24" cy="24" r="10" stroke="rgba(255,255,255,0.9)" stroke-width="2.4" stroke-dasharray="46 18" stroke-dashoffset="-9" stroke-linecap="round"/><circle cx="24" cy="22" r="4" fill="#FFF"/><path d="M21 29.5C21 27.6 22.3 26.5 24 26.5C25.7 26.5 27 27.6 27 29.5L25.8 39.5C25.6 40.5 24.9 41 24 41C23.1 41 22.4 40.5 22.2 39.5L21 29.5Z" fill="#FFF"/></svg>`;
+        case 'books': return `${sheen}<svg class="relative z-10 w-[72%] h-[72%]" viewBox="0 0 48 48" fill="none"><path d="M24 14C20 11.2 13 10.5 7 12V35C13 33.5 20 34.2 24 37C28 34.2 35 33.5 41 35V12C35 10.5 28 11.2 24 14Z" fill="#FFF"/><line x1="24" y1="14" x2="24" y2="37" stroke="#FF7A00" stroke-width="1.5"/></svg>`;
+        case 'home': return `<svg class="relative z-10 w-[78%] h-[78%]" viewBox="0 0 60 60" fill="none"><path d="M30 10L10 27V48C10 49.7 11.3 51 13 51H47C48.7 51 50 49.7 50 48V27L30 10Z" fill="#FF9500"/><path d="M30 20L17 31V45H43V31L30 20Z" fill="#FFD37A" opacity="0.75"/></svg>`;
+        case 'watch': return `${sheen}<svg class="relative z-10 w-[80%] h-[80%]" viewBox="0 0 60 60" fill="none"><rect x="19" y="10" width="22" height="40" rx="11" stroke="#FFF" stroke-width="2.2"/><rect x="16" y="21" width="4" height="8" rx="1.5" fill="#D1D5DB"/></svg>`;
+        case 'files': return `<svg class="relative z-10 w-[78%] h-[78%]" viewBox="0 0 48 48" fill="none"><path d="M6 15C6 12.8 7.8 11 10 11H19L23 15H38C40.2 15 42 16.8 42 19V35C42 37.2 40.2 39 38 39H10C7.8 39 6 37.2 6 35V15Z" fill="#0A84FF"/><rect x="6" y="19" width="36" height="20" rx="4" fill="#38BDF8"/></svg>`;
+        case 'phone': return `${sheen}<svg class="relative z-10 w-[68%] h-[68%]" viewBox="0 0 48 48" fill="none"><path d="M14.6 9.5C15.5 8.8 16.8 9 17.5 9.9L21 14.7C21.6 15.5 21.5 16.7 20.8 17.4L18.4 19.8C19.8 22.9 22.3 25.4 25.4 26.8L27.8 24.4C28.5 23.7 29.7 23.6 30.5 24.2L35.3 27.7C36.2 28.4 36.4 29.7 35.7 30.6L33.5 33.4C31.9 35.4 29.2 36.2 26.7 35.3C19.5 32.7 13.7 26.9 11.1 19.7C10.2 17.2 11 14.5 13 12.9L14.6 9.5Z" fill="#FFF"/></svg>`;
+        case 'safari': return `<svg class="relative z-10 w-[88%] h-[88%]" viewBox="0 0 60 60" fill="none"><circle cx="30" cy="30" r="25" fill="#007AFF"/><circle cx="30" cy="30" r="21.5" stroke="rgba(255,255,255,0.85)" stroke-width="1.8" stroke-dasharray="1.1 3.4"/><polygon points="30,30 43.5,16.5 33.8,33.8" fill="#FF3B30"/><polygon points="30,30 16.5,43.5 26.2,26.2" fill="#FFF"/><circle cx="30" cy="30" r="1.8" fill="#E5E5EA"/></svg>`;
+        case 'messages': return `${sheen}<svg class="relative z-10 w-[72%] h-[72%]" viewBox="0 0 48 48" fill="none"><path d="M24 10C14.6 10 7 16.1 7 23.7C7 27.6 9.1 31.1 12.4 33.6C11.9 35.9 10.6 38 9.8 39C12.7 39 15.8 37.8 17.8 36.6C19.7 37.1 21.8 37.4 24 37.4C33.4 37.4 41 31.3 41 23.7C41 16.1 33.4 10 24 10Z" fill="#FFF"/></svg>`;
+        case 'music': return `${sheen}<svg class="relative z-10 w-[70%] h-[70%]" viewBox="0 0 48 48" fill="none"><path d="M19.5 33.5V15L35.5 11.5V30" stroke="#FFF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.5 19.2L35.5 15.7" stroke="#FFF" stroke-width="3.8" stroke-linecap="round"/><ellipse cx="15.8" cy="34" rx="4.9" ry="3.7" transform="rotate(-18 15.8 34)" fill="#FFF"/><ellipse cx="31.8" cy="30.5" rx="4.9" ry="3.7" transform="rotate(-18 31.8 30.5)" fill="#FFF"/></svg>`;
+        default: return `${sheen}<span class="text-white font-bold text-lg">${id[0].toUpperCase()}</span>`;
+      }
+    }
+
+    // =========================================================================
+    // 5. HOME SCREEN RENDERING, JIGGLE EDIT MODE & DRAG REORDER
+    // =========================================================================
+    let isEditMode = false;
+    let page1Items = [
+      { kind: 'widget', id: 'w-weather', row: 0, col: 0, w: 2, h: 2 },
+      { kind: 'app', id: 'facetime', row: 0, col: 2 },
+      { kind: 'app', id: 'calendar', row: 0, col: 3 },
+      { kind: 'app', id: 'photos', row: 1, col: 2 },
+      { kind: 'app', id: 'camera', row: 1, col: 3 },
+      { kind: 'app', id: 'mail', row: 2, col: 0 },
+      { kind: 'app', id: 'clock', row: 2, col: 1 },
+      { kind: 'app', id: 'maps', row: 2, col: 2 },
+      { kind: 'app', id: 'weather', row: 2, col: 3 },
+      { kind: 'app', id: 'notes', row: 3, col: 0 },
+      { kind: 'app', id: 'reminders', row: 3, col: 1 },
+      { kind: 'app', id: 'appstore', row: 3, col: 2 },
+      { kind: 'app', id: 'settings', row: 3, col: 3 },
+      { kind: 'app', id: 'calculator', row: 4, col: 0 },
+      { kind: 'app', id: 'health', row: 4, col: 1 },
+      { kind: 'app', id: 'wallet', row: 4, col: 2 },
+      { kind: 'app', id: 'music', row: 4, col: 3 },
+    ];
+
+    let page2Items = [
+      { kind: 'widget', id: 'w-music-wide', row: 0, col: 0, w: 4, h: 2 },
+      { kind: 'widget', id: 'w-fitness', row: 2, col: 0, w: 2, h: 2 },
+      { kind: 'app', id: 'podcasts', row: 2, col: 2 },
+      { kind: 'app', id: 'books', row: 2, col: 3 },
+      { kind: 'app', id: 'stocks', row: 3, col: 2 },
+      { kind: 'app', id: 'home', row: 3, col: 3 },
+      { kind: 'app', id: 'watch', row: 4, col: 0 },
+      { kind: 'app', id: 'files', row: 4, col: 1 },
+    ];
+
+    let dockItems = ['phone', 'safari', 'messages', 'music'];
+    let dragState = null;
+
+    function setHomeEditMode(on) {
+      isEditMode = on;
+      document.getElementById('home-edit-done-btn').classList.toggle('hidden', !on);
+      renderAllHomeGrids();
+    }
+    document.getElementById('home-edit-done-btn').addEventListener('click', () => setHomeEditMode(false));
+
+    function createAppIconEl(app, { isDock = false, index = 0, row = 0, col = 0, page = 1 } = {}) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.dragId = app.id;
+      btn.dataset.page = String(page);
+      btn.className = 'w-[60px] flex flex-col items-center focus:outline-none relative select-none';
+      if (!isDock) {
+        btn.style.gridColumn = `${col + 1} / span 1`;
+        btn.style.gridRow = `${row + 1} / span 1`;
+      }
+      const jig = isEditMode ? (index % 2 === 0 ? 'is-jiggling-a' : 'is-jiggling-b') : '';
+      btn.innerHTML = `
+        <div class="jiggle-wrap w-full flex flex-col items-center ${jig}">
+          <div class="relative">
+            <div class="icon-squircle ios-squircle w-[60px] h-[60px] flex items-center justify-center transition-transform duration-150" style="background: ${app.bg};">
+              ${renderIOSIconSVG(app.id)}
+            </div>
+            ${app.badge && !isEditMode ? `<span class="absolute -top-1.5 -right-1.5 z-20 min-w-[20px] h-[20px] px-1 rounded-full bg-[#FF3B30] text-white text-[11px] font-semibold flex items-center justify-center shadow">${app.badge}</span>` : ''}
+            ${isEditMode && !isDock ? `<span class="rm-app-btn absolute -top-1.5 -left-1.5 z-30 w-5 h-5 rounded-full bg-white/92 text-black flex items-center justify-center shadow cursor-pointer"><svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><line x1="5" y1="12" x2="19" y2="12"/></svg></span>` : ''}
+          </div>
+          ${isDock ? '' : `<span class="ios-label max-w-[66px] truncate">${app.name}</span>`}
+        </div>
+      `;
+
+      const sq = btn.querySelector('.icon-squircle');
+      const rm = btn.querySelector('.rm-app-btn');
+      if (rm) {
+        rm.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (page === 1) page1Items = page1Items.filter((it) => it.id !== app.id);
+          else page2Items = page2Items.filter((it) => it.id !== app.id);
+          renderAllHomeGrids();
+          showToast(`已移除「${app.name}」`);
+        });
+      }
+
+      let holdTimer = null, didHold = false, sx = 0, sy = 0;
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('.rm-app-btn')) return;
+        didHold = false; sx = e.clientX; sy = e.clientY;
+        if (isEditMode && !isDock) {
+          e.stopPropagation();
+          startIconDrag(btn, app.id, page, e);
+          return;
+        }
+        sq.style.transform = 'scale(0.90)';
+        holdTimer = setTimeout(() => {
+          if (swiping) return;
+          didHold = true;
+          sq.style.transform = 'scale(1)';
+          setHomeEditMode(true);
+        }, 420);
+      });
+      btn.addEventListener('pointermove', (e) => {
+        if (Math.hypot(e.clientX - sx, e.clientY - sy) > 8) { clearTimeout(holdTimer); sq.style.transform = 'scale(1)'; }
+      });
+      btn.addEventListener('pointerup', () => {
+        clearTimeout(holdTimer);
+        sq.style.transform = 'scale(1)';
+        if (!didHold && !isEditMode && !dragState && !swiping && !suppressPagerClick) {
+          launchApp(sq, app);
+        }
+      });
+      btn.addEventListener('pointercancel', () => { clearTimeout(holdTimer); sq.style.transform = 'scale(1)'; });
+      return btn;
+    }
+
+    function createWidgetEl(wItem, index = 0) {
+      const wrap = document.createElement('div');
+      wrap.dataset.dragId = wItem.id;
+      const isWide = wItem.w === 4;
+      wrap.className = `${isWide ? 'w-[338px]' : 'w-[158px]'} h-[176px] flex flex-col items-center relative select-none`;
+      wrap.style.gridColumn = `${wItem.col + 1} / span ${wItem.w}`;
+      wrap.style.gridRow = `${wItem.row + 1} / span ${wItem.h}`;
+      const jig = isEditMode ? (index % 2 === 0 ? 'is-jiggling-a' : 'is-jiggling-b') : '';
+
+      if (wItem.id === 'w-weather') {
+        wrap.innerHTML = `
+          <div class="jiggle-wrap w-full flex flex-col items-center ${jig}">
+            <article class="w-[158px] h-[158px] rounded-[26px] p-3.5 flex flex-col justify-between shadow-lg cursor-pointer active:scale-95 transition-transform" style="background: linear-gradient(160deg, #1E6FD9 0%, #4BA3F5 100%); box-shadow: inset 0 0 0 0.8px rgba(255,255,255,0.35), 0 10px 24px rgba(0,0,0,0.22);">
+              <div class="flex items-start justify-between">
+                <div>
+                  <p class="text-[12px] font-semibold leading-tight">东京港区</p>
+                  <p class="text-[36px] font-light leading-none mt-1 tabular-nums">14°</p>
+                </div>
+                <svg class="w-8 h-8 text-[#FFD60A]" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              </div>
+              <div>
+                <p class="text-[11.5px] font-medium">晴朗 · AQI 22 优</p>
+                <p class="text-[10.5px] text-white/85 tabular-nums">最高 16°  最低 8°</p>
+              </div>
+            </article>
+            <span class="ios-label">天气</span>
+          </div>
+        `;
+        wrap.querySelector('article').addEventListener('click', () => {
+          if (!isEditMode && !swiping) launchApp(wrap.querySelector('article'), APP_BY_ID.weather);
+        });
+      } else if (wItem.id === 'w-music-wide') {
+        wrap.innerHTML = `
+          <div class="jiggle-wrap w-full flex flex-col items-center ${jig}">
+            <article class="w-[338px] h-[158px] rounded-[26px] p-4 flex flex-col justify-between shadow-lg" style="background: linear-gradient(145deg, #FA2D48 0%, #8E153E 100%); box-shadow: inset 0 0 0 0.8px rgba(255,255,255,0.3), 0 12px 28px rgba(0,0,0,0.24);">
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-16 h-16 rounded-[14px] bg-white/20 flex items-center justify-center shrink-0">
+                    <svg class="w-8 h-8 text-white" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                  </div>
+                  <div class="min-w-0">
+                    <p class="text-[11px] font-semibold uppercase tracking-wide text-white/75">正在播放</p>
+                    <p class="w-music-title text-[16px] font-semibold truncate">Midnight City</p>
+                    <p class="w-music-artist text-[12.5px] text-white/80 truncate">M83</p>
+                  </div>
+                </div>
+                <button type="button" data-media-action="toggle" class="media-play-icon w-11 h-11 rounded-full bg-white/25 inline-flex items-center justify-center text-white active:scale-90 shrink-0">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+                </button>
+              </div>
+              <div class="flex items-center gap-2 text-[10.5px] text-white/70 tabular-nums">
+                <span>1:34</span>
+                <div class="flex-1 h-1.5 rounded-full bg-white/25 overflow-hidden"><div class="w-2/5 h-full bg-white rounded-full"></div></div>
+                <span>4:03</span>
+              </div>
+            </article>
+            <span class="ios-label">音乐</span>
+          </div>
+        `;
+      } else if (wItem.id === 'w-fitness') {
+        wrap.innerHTML = `
+          <div class="jiggle-wrap w-full flex flex-col items-center ${jig}">
+            <article class="w-[158px] h-[158px] rounded-[26px] p-3.5 flex flex-col justify-between shadow-lg bg-[#1C1C1E]/92" style="box-shadow: inset 0 0 0 0.8px rgba(255,255,255,0.2), 0 10px 24px rgba(0,0,0,0.22);">
+              <div class="flex items-center justify-center">
+                <svg class="w-[82px] h-[82px] -rotate-90" viewBox="0 0 84 84">
+                  <circle cx="42" cy="42" r="35" fill="none" stroke="rgba(250,17,79,0.25)" stroke-width="7"/>
+                  <circle cx="42" cy="42" r="35" fill="none" stroke="#FA114F" stroke-width="7" stroke-linecap="round" stroke-dasharray="220" stroke-dashoffset="48"/>
+                  <circle cx="42" cy="42" r="25" fill="none" stroke="rgba(166,255,0,0.25)" stroke-width="7"/>
+                  <circle cx="42" cy="42" r="25" fill="none" stroke="#A6FF00" stroke-width="7" stroke-linecap="round" stroke-dasharray="157" stroke-dashoffset="32"/>
+                  <circle cx="42" cy="42" r="15" fill="none" stroke="rgba(0,217,245,0.25)" stroke-width="7"/>
+                  <circle cx="42" cy="42" r="15" fill="none" stroke="#00D9F5" stroke-width="7" stroke-linecap="round" stroke-dasharray="94" stroke-dashoffset="16"/>
+                </svg>
+              </div>
+              <div class="flex justify-between text-[10px] font-semibold tabular-nums">
+                <span class="text-[#FA114F]">420千卡</span>
+                <span class="text-[#A6FF00]">35分</span>
+                <span class="text-[#00D9F5]">10时</span>
+              </div>
+            </article>
+            <span class="ios-label">健身</span>
+          </div>
+        `;
+      }
+      return wrap;
+    }
+
+    function startIconDrag(el, itemId, page, e) {
+      const rect = el.getBoundingClientRect();
+      const ghost = el.cloneNode(true);
+      ghost.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;z-index:95;pointer-events:none;transform:scale(1.08);opacity:0.95;filter:drop-shadow(0 16px 24px rgba(0,0,0,0.35));`;
+      document.body.appendChild(ghost);
+      el.style.opacity = '0.2';
+      dragState = { itemId, page, ghost, ox: e.clientX - rect.left, oy: e.clientY - rect.top, lastSwap: 0 };
+    }
+
+    window.addEventListener('pointermove', (e) => {
+      if (!dragState) return;
+      dragState.ghost.style.left = `${e.clientX - dragState.ox}px`;
+      dragState.ghost.style.top = `${e.clientY - dragState.oy}px`;
+      const now = performance.now();
+      if (now - dragState.lastSwap < 140) return;
+      const hits = document.elementsFromPoint(e.clientX, e.clientY);
+      const target = hits.find((el) => el.dataset && el.dataset.dragId && el.dataset.dragId !== dragState.itemId && el.dataset.page === String(dragState.page));
+      if (!target) return;
+      const list = dragState.page === 1 ? page1Items : page2Items;
+      const a = list.find((x) => x.id === dragState.itemId);
+      const b = list.find((x) => x.id === target.dataset.dragId && x.kind === 'app');
+      if (a && b) {
+        const tmpR = a.row, tmpC = a.col;
+        a.row = b.row; a.col = b.col;
+        b.row = tmpR; b.col = tmpC;
+        dragState.lastSwap = now;
+        renderAllHomeGrids();
+        const moved = document.querySelector(`[data-drag-id="${dragState.itemId}"]`);
+        if (moved) moved.style.opacity = '0.2';
+      }
+    });
+    window.addEventListener('pointerup', () => {
+      if (!dragState) return;
+      dragState.ghost.remove();
+      dragState = null;
+      renderAllHomeGrids();
+    });
+
+    function renderAllHomeGrids() {
+      const g1 = document.getElementById('home-grid-page-1');
+      const g2 = document.getElementById('home-grid-page-2');
+      const dock = document.getElementById('floating-dock');
+
+      g1.innerHTML = '';
+      page1Items.forEach((it, i) => {
+        if (it.kind === 'widget') g1.appendChild(createWidgetEl(it, i));
+        else if (APP_BY_ID[it.id]) g1.appendChild(createAppIconEl(APP_BY_ID[it.id], { index: i, row: it.row, col: it.col, page: 1 }));
+      });
+
+      g2.innerHTML = '';
+      page2Items.forEach((it, i) => {
+        if (it.kind === 'widget') g2.appendChild(createWidgetEl(it, i));
+        else if (APP_BY_ID[it.id]) g2.appendChild(createAppIconEl(APP_BY_ID[it.id], { index: i, row: it.row, col: it.col, page: 2 }));
+      });
+
+      dock.innerHTML = '';
+      dockItems.forEach((id, i) => {
+        if (APP_BY_ID[id]) dock.appendChild(createAppIconEl(APP_BY_ID[id], { isDock: true, index: i }));
+      });
+
+      const siriGrid = document.getElementById('today-siri-grid');
+      if (siriGrid && !siriGrid.children.length) {
+        ['safari', 'weather', 'calculator', 'settings'].forEach((id) => {
+          const app = APP_BY_ID[id];
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'flex flex-col items-center active:scale-90 transition-transform';
+          b.innerHTML = `<div class="ios-squircle w-[50px] h-[50px] flex items-center justify-center" style="background:${app.bg};">${renderIOSIconSVG(app.id)}</div><span class="text-[10px] mt-1 text-white/90 truncate max-w-[56px]">${app.name}</span>`;
+          b.addEventListener('click', () => launchApp(b.querySelector('.ios-squircle'), app));
+          siriGrid.appendChild(b);
+        });
+      }
+      updateLiveClock();
+    }
+
+    // =========================================================================
+    // 6. APP LIBRARY (PAGE 3)
+    // =========================================================================
+    const LIB_CATEGORIES = ['建议', '最近添加', '效率与财务', '娱乐'];
+    function renderAppLibrary(query = '') {
+      const container = document.getElementById('app-library-categories');
+      container.innerHTML = '';
+      const q = query.trim().toLowerCase();
+      if (q) {
+        container.className = 'grid grid-cols-4 gap-y-4 justify-items-center';
+        ALL_APPS.filter((a) => a.name.toLowerCase().includes(q) || a.id.includes(q)).forEach((app) => {
+          const b = createAppIconEl(app, { isDock: false });
+          b.style.gridColumn = ''; b.style.gridRow = '';
+          container.appendChild(b);
+        });
+        return;
+      }
+      container.className = 'grid grid-cols-2 gap-4';
+      LIB_CATEGORIES.forEach((cat) => {
+        const apps = ALL_APPS.filter((a) => a.cat === cat);
+        const big3 = apps.slice(0, 3);
+        const mini4 = apps.slice(3, 7);
+        const card = document.createElement('div');
+        card.className = 'flex flex-col items-center gap-1.5';
+        card.innerHTML = `
+          <div class="lg-glass w-full aspect-square rounded-[26px] p-3 grid grid-cols-2 gap-2.5 place-items-center">
+            ${big3.map((a) => `<button type="button" data-lib-open="${a.id}" class="ios-squircle w-[56px] h-[56px] flex items-center justify-center active:scale-90 transition-transform" style="background:${a.bg};">${renderIOSIconSVG(a.id)}</button>`).join('')}
+            <div class="w-[56px] h-[56px] grid grid-cols-2 gap-1 p-1 rounded-[14px] bg-white/10">
+              ${(mini4.length ? mini4 : ALL_APPS.slice(0, 4)).map((a) => `<button type="button" data-lib-open="${a.id}" class="ios-squircle w-full h-full flex items-center justify-center" style="background:${a.bg};">${renderIOSIconSVG(a.id)}</button>`).join('')}
+            </div>
+          </div>
+          <span class="ios-label">${cat}</span>
+        `;
+        card.querySelectorAll('[data-lib-open]').forEach((btn) => {
+          btn.addEventListener('click', () => launchApp(btn, APP_BY_ID[btn.dataset.libOpen]));
+        });
+        container.appendChild(card);
+      });
+    }
+    document.getElementById('library-search-input').addEventListener('input', (e) => renderAppLibrary(e.target.value));
+
+    // =========================================================================
+    // 7. 4-PAGE HORIZONTAL PAGER + RUBBER-BANDING + CLICKABLE PAGE DOTS
+    // =========================================================================
+    const pagerViewport = document.getElementById('desktop-pager-viewport');
+    const pagerTrack = document.getElementById('desktop-pager-track');
+    const homeDockWrap = document.getElementById('home-dock-wrap');
+    let currentPage = 1;
+    let swiping = false, swipePending = false, suppressPagerClick = false;
+    let startX = 0, startY = 0, startOff = 0, lastX = 0, lastT = 0, vx = 0;
+
+    const getW = () => pagerViewport.clientWidth || 393;
+    const pageSpring = new Spring({ stiffness: 320, damping: 32, value: -393 });
+    pageSpring.onUpdate = (x) => {
+      pagerTrack.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
+      const pos = -x / getW();
+      const dockVis = pos < 1 ? Math.max(0, pos) : pos > 2 ? Math.max(0, 1 - (pos - 2)) : 1;
+      homeDockWrap.style.opacity = dockVis.toFixed(3);
+      homeDockWrap.style.transform = `translate3d(0, ${((1 - dockVis) * 24).toFixed(1)}px, 0)`;
+      homeDockWrap.style.pointerEvents = dockVis > 0.5 ? 'auto' : 'none';
+    };
+
+    function syncPageDots() {
+      document.querySelectorAll('[data-goto-page]').forEach((d) => {
+        const active = Number(d.dataset.gotoPage) === currentPage;
+        d.className = `w-[7px] h-[7px] rounded-full transition-opacity ${active ? 'bg-white' : 'bg-white/40'}`;
+      });
+    }
+
+    function goToPage(p) {
+      currentPage = Math.max(0, Math.min(3, p));
+      pageSpring.setTarget(-currentPage * getW());
+      syncPageDots();
+    }
+    document.querySelectorAll('[data-goto-page]').forEach((d) => {
+      d.addEventListener('click', () => goToPage(Number(d.dataset.gotoPage)));
+    });
+
+    const desktopShell = document.getElementById('desktop-shell');
+    let blankHoldTimer = null;
+    desktopShell.addEventListener('pointerdown', (e) => {
+      if (isEditMode || dragState || e.target.closest('input, #floating-dock, #search-pill-btn, [data-goto-page]')) return;
+      swipePending = true; swiping = false;
+      startX = lastX = e.clientX; startY = e.clientY; lastT = performance.now(); vx = 0;
+      startOff = pageSpring.value;
+      if (!e.target.closest('[data-drag-id], button, article')) {
+        blankHoldTimer = setTimeout(() => { if (!swiping) setHomeEditMode(true); }, 450);
+      }
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!swipePending && !swiping) return;
+      const dx = e.clientX - startX, dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) > 8) clearTimeout(blankHoldTimer);
+      if (swipePending && !swiping) {
+        if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
+          swipePending = false;
+          if (dy > 24 && (currentPage === 1 || currentPage === 2) && startY > 110) openSpotlight();
+          return;
+        }
+        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+          swiping = true; swipePending = false; suppressPagerClick = true;
+          startX = lastX = e.clientX; startOff = pageSpring.value;
+        } else return;
+      }
+      const now = performance.now();
+      const dt = now - lastT;
+      if (dt > 0) { vx = vx * 0.5 + ((e.clientX - lastX) / dt) * 500; lastX = e.clientX; lastT = now; }
+      const maxOff = -3 * getW();
+      let nx = startOff + (e.clientX - startX);
+      if (nx > 0) nx *= 0.3;
+      else if (nx < maxOff) nx = maxOff + (nx - maxOff) * 0.3;
+      pageSpring.snap(nx);
+    });
+    window.addEventListener('pointerup', (e) => {
+      clearTimeout(blankHoldTimer);
+      swipePending = false;
+      if (!swiping) return;
+      swiping = false;
+      setTimeout(() => { suppressPagerClick = false; }, 60);
+      const dx = e.clientX - startX;
+      if ((dx < -55 || vx < -220) && currentPage < 3) goToPage(currentPage + 1);
+      else if ((dx > 55 || vx > 220) && currentPage > 0) goToPage(currentPage - 1);
+      else goToPage(currentPage);
+    });
+
+    // =========================================================================
+    // 8. DYNAMIC ISLAND & MEDIA SYNC
+    // =========================================================================
+    const TRACKS = [
+      { title: 'Midnight City', artist: "M83 · Hurry Up, We're Dreaming" },
+      { title: 'Blinding Lights', artist: 'The Weeknd · After Hours' },
+      { title: 'Starlight', artist: 'Muse · Black Holes and Revelations' },
+    ];
+    let trackIdx = 0;
+    let isPlaying = true;
+
+    function syncMediaUI() {
+      const tr = TRACKS[trackIdx];
+      document.getElementById('di-song-title').textContent = tr.title;
+      document.getElementById('di-song-artist').textContent = tr.artist;
+      document.getElementById('cc-song-title').textContent = tr.title;
+      document.getElementById('cc-song-artist').textContent = tr.artist.split('·')[0].trim();
+      document.querySelectorAll('.cc-p1-title, .w-music-title').forEach((el) => el.textContent = tr.title);
+      document.querySelectorAll('.cc-p1-artist, .w-music-artist').forEach((el) => el.textContent = tr.artist);
+
+      const iconSvg = isPlaying
+        ? '<svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'
+        : '<svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+      document.querySelectorAll('.media-play-icon').forEach((el) => el.innerHTML = iconSvg);
+      document.getElementById('di-eq').classList.toggle('eq-paused', !isPlaying);
+      document.getElementById('di-eq-exp').classList.toggle('eq-paused', !isPlaying);
+    }
+
+    const dynamicIsland = document.getElementById('dynamic-island');
+    dynamicIsland.addEventListener('click', (e) => {
+      if (e.target.closest('[data-media-action]')) return;
+      const exp = dynamicIsland.classList.toggle('expanded');
+      document.getElementById('di-compact').classList.toggle('hidden', exp);
+      document.getElementById('di-expanded').classList.toggle('hidden', !exp);
+      document.getElementById('di-expanded').classList.toggle('flex', exp);
+    });
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-media-action]');
+      if (!btn) {
+        if (dynamicIsland.classList.contains('expanded') && !e.target.closest('#dynamic-island')) {
+          dynamicIsland.classList.remove('expanded');
+          document.getElementById('di-compact').classList.remove('hidden');
+          document.getElementById('di-expanded').classList.add('hidden');
+          document.getElementById('di-expanded').classList.remove('flex');
+        }
+        return;
+      }
+      e.stopPropagation();
+      const act = btn.dataset.mediaAction;
+      if (act === 'toggle') isPlaying = !isPlaying;
+      else if (act === 'next') { trackIdx = (trackIdx + 1) % TRACKS.length; isPlaying = true; }
+      else if (act === 'prev') { trackIdx = (trackIdx - 1 + TRACKS.length) % TRACKS.length; isPlaying = true; }
+      syncMediaUI();
+    });
+
+    // =========================================================================
+    // 9. BULLETPROOF CONTROL CENTER OPEN & DISMISS + ALL STATEFUL ANIMATIONS
+    // =========================================================================
+    const ccOverlay = document.getElementById('control-center-overlay');
+    const ccSheet = document.getElementById('cc-sheet');
+    let ccProgress = 0;
+    let ccEditMode = false;
+
+    const ccSpring = new Spring({ stiffness: 360, damping: 30, value: 0, precision: 0.002 });
+    ccSpring.onUpdate = (p) => {
+      ccProgress = p;
+      const c = Math.max(0, Math.min(1, p));
+      ccOverlay.style.visibility = c > 0.01 ? 'visible' : 'hidden';
+      ccOverlay.style.opacity = c.toFixed(3);
+      ccOverlay.style.pointerEvents = c > 0.15 ? 'auto' : 'none';
+      ccOverlay.style.background = `rgba(0, 0, 0, ${(c * 0.28).toFixed(3)})`;
+      ccOverlay.style.backdropFilter = `blur(${(c * 34).toFixed(1)}px) saturate(${(100 + c * 80).toFixed(0)}%)`;
+      ccOverlay.style.webkitBackdropFilter = ccOverlay.style.backdropFilter;
+      ccSheet.style.transform = `translate3d(0, ${((1 - p) * -36).toFixed(1)}px, 0) scale(${(0.92 + c * 0.08).toFixed(4)})`;
+      desktopShell.style.transform = `scale(${(1 - c * 0.045).toFixed(4)})`;
+    };
+
+    function openControlCenter() {
+      ccSpring.setTarget(1);
+    }
+    function closeControlCenter() {
+      if (ccEditMode) setCCEditMode(false);
+      document.getElementById('cc-power-sheet').classList.add('hidden');
+      ccSpring.setTarget(0);
+    }
+
+    // Open CC by EITHER pulling down OR clicking top-right status bar
+    const ccTrigger = document.getElementById('cc-pull-trigger');
+    let ccPulling = false, ccStartY = 0, ccMoved = false;
+    ccTrigger.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      ccPulling = true; ccMoved = false; ccStartY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!ccPulling) return;
+      const dy = e.clientY - ccStartY;
+      if (dy > 10) {
+        ccMoved = true;
+        ccSpring.snap(Math.min(1.12, dy / 220));
+      }
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (!ccPulling) return;
+      ccPulling = false;
+      if (!ccMoved) { openControlCenter(); return; }
+      if (e.clientY - ccStartY > 50) openControlCenter();
+      else closeControlCenter();
+    });
+
+    // Dismiss CC Way (a): Tap ANY blank area
+    // Dismiss CC Way (b): Swipe UP from Home Indicator or blank area with 1:1 tracking
+    let ccDismissDrag = false, ccDismissStartY = 0, ccDismissMoved = false;
+    function startCCDismissDrag(e) {
+      if (ccProgress < 0.5) return;
+      if (e.target.closest('button, .cc-vslider, .cc-interactive-card, input, #cc-power-sheet')) return;
+      ccDismissDrag = true;
+      ccDismissMoved = false;
+      ccDismissStartY = e.clientY;
+    }
+    ccOverlay.addEventListener('pointerdown', startCCDismissDrag);
+    document.getElementById('cc-home-indicator-zone').addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      ccDismissDrag = true;
+      ccDismissMoved = false;
+      ccDismissStartY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!ccDismissDrag) return;
+      const dy = e.clientY - ccDismissStartY;
+      if (Math.abs(dy) > 8) ccDismissMoved = true;
+      if (dy < 0) {
+        ccSpring.snap(Math.max(0, 1 + dy / 220));
+      }
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (!ccDismissDrag) return;
+      ccDismissDrag = false;
+      const dy = e.clientY - ccDismissStartY;
+      if (!ccDismissMoved) {
+        // Pure tap on blank area or Home Indicator -> Dismiss (or exit Edit Mode first)
+        if (ccEditMode) setCCEditMode(false);
+        else closeControlCenter();
+      } else if (dy < -45) {
+        closeControlCenter();
+      } else {
+        openControlCenter();
+      }
+    });
+
+    // Dismiss CC Way (d): Escape Key
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (ccProgress > 0.1) closeControlCenter();
+        else if (!spotlightOverlay.classList.contains('hidden')) spotlightOverlay.classList.add('hidden');
+        else if (activeAppId) closeActiveApp();
+        else if (isEditMode) setHomeEditMode(false);
+      }
+    });
+
+    // Tactile Press Feedback (scale 0.88 on pointerdown -> 1.0 on pointerup)
+    document.querySelectorAll('.cc-pressable').forEach((el) => {
+      el.addEventListener('pointerdown', () => el.classList.add('is-pressed'));
+      const release = () => el.classList.remove('is-pressed');
+      el.addEventListener('pointerup', release);
+      el.addEventListener('pointercancel', release);
+      el.addEventListener('pointerleave', release);
+    });
+
+    function triggerOnceAnim(el, cls, ms = 480) {
+      if (!el) return;
+      el.classList.remove(cls);
+      void el.offsetWidth;
+      el.classList.add(cls);
+      setTimeout(() => el.classList.remove(cls), ms);
+    }
+
+    // Shared Connectivity & System State (Synced between CC, Status Bar & Settings)
+    const sysState = {
+      airplane: false,
+      wifi: true,
+      bluetooth: true,
+      airdrop: true,
+      cellular: true,
+      orientation: false,
+      silent: false,
+      focus: false,
+      flashlight: false,
+      darkmode: false,
+      lowpower: false,
+      screenrec: false,
+    };
+
+    function syncSystemUI() {
+      // Status bar icons
+      document.getElementById('sb-airplane').classList.toggle('hidden', !sysState.airplane);
+      document.getElementById('sb-signal').classList.toggle('hidden', sysState.airplane || !sysState.cellular);
+      document.getElementById('sb-wifi').classList.toggle('hidden', sysState.airplane || !sysState.wifi);
+      document.getElementById('sb-5g').classList.toggle('hidden', sysState.airplane || sysState.wifi || !sysState.cellular);
+      document.getElementById('sb-battery-fill').style.background = sysState.lowpower ? '#FFCC00' : '#FFFFFF';
+
+      // Recording indicators
+      document.getElementById('di-rec-dot').classList.toggle('hidden', !sysState.screenrec);
+      document.getElementById('status-rec-pill').classList.toggle('hidden', !sysState.screenrec);
+
+      // Dark Mode
+      document.body.classList.toggle('dark-mode', sysState.darkmode);
+
+      // Sync CC buttons across Page 0 & Page 2
+      document.querySelectorAll('[data-cc-toggle="airplane"]').forEach((b) => b.classList.toggle('cc-on-orange', sysState.airplane));
+      document.querySelectorAll('[data-cc-toggle="wifi"]').forEach((b) => b.classList.toggle('cc-on-blue', sysState.wifi));
+      document.querySelectorAll('[data-cc-toggle="bluetooth"]').forEach((b) => b.classList.toggle('cc-on-blue', sysState.bluetooth));
+      document.querySelectorAll('[data-cc-toggle="airdrop"]').forEach((b) => b.classList.toggle('cc-on-blue', sysState.airdrop));
+      document.querySelectorAll('[data-cc-toggle="cellular"]').forEach((b) => b.classList.toggle('cc-on-green', sysState.cellular));
+      document.querySelectorAll('[data-cc-toggle="orientation"]').forEach((b) => b.classList.toggle('cc-on-white-coral', sysState.orientation));
+      document.querySelectorAll('[data-cc-toggle="silent"]').forEach((b) => b.classList.toggle('cc-on-white-coral', sysState.silent));
+      document.querySelectorAll('[data-cc-toggle="flashlight"]').forEach((b) => b.classList.toggle('cc-on-white-amber', sysState.flashlight));
+      document.querySelectorAll('[data-cc-toggle="lowpower"]').forEach((b) => b.classList.toggle('cc-on-white-amber', sysState.lowpower));
+      document.querySelectorAll('[data-cc-toggle="screenrec"]').forEach((b) => {
+        b.classList.toggle('cc-on-white-coral', sysState.screenrec);
+        const dot = b.querySelector('.cc-rec-dot');
+        if (dot) dot.setAttribute('rx', sysState.screenrec ? '1.8' : '4.5');
+      });
+      document.querySelectorAll('[data-cc-toggle="darkmode"]').forEach((b) => {
+        b.classList.toggle('is-sun', !sysState.darkmode);
+        b.classList.toggle('cc-on-white-indigo', sysState.darkmode);
+      });
+      document.querySelectorAll('[data-cc-toggle="focus"]').forEach((b) => {
+        b.classList.toggle('cc-on-white-indigo', sysState.focus);
+        const lbl = document.getElementById('cc-focus-label');
+        if (lbl) lbl.textContent = sysState.focus ? '勿扰模式' : '专注模式';
+      });
+
+      // Sync Settings toggles if open
+      const setMap = {
+        'set-dark-toggle': sysState.darkmode,
+        'set-airplane-toggle': sysState.airplane,
+        'set-wifi-toggle': sysState.wifi,
+        'set-lp-toggle': sysState.lowpower,
+      };
+      Object.entries(setMap).forEach(([id, val]) => {
+        const el = document.getElementById(id);
+        if (el) el.checked = val;
+      });
+    }
+
+    document.querySelectorAll('[data-cc-toggle]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        if (ccEditMode) return;
+        e.stopPropagation();
+        const k = btn.dataset.ccToggle;
+        const svg = btn.querySelector('svg');
+
+        if (k === 'airplane') {
+          sysState.airplane = !sysState.airplane;
+          if (sysState.airplane) { sysState.wifi = false; sysState.cellular = false; }
+          else { sysState.wifi = true; sysState.cellular = true; }
+          triggerOnceAnim(svg, 'cc-anim-fly', 420);
+        } else if (k === 'wifi') {
+          sysState.wifi = !sysState.wifi;
+          if (sysState.wifi) sysState.airplane = false;
+          triggerOnceAnim(svg, 'cc-anim-pop', 360);
+        } else if (k === 'cellular') {
+          sysState.cellular = !sysState.cellular;
+          if (sysState.cellular) sysState.airplane = false;
+          triggerOnceAnim(svg, 'cc-anim-pop', 360);
+        } else if (k === 'bluetooth' || k === 'airdrop') {
+          sysState[k] = !sysState[k];
+          triggerOnceAnim(svg, 'cc-anim-pop', 360);
+        } else if (k === 'orientation') {
+          sysState.orientation = !sysState.orientation;
+          triggerOnceAnim(svg, 'cc-anim-spin', 480);
+        } else if (k === 'silent') {
+          sysState.silent = !sysState.silent;
+          triggerOnceAnim(btn.querySelector('.cc-bell-body'), 'cc-anim-bell', 480);
+        } else if (k === 'focus') {
+          sysState.focus = !sysState.focus;
+          triggerOnceAnim(svg, 'cc-anim-pop', 360);
+        } else if (k === 'darkmode') {
+          sysState.darkmode = !sysState.darkmode;
+        } else if (k === 'flashlight') {
+          sysState.flashlight = !sysState.flashlight;
+          triggerOnceAnim(svg, 'cc-anim-pop', 360);
+        } else if (k === 'lowpower') {
+          sysState.lowpower = !sysState.lowpower;
+          triggerOnceAnim(svg, 'cc-anim-pop', 360);
+        } else if (k === 'screenrec') {
+          sysState.screenrec = !sysState.screenrec;
+          showToast(sysState.screenrec ? '正在录制屏幕...' : '屏幕录制已保存到照片');
+        }
+        syncSystemUI();
+      });
+    });
+
+    // CC Quick Launch (Timer -> Clock, Calculator, Camera)
+    document.querySelectorAll('[data-cc-launch]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        if (ccEditMode) return;
+        e.stopPropagation();
+        triggerOnceAnim(btn.querySelector('svg'), 'cc-anim-pop', 320);
+        const app = APP_BY_ID[btn.dataset.ccLaunch];
+        setTimeout(() => {
+          closeControlCenter();
+          if (app) launchApp(btn, app);
+        }, 120);
+      });
+    });
+
+    // CC Right-Edge 3-Page Vertical Navigation
+    document.querySelectorAll('.cc-page-dot').forEach((dot) => {
+      dot.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const p = dot.dataset.ccPage;
+        document.querySelectorAll('[data-cc-page-panel]').forEach((panel) => {
+          const match = panel.dataset.ccPagePanel === p;
+          panel.classList.toggle('hidden', !match);
+          panel.classList.toggle('flex', match && p === '1');
+        });
+        document.querySelectorAll('.cc-page-dot').forEach((d) => {
+          d.classList.toggle('opacity-100', d.dataset.ccPage === p);
+          d.classList.toggle('opacity-35', d.dataset.ccPage !== p);
+        });
+      });
+    });
+
+    // CC Top Bar: + Edit Mode & Power Sheet
+    function setCCEditMode(on) {
+      ccEditMode = on;
+      const grid = document.getElementById('cc-tiles-grid');
+      grid.classList.toggle('is-cc-editing', on);
+      if (on) {
+        [...grid.children].forEach((tile) => {
+          if (!tile.querySelector('.cc-edit-minus')) {
+            const m = document.createElement('button');
+            m.type = 'button';
+            m.className = 'cc-edit-minus';
+            m.innerHTML = '<svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+            m.addEventListener('click', (e) => { e.stopPropagation(); tile.remove(); });
+            tile.appendChild(m);
+          }
+          if (!tile.querySelector('.cc-edit-corner')) {
+            const c = document.createElement('div');
+            c.className = 'cc-edit-corner';
+            c.innerHTML = '<svg class="w-5 h-5" viewBox="0 0 24 24"><path d="M20 7 A13 13 0 0 1 7 20" stroke="rgba(255,255,255,0.85)" stroke-width="3.5" stroke-linecap="round" fill="none"/></svg>';
+            tile.appendChild(c);
+          }
+        });
+      } else {
+        grid.querySelectorAll('.cc-edit-minus, .cc-edit-corner').forEach((el) => el.remove());
+      }
+    }
+    document.getElementById('cc-edit-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      setCCEditMode(!ccEditMode);
+    });
+    document.getElementById('cc-power-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('cc-power-sheet').classList.remove('hidden');
+    });
+    document.getElementById('cc-power-cancel').addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('cc-power-sheet').classList.add('hidden');
+    });
+
+    // CC Brightness & Volume Vertical Sliders (1:1 Drag + Elastic Stretch + Dynamic Icons + Screen Dimming)
+    document.querySelectorAll('.cc-vslider').forEach((slider) => {
+      const fill = slider.querySelector('.cc-vslider-fill');
+      const kind = slider.dataset.ccSlider;
+      const stretch = new Spring({ stiffness: 420, damping: 28, value: 1 });
+      stretch.onUpdate = (sy) => {
+        const sx = 1 / Math.sqrt(sy);
+        slider.style.transform = `scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+      };
+      let dragging = false;
+
+      const updateVal = (y) => {
+        const r = slider.getBoundingClientRect();
+        const raw = ((r.bottom - y) / r.height) * 100;
+        const pct = Math.max(0, Math.min(100, raw));
+        fill.style.height = `${pct}%`;
+
+        if (raw > 100) stretch.snap(1 + Math.min(0.06, (raw - 100) * 0.002));
+        else if (raw < 0) stretch.snap(1 + Math.min(0.06, Math.abs(raw) * 0.002));
+        else stretch.snap(1);
+
+        if (kind === 'brightness') {
+          document.getElementById('screen-brightness-overlay').style.opacity = ((100 - pct) * 0.0068).toFixed(3);
+          const rays = slider.querySelector('.cc-sun-rays');
+          if (rays) {
+            rays.style.transformOrigin = '12px 12px';
+            rays.style.transform = `rotate(${(pct * 0.9).toFixed(1)}deg) scale(${(0.7 + pct * 0.0035).toFixed(3)})`;
+          }
+        } else if (kind === 'volume') {
+          const w1 = slider.querySelector('.cc-vol-wave-1');
+          const w2 = slider.querySelector('.cc-vol-wave-2');
+          const sl = slider.querySelector('.cc-vol-slash');
+          const muted = pct <= 2;
+          if (sl) sl.classList.toggle('is-muted', muted);
+          if (w1) w1.style.opacity = muted ? '0' : '1';
+          if (w2) w2.style.opacity = pct > 45 ? '1' : '0';
+        }
+      };
+
+      slider.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        dragging = true;
+        slider.setPointerCapture(e.pointerId);
+        updateVal(e.clientY);
+      });
+      slider.addEventListener('pointermove', (e) => { if (dragging) updateVal(e.clientY); });
+      const end = () => { if (dragging) { dragging = false; stretch.setTarget(1); } };
+      slider.addEventListener('pointerup', end);
+      slider.addEventListener('pointercancel', end);
+    });
+
+    // =========================================================================
+    // 10. SPOTLIGHT SEARCH
+    // =========================================================================
+    const spotlightOverlay = document.getElementById('spotlight-overlay');
+    const spotlightInput = document.getElementById('spotlight-input');
+    const spotlightResults = document.getElementById('spotlight-results');
+
+    function renderSpotlight(q = '') {
+      spotlightResults.innerHTML = '';
+      const ql = q.trim().toLowerCase();
+      ALL_APPS.filter((a) => !ql || a.name.toLowerCase().includes(ql) || a.id.includes(ql)).slice(0, 8).forEach((app) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'flex flex-col items-center active:scale-90 transition-transform';
+        b.innerHTML = `<div class="ios-squircle w-[56px] h-[56px] flex items-center justify-center" style="background:${app.bg};">${renderIOSIconSVG(app.id)}</div><span class="ios-label max-w-[66px] truncate">${app.name}</span>`;
+        b.addEventListener('click', () => {
+          spotlightOverlay.classList.add('hidden');
+          launchApp(b.querySelector('.ios-squircle'), app);
+        });
+        spotlightResults.appendChild(b);
+      });
+    }
+
+    function openSpotlight() {
+      spotlightOverlay.classList.remove('hidden');
+      spotlightInput.value = '';
+      renderSpotlight('');
+      setTimeout(() => spotlightInput.focus(), 60);
+    }
+    document.getElementById('search-pill-btn').addEventListener('click', openSpotlight);
+    document.getElementById('today-search-btn').addEventListener('click', openSpotlight);
+    document.getElementById('spotlight-close').addEventListener('click', () => spotlightOverlay.classList.add('hidden'));
+    spotlightInput.addEventListener('input', (e) => renderSpotlight(e.target.value));
+
+    // =========================================================================
+    // 11. BUILT-IN APPS & SPRING LAUNCH MORPH
+    // =========================================================================
+    const appWindow = document.getElementById('app-launch-window');
+    const appContent = document.getElementById('app-window-content');
+    const globalHomeIndicator = document.getElementById('global-home-indicator');
+    const launchSpring = new Spring({ stiffness: 330, damping: 32, value: 0, precision: 0.002 });
+    let launchOrigin = null;
+    let activeAppId = null;
+
+    function buildAppUI(app) {
+      if (app.id === 'calculator') {
+        appContent.innerHTML = `
+          <div class="flex-1 bg-black text-white flex flex-col justify-end p-5 pb-10 select-none">
+            <div class="text-right px-2 mb-4">
+              <div id="calc-expr" class="text-[20px] text-white/45 h-7 tabular-nums truncate"></div>
+              <div id="calc-display" class="text-[66px] font-light leading-none tabular-nums truncate">0</div>
+            </div>
+            <div class="grid grid-cols-4 gap-3">
+              ${[
+                ['AC','bg-[#A5A5A5] text-black'], ['±','bg-[#A5A5A5] text-black'], ['%','bg-[#A5A5A5] text-black'], ['÷','bg-[#FF9F0A] text-white'],
+                ['7','bg-[#333333] text-white'], ['8','bg-[#333333] text-white'], ['9','bg-[#333333] text-white'], ['×','bg-[#FF9F0A] text-white'],
+                ['4','bg-[#333333] text-white'], ['5','bg-[#333333] text-white'], ['6','bg-[#333333] text-white'], ['−','bg-[#FF9F0A] text-white'],
+                ['1','bg-[#333333] text-white'], ['2','bg-[#333333] text-white'], ['3','bg-[#333333] text-white'], ['+','bg-[#FF9F0A] text-white'],
+                ['0','col-span-2 bg-[#333333] text-white text-left pl-7'], ['.','bg-[#333333] text-white'], ['=','bg-[#FF9F0A] text-white']
+              ].map(([k, cls]) => `<button type="button" data-calc="${k}" class="${cls} h-[72px] rounded-full text-[28px] font-normal active:brightness-125 transition-all">${k}</button>`).join('')}
+            </div>
+          </div>
+        `;
+        let cur = '0', prev = null, op = null, resetNext = false;
+        const disp = document.getElementById('calc-display');
+        const expr = document.getElementById('calc-expr');
+        appContent.querySelectorAll('[data-calc]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const k = b.dataset.calc;
+            if (k === 'AC') { cur = '0'; prev = null; op = null; expr.textContent = ''; }
+            else if (k === '±') cur = String(-parseFloat(cur));
+            else if (k === '%') cur = String(parseFloat(cur) / 100);
+            else if (['+','−','×','÷'].includes(k)) { prev = parseFloat(cur); op = k; resetNext = true; expr.textContent = `${prev} ${op}`; }
+            else if (k === '=') {
+              if (op && prev !== null) {
+                const a = prev, bVal = parseFloat(cur);
+                const res = op === '+' ? a + bVal : op === '−' ? a - bVal : op === '×' ? a * bVal : (bVal === 0 ? 0 : a / bVal);
+                expr.textContent = `${a} ${op} ${bVal} =`;
+                cur = String(Number(res.toFixed(8)));
+                prev = null; op = null; resetNext = true;
+              }
+            } else {
+              if (resetNext) { cur = k === '.' ? '0.' : k; resetNext = false; }
+              else if (k === '.' && cur.includes('.')) return;
+              else cur = cur === '0' && k !== '.' ? k : cur + k;
+            }
+            disp.textContent = cur.length > 9 ? Number(cur).toExponential(3) : cur;
+          });
+        });
+        return;
+      }
+
+      if (app.id === 'settings') {
+        const isRed = document.body.classList.contains('reduce-transparency');
+        appContent.innerHTML = `
+          <div class="flex-1 flex flex-col pt-[58px] px-4 pb-10 overflow-y-auto no-scrollbar">
+            <h1 class="text-[28px] font-bold tracking-tight mb-4 px-1">设置</h1>
+            <div class="rounded-2xl p-3.5 mb-5 flex items-center gap-3.5" style="background: var(--app-card);">
+              <div class="w-13 h-13 rounded-full bg-gradient-to-br from-[#0A84FF] to-[#5E5CE6] text-white text-[20px] font-semibold flex items-center justify-center">i</div>
+              <div>
+                <p class="text-[16px] font-semibold">Apple 账户</p>
+                <p class="text-[12px]" style="color: var(--app-subtext);">iCloud、媒体与购买项目</p>
+              </div>
+            </div>
+
+            <p class="text-[12px] font-medium uppercase px-3 mb-2" style="color: var(--app-subtext);">壁纸与液态玻璃</p>
+            <div class="rounded-2xl p-3 mb-5 grid grid-cols-4 gap-2" style="background: var(--app-card);">
+              ${[['wp-aurora','液态极光'],['wp-ocean','蔚蓝海浪'],['wp-sunset','暮色紫霞'],['wp-night','深邃暗夜']].map(([cls, label]) => `
+                <button type="button" data-set-wp="${cls}" class="flex flex-col items-center gap-1.5 active:scale-95 transition-transform">
+                  <span class="${cls} w-full h-[72px] rounded-xl"></span>
+                  <span class="text-[11px]">${label}</span>
+                </button>
+              `).join('')}
+            </div>
+
+            <p class="text-[12px] font-medium uppercase px-3 mb-2" style="color: var(--app-subtext);">连接与显示（与控制中心实时同步）</p>
+            <div class="rounded-2xl overflow-hidden divide-y" style="background: var(--app-card); border-color: var(--app-sep);">
+              <label class="flex items-center justify-between px-4 py-3 cursor-pointer"><span class="text-[15px]">飞行模式</span><input id="set-airplane-toggle" type="checkbox" ${sysState.airplane ? 'checked' : ''} class="w-5 h-5 accent-[#FF9F0A]"></label>
+              <label class="flex items-center justify-between px-4 py-3 cursor-pointer"><span class="text-[15px]">无线局域网</span><input id="set-wifi-toggle" type="checkbox" ${sysState.wifi ? 'checked' : ''} class="w-5 h-5 accent-[#0A84FF]"></label>
+              <label class="flex items-center justify-between px-4 py-3 cursor-pointer"><span class="text-[15px]">深色模式</span><input id="set-dark-toggle" type="checkbox" ${sysState.darkmode ? 'checked' : ''} class="w-5 h-5 accent-[#30D158]"></label>
+              <label class="flex items-center justify-between px-4 py-3 cursor-pointer"><span class="text-[15px]">降低透明度</span><input id="set-rt-toggle" type="checkbox" ${isRed ? 'checked' : ''} class="w-5 h-5 accent-[#30D158]"></label>
+              <label class="flex items-center justify-between px-4 py-3 cursor-pointer"><span class="text-[15px]">低电量模式</span><input id="set-lp-toggle" type="checkbox" ${sysState.lowpower ? 'checked' : ''} class="w-5 h-5 accent-[#FF9F0A]"></label>
+            </div>
+          </div>
+        `;
+        appContent.querySelectorAll('[data-set-wp]').forEach((b) => {
+          b.addEventListener('click', () => {
+            document.getElementById('wallpaper-layer').className = `${b.dataset.setWp} absolute inset-0 transition-all duration-500 will-change-transform`;
+            showToast('壁纸已更新');
+          });
+        });
+        document.getElementById('set-airplane-toggle').addEventListener('change', (e) => {
+          sysState.airplane = e.target.checked;
+          if (sysState.airplane) { sysState.wifi = false; sysState.cellular = false; }
+          else { sysState.wifi = true; sysState.cellular = true; }
+          syncSystemUI();
+        });
+        document.getElementById('set-wifi-toggle').addEventListener('change', (e) => {
+          sysState.wifi = e.target.checked;
+          if (sysState.wifi) sysState.airplane = false;
+          syncSystemUI();
+        });
+        document.getElementById('set-dark-toggle').addEventListener('change', (e) => { sysState.darkmode = e.target.checked; syncSystemUI(); });
+        document.getElementById('set-rt-toggle').addEventListener('change', (e) => document.body.classList.toggle('reduce-transparency', e.target.checked));
+        document.getElementById('set-lp-toggle').addEventListener('change', (e) => { sysState.lowpower = e.target.checked; syncSystemUI(); });
+        return;
+      }
+
+      if (app.id === 'weather') {
+        appContent.innerHTML = `
+          <div class="flex-1 flex flex-col pt-[66px] px-5 pb-10 text-white overflow-y-auto no-scrollbar" style="background: linear-gradient(180deg, #1A62C6 0%, #3E95E8 55%, #1D4E89 100%);">
+            <div class="text-center mb-7">
+              <p class="text-[26px] font-normal">东京港区</p>
+              <p class="text-[82px] font-thin leading-none my-1 tabular-nums">14°</p>
+              <p class="text-[16px] font-medium text-white/90">晴朗</p>
+              <p class="text-[14.5px] text-white/85 tabular-nums">最高 16°  最低 8°</p>
+            </div>
+            <div class="lg-glass rounded-[22px] p-4 mb-4">
+              <p class="text-[12px] text-white/75 mb-3 pb-2 border-b border-white/15">逐小时预报</p>
+              <div class="grid grid-cols-5 text-center gap-2 text-[13px] tabular-nums">
+                <div><p class="text-white/80">现在</p><p class="my-1.5">☀️</p><p class="font-semibold">14°</p></div>
+                <div><p class="text-white/80">14时</p><p class="my-1.5">☀️</p><p class="font-semibold">16°</p></div>
+                <div><p class="text-white/80">15时</p><p class="my-1.5">⛅</p><p class="font-semibold">15°</p></div>
+                <div><p class="text-white/80">16时</p><p class="my-1.5">⛅</p><p class="font-semibold">13°</p></div>
+                <div><p class="text-white/80">17时</p><p class="my-1.5">🌙</p><p class="font-semibold">11°</p></div>
+              </div>
+            </div>
+            <div class="lg-glass rounded-[22px] p-4 flex flex-col gap-3 text-[13.5px] tabular-nums">
+              <p class="text-[12px] text-white/75 pb-1 border-b border-white/15">5日预报</p>
+              ${[['今天','☀️','8°','16°',62],['周二','⛅','9°','15°',55],['周三','🌧️','7°','12°',42],['周四','☀️','6°','14°',58],['周五','☀️','8°','17°',72]].map(([d,ic,lo,hi,w]) => `
+                <div class="flex items-center justify-between">
+                  <span class="w-10">${d}</span><span>${ic}</span><span class="text-white/70">${lo}</span>
+                  <div class="w-24 h-1.5 rounded-full bg-white/20 overflow-hidden"><div class="h-full bg-[#FFD60A] rounded-full" style="width:${w}%"></div></div>
+                  <span class="font-semibold">${hi}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (app.id === 'clock') {
+        appContent.innerHTML = `
+          <div class="flex-1 bg-black text-white flex flex-col pt-[62px] px-5 pb-10">
+            <h1 class="text-[28px] font-bold mb-5">时钟与秒表</h1>
+            <div class="text-center my-3">
+              <p id="clock-app-digital" class="text-[54px] font-thin tracking-tight tabular-nums">13:27:00</p>
+              <p class="text-[13px] text-white/55 mt-1">东京 · 当地时间</p>
+            </div>
+            <div class="mt-6 rounded-[24px] bg-[#1C1C1E] p-5 flex flex-col items-center gap-4">
+              <p class="text-[12px] text-white/60">秒表</p>
+              <p id="sw-readout" class="text-[42px] font-light tabular-nums">00:00.00</p>
+              <div class="flex items-center gap-6">
+                <button id="sw-reset" type="button" class="w-16 h-16 rounded-full bg-[#333333] text-white text-[14px] active:scale-95">复位</button>
+                <button id="sw-toggle" type="button" class="w-16 h-16 rounded-full bg-[#0A3A1E] text-[#30D158] text-[14px] font-medium active:scale-95">启动</button>
+              </div>
+            </div>
+          </div>
+        `;
+        let swRunning = false, swElapsed = 0, swStart = 0, swRaf = null;
+        const swReadout = document.getElementById('sw-readout');
+        const swToggle = document.getElementById('sw-toggle');
+        const fmtSW = (ms) => {
+          const m = String(Math.floor(ms / 60000)).padStart(2, '0');
+          const s = String(Math.floor((ms % 60000) / 1000)).padStart(2, '0');
+          const cs = String(Math.floor((ms % 1000) / 10)).padStart(2, '0');
+          return `${m}:${s}.${cs}`;
+        };
+        const tickSW = () => {
+          if (!swRunning) return;
+          swReadout.textContent = fmtSW(swElapsed + (performance.now() - swStart));
+          swRaf = requestAnimationFrame(tickSW);
+        };
+        swToggle.addEventListener('click', () => {
+          swRunning = !swRunning;
+          if (swRunning) {
+            swStart = performance.now();
+            swToggle.textContent = '停止';
+            swToggle.className = 'w-16 h-16 rounded-full bg-[#3B1214] text-[#FF453A] text-[14px] font-medium active:scale-95';
+            tickSW();
+          } else {
+            swElapsed += performance.now() - swStart;
+            cancelAnimationFrame(swRaf);
+            swToggle.textContent = '启动';
+            swToggle.className = 'w-16 h-16 rounded-full bg-[#0A3A1E] text-[#30D158] text-[14px] font-medium active:scale-95';
+          }
+        });
+        document.getElementById('sw-reset').addEventListener('click', () => {
+          swRunning = false; swElapsed = 0; cancelAnimationFrame(swRaf);
+          swReadout.textContent = '00:00.00';
+          swToggle.textContent = '启动';
+          swToggle.className = 'w-16 h-16 rounded-full bg-[#0A3A1E] text-[#30D158] text-[14px] font-medium active:scale-95';
+        });
+        updateLiveClock();
+        return;
+      }
+
+      appContent.innerHTML = `
+        <div class="flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center">
+          <div class="ios-squircle w-24 h-24 flex items-center justify-center shadow-xl" style="background: ${app.bg};">
+            ${renderIOSIconSVG(app.id)}
+          </div>
+          <h2 class="text-[24px] font-bold">${app.name}</h2>
+          <p class="text-[13.5px] max-w-[230px]" style="color: var(--app-subtext);">点击或上滑底部 Home Indicator 返回主屏幕。</p>
+        </div>
+      `;
+    }
+
+    function launchApp(sourceEl, app) {
+      const vp = document.getElementById('phone-viewport').getBoundingClientRect();
+      const r = sourceEl.getBoundingClientRect();
+      const scale = vp.width / 393;
+      launchOrigin = {
+        left: (r.left - vp.left) / scale,
+        top: (r.top - vp.top) / scale,
+        width: r.width / scale,
+        height: r.height / scale,
+        radius: 14,
+      };
+      activeAppId = app.id;
+      buildAppUI(app);
+      appWindow.classList.remove('hidden');
+      globalHomeIndicator.classList.remove('hidden');
+      globalHomeIndicator.classList.add('flex');
+      launchSpring.snap(0);
+      launchSpring.onUpdate = (p) => {
+        appWindow.style.left = `${(launchOrigin.left * (1 - p)).toFixed(2)}px`;
+        appWindow.style.top = `${(launchOrigin.top * (1 - p)).toFixed(2)}px`;
+        appWindow.style.width = `${(launchOrigin.width + (393 - launchOrigin.width) * p).toFixed(2)}px`;
+        appWindow.style.height = `${(launchOrigin.height + (852 - launchOrigin.height) * p).toFixed(2)}px`;
+        appWindow.style.borderRadius = `${(launchOrigin.radius + (55 - launchOrigin.radius) * p).toFixed(1)}px`;
+        appWindow.style.opacity = Math.min(1, p * 2.4).toFixed(3);
+      };
+      launchSpring.onRest = null;
+      launchSpring.setTarget(1);
+    }
+
+    function closeActiveApp() {
+      if (!activeAppId) return;
+      globalHomeIndicator.classList.add('hidden');
+      globalHomeIndicator.classList.remove('flex');
+      launchSpring.onRest = () => {
+        appWindow.classList.add('hidden');
+        activeAppId = null;
+      };
+      launchSpring.setTarget(0);
+    }
+
+    let ghiStartY = 0;
+    globalHomeIndicator.addEventListener('pointerdown', (e) => { ghiStartY = e.clientY; });
+    globalHomeIndicator.addEventListener('pointerup', (e) => {
+      if (ghiStartY - e.clientY > 12 || Math.abs(ghiStartY - e.clientY) <= 12) closeActiveApp();
+    });
+
+    // =========================================================================
+    // 12. INITIALIZE
+    // =========================================================================
+    renderAllHomeGrids();
+    renderAppLibrary();
+    syncMediaUI();
+    syncSystemUI();
+    syncPageDots();
+    updateLiveClock();
+  </script>
+</body>
+</html>
