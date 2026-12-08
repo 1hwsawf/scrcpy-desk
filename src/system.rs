@@ -91,6 +91,55 @@ pub fn close_process_window_gracefully(pid: u32) -> bool {
     }
 }
 
+/// Restores and brings an already-running scrcpy process's visible window to the foreground.
+pub fn focus_process_window(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+            SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        };
+
+        struct FocusState {
+            target_pid: u32,
+            focused: bool,
+        }
+
+        unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let state = &mut *(lparam as *mut FocusState);
+            let mut win_pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut win_pid);
+            if win_pid == state.target_pid && IsWindowVisible(hwnd) != 0 {
+                if IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    ShowWindow(hwnd, SW_SHOW);
+                }
+                BringWindowToTop(hwnd);
+                SetForegroundWindow(hwnd);
+                state.focused = true;
+                return 0;
+            }
+            1
+        }
+
+        let mut state = FocusState {
+            target_pid: pid,
+            focused: false,
+        };
+        unsafe {
+            EnumWindows(Some(enum_proc), &mut state as *mut FocusState as LPARAM);
+        }
+        state.focused
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 /// Applies an app's RGBA icon to the visible top-level Win32 window belonging to `pid`
 /// (both titlebar `ICON_SMALL` and taskbar/Alt-Tab `ICON_BIG`), replacing scrcpy's default icon.
 /// Returns `(small_hicon, big_hicon)` as raw `usize` handles to be freed on session exit.

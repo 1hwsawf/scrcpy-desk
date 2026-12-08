@@ -1091,6 +1091,63 @@ pub fn format_file_size(bytes: u64) -> String {
     }
 }
 
+/// Sets Android screen brightness (0..=100% mapped to 0..=255) for Control Center vertical slider.
+pub fn set_screen_brightness(adb_path: &Path, serial: &str, percent: u8) -> Result<(), String> {
+    let val = ((percent.min(100) as f32 / 100.0) * 255.0).round() as u32;
+    let _ = run_adb_text(
+        adb_path,
+        &["-s", serial, "shell", "settings", "put", "system", "screen_brightness_mode", "0"],
+    );
+    run_adb_text(
+        adb_path,
+        &[
+            "-s",
+            serial,
+            "shell",
+            "settings",
+            "put",
+            "system",
+            "screen_brightness",
+            &val.to_string(),
+        ],
+    )
+    .map(|_| ())
+}
+
+/// Sets Android media volume (0..=100% mapped to 0..=15) for Control Center vertical slider.
+pub fn set_media_volume(adb_path: &Path, serial: &str, percent: u8) -> Result<(), String> {
+    let step = ((percent.min(100) as f32 / 100.0) * 15.0).round() as u32;
+    let step_s = step.to_string();
+    let res = run_adb_text(
+        adb_path,
+        &[
+            "-s",
+            serial,
+            "shell",
+            "cmd",
+            "media_session",
+            "volume",
+            "--stream",
+            "3",
+            "--set",
+            &step_s,
+        ],
+    );
+    if res.is_ok() {
+        return Ok(());
+    }
+    run_adb_text(
+        adb_path,
+        &["-s", serial, "shell", "media", "volume", "--stream", "3", "--set", &step_s],
+    )
+    .map(|_| ())
+}
+
+/// Reboots the connected Android device (Control Center power menu).
+pub fn reboot_device(adb_path: &Path, serial: &str) -> Result<(), String> {
+    run_adb_text(adb_path, &["-s", serial, "reboot"]).map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

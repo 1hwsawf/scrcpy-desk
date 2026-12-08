@@ -181,6 +181,18 @@ impl ScrcpyManager {
         self.sessions.contains_key(key)
     }
 
+    pub fn focus_session_by_key(&self, key: &str) -> bool {
+        self.sessions
+            .get(key)
+            .is_some_and(|s| system::focus_process_window(s.proc.pid()))
+    }
+
+    pub fn is_mode_running_for(&self, serial: &str, mode: LaunchMode) -> bool {
+        self.sessions
+            .values()
+            .any(|s| s.serial == serial && s.mode == mode)
+    }
+
     /// Inserts a session that was spawned off the UI thread via `spawn_session_blocking`.
     pub fn insert_session(&mut self, key: String, session: MirrorSession) {
         self.sessions.insert(key, session);
@@ -202,6 +214,30 @@ impl ScrcpyManager {
             }
         }
         (taken, had_audio)
+    }
+
+    /// Detaches only sessions matching `mode` for `serial` (e.g., stopping Physical mirror never kills Virtual Displays!).
+    pub fn take_sessions_for_mode(
+        &mut self,
+        serial: &str,
+        mode: LaunchMode,
+    ) -> (Vec<MirrorSession>, bool) {
+        let matching: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.serial == serial && s.mode == mode)
+            .map(|(k, _)| k.clone())
+            .collect();
+        let mut had_audio = false;
+        let mut taken = Vec::with_capacity(matching.len());
+        for key in matching {
+            if let Some(session) = self.sessions.remove(&key) {
+                had_audio |= session.has_audio;
+                taken.push(session);
+            }
+        }
+        let pause_media = had_audio && !self.has_audio_session_for(serial);
+        (taken, pause_media)
     }
 
     /// Detaches a single session by `key` so it can be closed off the UI thread.
@@ -270,9 +306,14 @@ pub fn spawn_session_blocking(
     app_override: Option<&PerAppOverride>,
     start_app_override: Option<(&str, &str)>,
     has_existing_audio: bool,
+    record_path: Option<&Path>,
     event_tx: Sender<ScrcpyEvent>,
 ) -> Result<PreparedSession, String> {
-    let session_key = ScrcpyManager::compute_session_key(serial, mode, start_app_override);
+    let session_key = if record_path.is_some() {
+        format!("{}::record", serial)
+    } else {
+        ScrcpyManager::compute_session_key(serial, mode, start_app_override)
+    };
 
     // Prevent black screen when phone screen is off before starting Physical or Virtual Display!
     if mode != LaunchMode::Camera && !serial.is_empty() {
@@ -288,7 +329,9 @@ pub fn spawn_session_blocking(
     let audio_suppressed = mode != LaunchMode::Camera && wants_audio && has_existing_audio;
     let effective_has_audio = wants_audio && !audio_suppressed;
 
-    let label = if let Some((_, app_name)) = start_app_override {
+    let label = if record_path.is_some() {
+        "屏幕录制".to_string()
+    } else if let Some((_, app_name)) = start_app_override {
         app_name.to_string()
     } else {
         match mode {
@@ -298,7 +341,7 @@ pub fn spawn_session_blocking(
         }
     };
 
-    let args = build_scrcpy_args(
+    let mut args = build_scrcpy_args(
         serial,
         device_name,
         mode,
@@ -309,6 +352,12 @@ pub fn spawn_session_blocking(
         start_app_override,
         audio_suppressed,
     );
+    if let Some(rec) = record_path {
+        if let Some(parent) = rec.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        args.push(format!("--record={}", rec.display()));
+    }
     let cmd_preview = format_args_line(scrcpy_path, &args);
     let last_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
@@ -412,20 +461,22 @@ fi";
         .output();
 }
 
-/// Gracefully stops detached scrcpy sessions off the UI thread with zero speaker sound burst.
+/// Gracefully stops detached scrcpy sessions off the UI thread (with configurable VD speaker anti-leak guard).
 pub fn close_sessions_blocking(
     adb_path: &Path,
     serial: &str,
     mut sessions: Vec<MirrorSession>,
     pause_media: bool,
+    silence_vd: bool,
 ) {
     for s in &sessions {
         s.closing_gracefully.store(true, Ordering::Relaxed);
     }
-    let has_vd_or_audio = pause_media
-        || sessions
-            .iter()
-            .any(|s| s.has_audio || s.mode == LaunchMode::VirtualDisplay);
+    let has_vd_or_audio = silence_vd
+        && (pause_media
+            || sessions
+                .iter()
+                .any(|s| s.has_audio || s.mode == LaunchMode::VirtualDisplay));
     if has_vd_or_audio && !serial.is_empty() {
         silence_android_media_fast(adb_path, serial);
         // Let pause + mute settle while scrcpy STILL owns the Android audio capture sink
@@ -434,6 +485,88 @@ pub fn close_sessions_blocking(
     for s in &mut sessions {
         s.proc.close_gracefully_then_kill();
     }
+}
+
+/// Detected Android camera specification from `scrcpy --list-cameras`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct DetectedCamera {
+    pub id: String,
+    pub facing: String,
+    pub sizes: Vec<String>,
+    pub fps: Vec<u32>,
+}
+
+/// Queries connected Android 12+ phone cameras via `scrcpy -s <serial> --list-cameras`.
+pub fn list_cameras(
+    scrcpy_path: &Path,
+    adb_path: &Path,
+    serial: &str,
+) -> Result<Vec<DetectedCamera>, String> {
+    let output = prepare_scrcpy_command(scrcpy_path, adb_path)
+        .args(["--serial", serial, "--list-cameras"])
+        .output()
+        .map_err(|e| format!("无法探测摄像头: {}", e))?;
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(parse_list_cameras(&combined))
+}
+
+pub fn parse_list_cameras(output: &str) -> Vec<DetectedCamera> {
+    let mut cams = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if !trimmed.contains("--camera-id=") {
+            continue;
+        }
+        let id = trimmed
+            .split("--camera-id=")
+            .nth(1)
+            .and_then(|s| s.split_whitespace().next())
+            .unwrap_or("")
+            .to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let facing = if trimmed.contains("facing=front") {
+            "front"
+        } else if trimmed.contains("facing=external") {
+            "external"
+        } else {
+            "back"
+        }
+        .to_string();
+        let mut sizes = Vec::new();
+        if let Some(rest) = trimmed.split("size=").nth(1) {
+            if let Some(sz) = rest
+                .split(|c: char| c == ',' || c == ')' || c.is_whitespace())
+                .next()
+            {
+                if sz.contains('x') {
+                    sizes.push(sz.to_string());
+                }
+            }
+        }
+        let mut fps = Vec::new();
+        if let Some(rest) = trimmed.split("fps=[").nth(1) {
+            if let Some(inside) = rest.split(']').next() {
+                for tok in inside.split(',') {
+                    if let Ok(v) = tok.trim().parse::<u32>() {
+                        fps.push(v);
+                    }
+                }
+            }
+        }
+        cams.push(DetectedCamera {
+            id,
+            facing,
+            sizes,
+            fps,
+        });
+    }
+    cams
 }
 
 fn spawn_standard_piped(

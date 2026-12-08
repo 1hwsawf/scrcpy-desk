@@ -1,8 +1,8 @@
 [package]
 name = "scrcpy-desk"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
-description = "Clean, lightweight, native Rust GUI for scrcpy — Android mirroring, Virtual Display, Camera, File Manager & QR Wireless Pairing"
+description = "Clean, lightweight, native Rust GUI for scrcpy — iOS 26 Liquid Glass Edition with Android mirroring, Virtual Display, Camera, File Manager & QR Wireless Pairing"
 license = "MIT"
 build = "build.rs"
 
@@ -11,7 +11,6 @@ default = []
 embed-scrcpy = ["dep:zip"]
 
 [dependencies]
-eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -26,6 +25,8 @@ zip = { version = "2", default-features = false, features = ["deflate"], optiona
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+tao = "0.32"
+wry = { version = "0.50", default-features = false, features = ["drag-drop", "protocol"] }
 tray-icon = "0.19"
 windows-sys = { version = "0.59", features = ["Win32_System_Power", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Console", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_Pipes", "Win32_System_IO"] }
 

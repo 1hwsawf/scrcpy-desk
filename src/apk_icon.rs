@@ -141,7 +141,7 @@ pub fn extract_and_cache_app_icon(
                                 score += 45;
                             }
                             if lower.contains("round") {
-                                score += 15;
+                                score -= 12;
                             }
                             if lower.contains("foreground") {
                                 score -= 5;
@@ -863,10 +863,107 @@ fn save_resized_icon(
     img: &image::DynamicImage,
     cache_path: &Path,
 ) -> Result<(usize, usize, Vec<u8>), String> {
-    let resized = img.resize_exact(88, 88, image::imageops::FilterType::Lanczos3);
-    let _ = resized.save(cache_path);
-    let rgba = resized.to_rgba8();
-    Ok((rgba.width() as usize, rgba.height() as usize, rgba.into_raw()))
+    let mut rgba = img.to_rgba8();
+    let (w, h) = (rgba.width(), rgba.height());
+
+    // Detect if this is an adaptive 108dp foreground layer or pre-masked circular icon
+    // by inspecting corner & border transparency.
+    if w >= 24 && h >= 24 {
+        let mut corner_trans = 0usize;
+        let corners = [
+            (2, 2),
+            (w - 3, 2),
+            (2, h - 3),
+            (w - 3, h - 3),
+            (w / 2, 1),
+            (w / 2, h - 2),
+            (1, h / 2),
+            (w - 2, h / 2),
+        ];
+        for (cx, cy) in corners {
+            if rgba.get_pixel(cx, cy)[3] < 24 {
+                corner_trans += 1;
+            }
+        }
+        // Check if outer 15% frame is mostly empty (classic 108dp Android adaptive foreground)
+        let inset_x = (w as f32 * 0.14).round() as u32;
+        let inset_y = (h as f32 * 0.14).round() as u32;
+        let mut outer_opaque = 0usize;
+        let mut outer_total = 0usize;
+        for y in (0..h).step_by(3) {
+            for x in (0..w).step_by(3) {
+                if x < inset_x || x >= w - inset_x || y < inset_y || y >= h - inset_y {
+                    outer_total += 1;
+                    if rgba.get_pixel(x, y)[3] > 32 {
+                        outer_opaque += 1;
+                    }
+                }
+            }
+        }
+        let is_adaptive_fg =
+            outer_total > 0 && (outer_opaque as f32 / outer_total as f32) < 0.08;
+
+        if is_adaptive_fg && w > inset_x * 2 + 8 && h > inset_y * 2 + 8 {
+            // Zoom cleanly into Android's 72dp adaptive safe viewport so icons don't look tiny or framed
+            let cropped = image::imageops::crop_imm(
+                &rgba,
+                inset_x,
+                inset_y,
+                w - inset_x * 2,
+                h - inset_y * 2,
+            )
+            .to_image();
+            rgba = cropped;
+        }
+
+        // Composite any remaining transparent corners over an opaque clean backdrop so iOS squircle clip has zero black corners
+        if corner_trans >= 3 || is_adaptive_fg {
+            // Sample average color near the opaque edge ring or fall back to crisp white
+            let mut r_sum = 0u64;
+            let mut g_sum = 0u64;
+            let mut b_sum = 0u64;
+            let mut n = 0u64;
+            let (nw, nh) = (rgba.width(), rgba.height());
+            for (sx, sy) in [
+                (nw / 2, nh / 5),
+                (nw / 2, nh * 4 / 5),
+                (nw / 5, nh / 2),
+                (nw * 4 / 5, nh / 2),
+            ] {
+                let px = rgba.get_pixel(sx.min(nw - 1), sy.min(nh - 1));
+                if px[3] > 200 {
+                    r_sum += px[0] as u64;
+                    g_sum += px[1] as u64;
+                    b_sum += px[2] as u64;
+                    n += 1;
+                }
+            }
+            let bg = if is_adaptive_fg || n == 0 {
+                [255u8, 255, 255]
+            } else {
+                [(r_sum / n) as u8, (g_sum / n) as u8, (b_sum / n) as u8]
+            };
+            for px in rgba.pixels_mut() {
+                let a = px[3] as f32 / 255.0;
+                if a < 0.99 {
+                    let inv = 1.0 - a;
+                    px[0] = (px[0] as f32 * a + bg[0] as f32 * inv).round() as u8;
+                    px[1] = (px[1] as f32 * a + bg[1] as f32 * inv).round() as u8;
+                    px[2] = (px[2] as f32 * a + bg[2] as f32 * inv).round() as u8;
+                    px[3] = 255;
+                }
+            }
+        }
+    }
+
+    let final_img = image::DynamicImage::ImageRgba8(rgba).resize_exact(
+        120,
+        120,
+        image::imageops::FilterType::Lanczos3,
+    );
+    let _ = final_img.save(cache_path);
+    let out = final_img.to_rgba8();
+    Ok((out.width() as usize, out.height() as usize, out.into_raw()))
 }
 
 fn run_adb_text(adb_path: &Path, args: &[&str]) -> Result<String, String> {

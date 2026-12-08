@@ -38,7 +38,6 @@ pub struct TrayRuntimeSnapshot {
 mod imp {
     use super::*;
     use crate::{adb, scrcpy, system};
-    use eframe::egui;
     use std::collections::HashMap;
     use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
     use tray_icon::{
@@ -74,7 +73,7 @@ mod imp {
             device_label: &str,
             pinned_apps: &[PinnedTrayApp],
             lang: crate::i18n::Language,
-            egui_ctx: egui::Context,
+            on_wake: Arc<dyn Fn() + Send + Sync>,
         ) -> Self {
             let pending = Arc::new(Mutex::new(VecDeque::new()));
             let menu_actions = Arc::new(Mutex::new(HashMap::new()));
@@ -104,14 +103,12 @@ mod imp {
                         .ok()
                 });
 
-            // Dedicated background event pump: runs continuously even when the eframe window
-            // is minimized or hidden (Visible(false)), fixing tray unresponsiveness!
             {
                 let pending_q = Arc::clone(&pending);
                 let actions_ref = Arc::clone(&menu_actions);
                 let snap_ref = Arc::clone(&snapshot);
                 let hidden_ref = Arc::clone(&window_hidden);
-                let ctx = egui_ctx;
+                let wake = Arc::clone(&on_wake);
 
                 std::thread::spawn(move || {
                     let tray_rx = TrayIconEvent::receiver();
@@ -130,7 +127,7 @@ mod imp {
                                     &pending_q,
                                     &snap_ref,
                                     &hidden_ref,
-                                    &ctx,
+                                    &wake,
                                 );
                                 handled = true;
                             }
@@ -151,7 +148,7 @@ mod imp {
                                     None => None,
                                 });
                             if let Some(action) = act {
-                                dispatch_action(&action, &pending_q, &snap_ref, &hidden_ref, &ctx);
+                                dispatch_action(&action, &pending_q, &snap_ref, &hidden_ref, &wake);
                                 handled = true;
                             }
                         }
@@ -285,7 +282,7 @@ mod imp {
         pending: &Arc<Mutex<VecDeque<TrayCommand>>>,
         snapshot: &Arc<Mutex<TrayRuntimeSnapshot>>,
         window_hidden: &Arc<AtomicBool>,
-        ctx: &egui::Context,
+        on_wake: &Arc<dyn Fn() + Send + Sync>,
     ) {
         let is_hidden = window_hidden.load(Ordering::Relaxed);
         match action {
@@ -295,14 +292,14 @@ mod imp {
                 if let Ok(mut q) = pending.lock() {
                     q.push_back(TrayCommand::ShowWindow);
                 }
-                ctx.request_repaint();
+                (on_wake)();
             }
             MenuAction::Quit => {
                 if let Ok(mut q) = pending.lock() {
                     q.push_back(TrayCommand::Quit);
                 }
                 system::restore_window_by_title("Scrcpy Desk");
-                ctx.request_repaint();
+                (on_wake)();
                 if is_hidden {
                     std::thread::spawn(|| {
                         std::thread::sleep(std::time::Duration::from_millis(350));
@@ -324,7 +321,7 @@ mod imp {
                     if let Ok(mut q) = pending.lock() {
                         q.push_back(TrayCommand::WakeUp);
                     }
-                    ctx.request_repaint();
+                    (on_wake)();
                 }
             }
             MenuAction::Sleep => {
@@ -341,7 +338,7 @@ mod imp {
                     if let Ok(mut q) = pending.lock() {
                         q.push_back(TrayCommand::Sleep);
                     }
-                    ctx.request_repaint();
+                    (on_wake)();
                 }
             }
             MenuAction::OpenPhysical => {
@@ -351,7 +348,7 @@ mod imp {
                     if let Ok(mut q) = pending.lock() {
                         q.push_back(TrayCommand::OpenPhysicalMirror);
                     }
-                    ctx.request_repaint();
+                    (on_wake)();
                 }
             }
             MenuAction::OpenApp(pkg, name) => {
@@ -368,14 +365,14 @@ mod imp {
                             name: name.clone(),
                         });
                     }
-                    ctx.request_repaint();
+                    (on_wake)();
                 }
             }
         }
     }
 
     /// Launches scrcpy directly when the main GUI window is hidden in the system tray,
-    /// so tray clicks work instantaneously without requiring eframe's update loop to tick.
+    /// so tray clicks work instantaneously even while hidden.
     fn spawn_detached_from_tray(
         snapshot: &Arc<Mutex<TrayRuntimeSnapshot>>,
         mode: LaunchMode,
@@ -424,11 +421,12 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
-    use eframe::egui;
+    use std::sync::Arc;
 
     pub struct TrayController;
 
     impl TrayController {
+        #[allow(dead_code)]
         pub fn new(
             _rgba: Vec<u8>,
             _width: u32,
@@ -436,13 +434,15 @@ mod imp {
             _device_label: &str,
             _pinned_apps: &[PinnedTrayApp],
             _lang: crate::i18n::Language,
-            _egui_ctx: egui::Context,
+            _on_wake: Arc<dyn Fn() + Send + Sync>,
         ) -> Self {
             Self
         }
 
+        #[allow(dead_code)]
         pub fn set_window_hidden(&self, _hidden: bool) {}
 
+        #[allow(dead_code)]
         pub fn sync_state(
             &mut self,
             _device_label: &str,
@@ -451,10 +451,12 @@ mod imp {
         ) {
         }
 
+        #[allow(dead_code)]
         pub fn poll_commands(&self) -> Vec<TrayCommand> {
             Vec::new()
         }
     }
 }
 
+#[allow(unused_imports)]
 pub use imp::TrayController;
