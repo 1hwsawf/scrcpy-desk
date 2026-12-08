@@ -2605,20 +2605,70 @@
   };
 
   // Global Delegated Handlers:
-  // 1) Frameless window dragging from Status Bar empty area (Item 5)
-  // 2) Device Switcher click from 2x2 Widget badge & Today View battery card (Item 38)
-  // 3) Mouse Side Back Button (button === 3) (Item 41)
+  // 1) Physical Titanium iPhone Shell & Bezel Window Dragging (grab bezel edges, top grip bar, outer stage, or Alt+drag anywhere!)
+  // 2) Global mouse-leaves-window pointer safety net so Today View / Pager / CC / NC NEVER get stuck!
+  // 3) Device Switcher click from 2x2 Widget badge & Today View battery card
+  // 4) Mouse Side Back Button (button === 3)
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
-    const sb = e.target.closest('#status-bar');
-    if (sb && !e.target.closest('button, a, input, #dynamic-island, #sd-win-controls')) {
+    if (e.target.closest('.hw-btn, #sd-win-controls, button, a, input, textarea, select')) return;
+    const inViewport = Boolean(e.target.closest('#phone-viewport'));
+    const onTopGrip = Boolean(e.target.closest('#sd-bezel-drag-top'));
+    if (onTopGrip || !inViewport || e.altKey) {
+      e.preventDefault();
       postIpc({ cmd: 'drag_window' });
     }
+  });
+
+  // Track active mouse pointer so leaving/blurring the WebView2 window cleanly finalizes any gesture
+  let sdMouseDown = false;
+  let sdLastX = 0;
+  let sdLastY = 0;
+  let sdLastPid = 1;
+  window.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') {
+      sdMouseDown = true;
+      sdLastX = e.clientX;
+      sdLastY = e.clientY;
+      sdLastPid = e.pointerId;
+    }
+  }, true);
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') {
+      sdLastX = e.clientX;
+      sdLastY = e.clientY;
+      if (sdMouseDown && e.buttons === 0) {
+        sdMouseDown = false;
+        window.dispatchEvent(new PointerEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          pointerId: sdLastPid,
+          pointerType: 'mouse',
+        }));
+      }
+    }
+  }, true);
+  window.addEventListener('pointerup', () => { sdMouseDown = false; }, true);
+  window.addEventListener('pointercancel', () => { sdMouseDown = false; }, true);
+  window.addEventListener('blur', () => {
+    if (!sdMouseDown) return;
+    sdMouseDown = false;
+    window.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true,
+      cancelable: true,
+      clientX: sdLastX,
+      clientY: sdLastY,
+      pointerId: sdLastPid,
+      pointerType: 'mouse',
+    }));
   });
 
   document.addEventListener('click', (e) => {
     const swBtn = e.target.closest('[data-sd-switch-dev]');
     if (swBtn) {
+      if (document.body.classList.contains('is-home-editing')) return;
       e.stopPropagation();
       e.preventDefault();
       window.__sdOpenDeviceSwitcher();

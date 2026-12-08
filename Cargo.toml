@@ -1,6 +1,6 @@
 [package]
 name = "scrcpy-desk"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "Clean, lightweight, native Rust GUI for scrcpy — iOS 26 Liquid Glass Edition with Android mirroring, Virtual Display, Camera, File Manager & QR Wireless Pairing"
 license = "MIT"

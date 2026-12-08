@@ -31,33 +31,80 @@ def main() -> None:
     html = BASE_HTML.read_text(encoding="utf-8")
     integration_js = INTEGRATION_JS.read_text(encoding="utf-8")
 
-    # 1. Title & Frameless Desktop Window Controls CSS
-    html = replace_once(
-        html,
-        "<title>iOS 26 — Liquid Glass 1:1 Simulator</title>",
-        """<title>Scrcpy Desk — iOS 26 Liquid Glass</title>
-  <style id="sd-frameless-css">
+    # 1. Title & Floating Titanium Phone Shell + Edit-Mode Polish CSS (injected AFTER Tailwind at </head>)
+    shell_override_css = """  <style id="sd-shell-override">
+    html, body {
+      background: transparent !important;
+      overflow: hidden;
+    }
+    .iphone-bezel {
+      width: 413px !important;
+      height: 872px !important;
+      padding: 10px !important;
+      border-radius: 65px !important;
+      background: linear-gradient(145deg, #747882 0%, #34373f 22%, #1d1f24 50%, #444852 78%, #777b86 100%) !important;
+      box-shadow:
+        0 18px 42px -10px rgba(0, 0, 0, 0.55),
+        0 0 0 1px rgba(255, 255, 255, 0.30),
+        inset 0 0 0 1.5px rgba(0, 0, 0, 0.85) !important;
+      cursor: grab;
+    }
+    .iphone-bezel:active { cursor: grabbing; }
+    .hw-btn { display: block !important; }
+    #phone-viewport {
+      width: 393px !important;
+      height: 852px !important;
+      border-radius: 55px !important;
+      box-shadow: inset 0 0 0 0.8px rgba(255, 255, 255, 0.12) !important;
+      cursor: default;
+    }
+    #sd-bezel-drag-top {
+      position: absolute;
+      top: 0;
+      left: 56px;
+      right: 56px;
+      height: 18px;
+      z-index: 95;
+      cursor: grab;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 3px;
+    }
+    #sd-bezel-drag-top:active { cursor: grabbing; }
+    #sd-bezel-drag-top::after {
+      content: "";
+      width: 42px;
+      height: 3px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.24);
+      transition: background 150ms ease, width 150ms ease;
+    }
+    #sd-bezel-drag-top:hover::after {
+      width: 58px;
+      background: rgba(255, 255, 255, 0.56);
+    }
     #sd-win-controls {
-      position: fixed;
-      top: 4px;
-      right: 6px;
+      position: absolute;
+      top: -6px;
+      right: 14px;
       z-index: 9999;
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 5px;
       opacity: 0;
       transition: opacity 160ms ease;
     }
-    #sd-win-hover-zone:hover #sd-win-controls,
+    .iphone-bezel:hover #sd-win-controls,
     #sd-win-controls:hover {
-      opacity: 0.94;
+      opacity: 0.96;
     }
     #sd-win-controls button {
-      width: 20px;
-      height: 20px;
+      width: 22px;
+      height: 22px;
       border-radius: 9999px;
-      border: 0.5px solid rgba(255,255,255,0.28);
-      background: rgba(16, 18, 26, 0.58);
+      border: 0.5px solid rgba(255,255,255,0.34);
+      background: rgba(22, 24, 32, 0.84);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
       color: #fff;
@@ -67,25 +114,72 @@ def main() -> None:
       align-items: center;
       justify-content: center;
       cursor: pointer;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
     }
-    #sd-win-controls button:hover { background: rgba(40, 44, 58, 0.85); }
+    #sd-win-controls button:hover { background: rgba(52, 56, 70, 0.96); }
     #sd-win-controls button.sd-win-close:hover { background: #FF3B30; border-color: #FF3B30; }
-  </style>""",
+
+    /* Edit Mode Polish: hide widget switcher button & keep dot clear of (-) remove badge */
+    body.is-home-editing [data-sd-switch-dev] {
+      pointer-events: none !important;
+      opacity: 0.35;
+    }
+    body.is-home-editing #sd-widget-dot {
+      transform: translateX(12px);
+      transition: transform 180ms ease;
+    }
+  </style>"""
+
+    html = replace_once(
+        html,
+        "<title>iOS 26 — Liquid Glass 1:1 Simulator</title>",
+        "<title>Scrcpy Desk — iOS 26 Liquid Glass</title>",
         "title",
     )
 
-    # Inject ultra-clean hover-reveal frameless window controls at top-right corner
+    # Inject top bezel drag strip + bezel-mounted hover controls inside .iphone-bezel (never overlapping iOS battery icon!)
     html = replace_once(
         html,
-        "<body>",
-        """<body>
-  <div id="sd-win-hover-zone" style="position:fixed;top:0;right:0;width:64px;height:30px;z-index:9998;">
-    <div id="sd-win-controls">
-      <button type="button" title="最小化" onclick="window.__sdPost && window.__sdPost({cmd:'minimize_window'})">—</button>
-      <button type="button" class="sd-win-close" title="关闭" onclick="window.__sdPost && window.__sdPost({cmd:'close_window'})">✕</button>
-    </div>
-  </div>""",
-        "frameless_controls",
+        '    <div class="iphone-bezel">',
+        """    <div class="iphone-bezel">
+      <div id="sd-bezel-drag-top" title="按住拖动手机外壳移动窗口"></div>
+      <div id="sd-win-controls">
+        <button type="button" title="最小化" onclick="window.__sdPost && window.__sdPost({cmd:'minimize_window'})">—</button>
+        <button type="button" class="sd-win-close" title="关闭" onclick="window.__sdPost && window.__sdPost({cmd:'close_window'})">✕</button>
+      </div>""",
+        "bezel_shell_controls",
+    )
+
+    # Force physical titanium phone shell ALWAYS visible (never strip bezel when window width <= 520px)
+    html = replace_once(
+        html,
+        """    function scalePhoneStage() {
+      const stage = document.getElementById('iphone-stage');
+      isMobileFullscreen = window.innerWidth <= 520;
+      document.body.classList.toggle('is-mobile-fullscreen', isMobileFullscreen);
+      if (isMobileFullscreen) {
+        // Keep exact 393x852 internal layout and proportionally scale to fit any phone screen
+        const scaleX = window.innerWidth / 393;
+        const scaleY = window.innerHeight / 852;
+        stageScale = Math.min(scaleX, scaleY);
+        stage.style.transform = `scale(${stageScale.toFixed(4)})`;
+      } else {
+        const pad = 20;
+        const scaleX = (window.innerWidth - pad) / 405;
+        const scaleY = (window.innerHeight - pad) / 864;
+        stageScale = Math.min(1, scaleX, scaleY);
+        stage.style.transform = `scale(${stageScale.toFixed(4)})`;
+      }""",
+        """    function scalePhoneStage() {
+      const stage = document.getElementById('iphone-stage');
+      isMobileFullscreen = false;
+      document.body.classList.remove('is-mobile-fullscreen');
+      const pad = 16;
+      const scaleX = (window.innerWidth - pad) / 417;
+      const scaleY = (window.innerHeight - pad) / 876;
+      stageScale = Math.min(1, scaleX, scaleY);
+      stage.style.transform = `scale(${stageScale.toFixed(4)})`;""",
+        "always_show_phone_shell",
     )
 
     # 2. Register Scrcpy Desk native apps into ALL_APPS & OPENABLE_APP_IDS
@@ -501,9 +595,177 @@ def main() -> None:
         "di_click_device_switcher",
     )
 
+    # 12b. Fix Today View (负一屏) & Home Pager swipe bug when mouse leaves WebView2 window!
+    #      Acquire pointer capture on horizontal/spotlight lock + finalize cleanly on pointercancel, blur, or e.buttons===0
+    html = replace_once(
+        html,
+        """    // Home Screen Pager + Blank Long-Press Edit Mode + Tap Blank to Exit Edit Mode + Interactive Spotlight Pull
+    let blankHoldTimer = null, editBlankDown = false, editBlankStartX = 0, editBlankStartY = 0;""",
+        """    // Home Screen Pager + Blank Long-Press Edit Mode + Tap Blank to Exit Edit Mode + Interactive Spotlight Pull
+    let blankHoldTimer = null, editBlankDown = false, editBlankStartX = 0, editBlankStartY = 0, activeDesktopPid = null;""",
+        "pager_pid_var",
+    )
+    html = replace_once(
+        html,
+        """        // Vertical downward drag on Page 1 / Page 2 -> 1:1 Interactive Spotlight!
+        if (!isEditMode && dy > 10 && Math.abs(dy) > Math.abs(dx) * 1.15 && (currentPage === 1 || currentPage === 2)) {
+          swipePending = false;
+          spotlightDragging = true;
+          suppressPagerClick = true;
+          renderSpotlight('');
+          startY = lastY = e.clientY;
+          return;
+        }
+        // Vertical scroll inside Today View (0) or App Library (3)
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+          swipePending = false;
+          return;
+        }
+        // Horizontal drag -> 1:1 Pager!
+        if (Math.abs(dx) > 7 && Math.abs(dx) > Math.abs(dy)) {
+          swiping = true; swipePending = false; suppressPagerClick = true;
+          startX = lastX = e.clientX; startOff = pageSpring.value;
+          if (currentPage === 1 || currentPage === 2) showPageDotsTemporarily(true);
+        } else return;""",
+        """        // Vertical downward drag on Page 1 / Page 2 -> 1:1 Interactive Spotlight!
+        if (!isEditMode && dy > 10 && Math.abs(dy) > Math.abs(dx) * 1.15 && (currentPage === 1 || currentPage === 2)) {
+          swipePending = false;
+          spotlightDragging = true;
+          suppressPagerClick = true;
+          activeDesktopPid = e.pointerId;
+          try { desktopShell.setPointerCapture(e.pointerId); } catch (_) {}
+          renderSpotlight('');
+          startY = lastY = e.clientY;
+          return;
+        }
+        // Vertical scroll inside Today View (0) or App Library (3)
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+          swipePending = false;
+          return;
+        }
+        // Horizontal drag -> 1:1 Pager!
+        if (Math.abs(dx) > 7 && Math.abs(dx) > Math.abs(dy)) {
+          swiping = true; swipePending = false; suppressPagerClick = true;
+          activeDesktopPid = e.pointerId;
+          try { desktopShell.setPointerCapture(e.pointerId); } catch (_) {}
+          startX = lastX = e.clientX; startOff = pageSpring.value;
+          if (currentPage === 1 || currentPage === 2) showPageDotsTemporarily(true);
+        } else return;""",
+        "pager_capture_lock",
+    )
+    html = replace_once(
+        html,
+        """    window.addEventListener('pointerup', (e) => {
+      clearTimeout(blankHoldTimer);
+      if (editBlankDown && isEditMode && !swiping) {
+        const dist = Math.hypot((e.clientX - editBlankStartX) / stageScale, (e.clientY - editBlankStartY) / stageScale);
+        if (dist < 8) setHomeEditMode(false);
+      }
+      editBlankDown = false;
+      swipePending = false;
+
+      if (spotlightDragging) {
+        spotlightDragging = false;
+        setTimeout(() => { suppressPagerClick = false; }, 60);
+        const sdy = (e.clientY - startY) / stageScale;
+        if (sdy > 58 || vy > 420) openSpotlight(Math.max(0, vy / 220));
+        else closeSpotlight();
+        return;
+      }
+
+      if (!swiping) return;
+      swiping = false;
+      setTimeout(() => { suppressPagerClick = false; }, 60);
+      const dx = (e.clientX - startX) / stageScale;
+      const clampedVx = Math.max(-2400, Math.min(2400, vx));
+      const navPages = getNavigablePages();
+      const curNavIdx = Math.max(0, navPages.indexOf(currentPage));
+      if ((dx < -65 || vx < -320) && curNavIdx < navPages.length - 1) goToPage(navPages[curNavIdx + 1], clampedVx);
+      else if ((dx > 65 || vx > 320) && curNavIdx > 0) goToPage(navPages[curNavIdx - 1], clampedVx);
+      else goToPage(currentPage, clampedVx * 0.5);
+    });""",
+        """    const finishDesktopSwipe = (e) => {
+      clearTimeout(blankHoldTimer);
+      if (activeDesktopPid != null) {
+        try { desktopShell.releasePointerCapture(activeDesktopPid); } catch (_) {}
+        activeDesktopPid = null;
+      }
+      const cx = e && typeof e.clientX === 'number' ? e.clientX : lastX;
+      const cy = e && typeof e.clientY === 'number' ? e.clientY : lastY;
+      if (editBlankDown && isEditMode && !swiping) {
+        const dist = Math.hypot((cx - editBlankStartX) / stageScale, (cy - editBlankStartY) / stageScale);
+        if (dist < 8) setHomeEditMode(false);
+      }
+      editBlankDown = false;
+      swipePending = false;
+
+      if (spotlightDragging) {
+        spotlightDragging = false;
+        setTimeout(() => { suppressPagerClick = false; }, 60);
+        const sdy = (cy - startY) / stageScale;
+        if (sdy > 58 || vy > 420) openSpotlight(Math.max(0, vy / 220));
+        else closeSpotlight();
+        return;
+      }
+
+      if (!swiping) return;
+      swiping = false;
+      setTimeout(() => { suppressPagerClick = false; }, 60);
+      const dx = (cx - startX) / stageScale;
+      const clampedVx = Math.max(-2400, Math.min(2400, vx));
+      const navPages = getNavigablePages();
+      const curNavIdx = Math.max(0, navPages.indexOf(currentPage));
+      if ((dx < -65 || vx < -320) && curNavIdx < navPages.length - 1) goToPage(navPages[curNavIdx + 1], clampedVx);
+      else if ((dx > 65 || vx > 320) && curNavIdx > 0) goToPage(navPages[curNavIdx - 1], clampedVx);
+      else goToPage(currentPage, clampedVx * 0.5);
+    };
+    window.addEventListener('pointerup', finishDesktopSwipe);
+    window.addEventListener('pointercancel', finishDesktopSwipe);
+    window.addEventListener('blur', () => {
+      if (swiping || spotlightDragging || swipePending) finishDesktopSwipe(null);
+    });""",
+        "pager_finish_handlers",
+    )
+
+    # 12c. Edit Mode Polish: rename widget label in "+ 编辑" menu, persist removed Android apps, reset on restore
+    html = replace_once(
+        html,
+        "{ id: 'w-weather', name: '天气小组件 (2×2)', page: 1, w: 2, h: 2 },",
+        "{ id: 'w-weather', name: '投屏预览小组件 (2×2)', page: 1, w: 2, h: 2 },",
+        "edit_menu_widget_label",
+    )
+    html = replace_once(
+        html,
+        """                if (page === 1) page1Items = page1Items.filter((it) => it.id !== itemId);
+                else page2Items = page2Items.filter((it) => it.id !== itemId);""",
+        """                if (itemId && itemId.startsWith('android:')) {
+                  try {
+                    const hid = JSON.parse(localStorage.getItem('sd_hidden_home_pkgs') || '[]');
+                    const pkg = itemId.slice(8);
+                    if (!hid.includes(pkg)) { hid.push(pkg); localStorage.setItem('sd_hidden_home_pkgs', JSON.stringify(hid)); }
+                  } catch (_) {}
+                }
+                if (page === 1) page1Items = page1Items.filter((it) => it.id !== itemId);
+                else page2Items = page2Items.filter((it) => it.id !== itemId);""",
+        "edit_remove_persist",
+    )
+    html = replace_once(
+        html,
+        """            page1Items = JSON.parse(JSON.stringify(INITIAL_PAGE1));
+            page2Items = JSON.parse(JSON.stringify(INITIAL_PAGE2));
+            dockItems = [...INITIAL_DOCK];""",
+        """            try { localStorage.removeItem('sd_hidden_home_pkgs'); } catch (_) {}
+            page1Items = JSON.parse(JSON.stringify(INITIAL_PAGE1));
+            page2Items = JSON.parse(JSON.stringify(INITIAL_PAGE2));
+            dockItems = [...INITIAL_DOCK];
+            lastSyncedAndroidSig = '';
+            if (typeof window.__sdSyncAndroidAppsToHome === 'function') window.__sdSyncAndroidAppsToHome();""",
+        "edit_restore_clears_hidden",
+    )
+
     # 13. Expose simulator internal hooks at the end of the main script & include scrcpy_integration.js
-    bridge_hooks = """
-    // === Scrcpy Desk v0.3.0 Bridge Hooks into Simulator Scope ===
+    bridge_hooks = r"""
+    // === Scrcpy Desk v0.3.1 Bridge Hooks into Simulator Scope ===
     window.__sdGetActiveAppId = () => activeAppId;
     window.__sdCloseActiveApp = () => { if (activeAppId) closeActiveApp(); };
     window.__sdSyncSimTheme = (isDark) => {
@@ -581,11 +843,13 @@ def main() -> None:
     let lastSyncedAndroidSig = '';
     window.__sdSyncAndroidAppsToHome = () => {
       const sd = window.SD;
-      if (!sd) return;
+      if (!sd || isEditMode) return;
       const pinned = (sd.config && sd.config.pinned_tray_apps) || [];
       const recent = (sd.config && sd.config.recent_apps) || [];
       const installed = sd.device_apps || [];
-      const sig = pinned.map((p) => p.package).join(',') + '|' + recent.slice(0, 6).map((r) => r.package).join(',') + '|' + installed.length + '|' + installed.slice(0, 20).map((a) => a.package).join(',');
+      let hiddenSet = new Set();
+      try { hiddenSet = new Set(JSON.parse(localStorage.getItem('sd_hidden_home_pkgs') || '[]')); } catch (_) {}
+      const sig = pinned.map((p) => p.package).join(',') + '|' + recent.slice(0, 6).map((r) => r.package).join(',') + '|' + installed.length + '|' + installed.slice(0, 20).map((a) => a.package).join(',') + '|' + hiddenSet.size;
       if (sig === lastSyncedAndroidSig) return;
       lastSyncedAndroidSig = sig;
 
@@ -630,7 +894,8 @@ def main() -> None:
         if (!ALL_APPS.some((x) => x.id === id)) ALL_APPS.push(entry);
       });
 
-      // Populate rows 2, 3 & 4 of Page 1 (12 slots) with pinned + recent + top user Android apps
+      // Populate rows 2, 3 & 4 of Page 1 (12 slots) with visible pinned + recent + top user Android apps
+      const visibleHome = merged.filter((a) => !hiddenSet.has(a.package));
       const baseP1 = page1Items.filter((it) => !it.id.startsWith('android:'));
       const p1Slots = [
         [2, 0], [2, 1], [2, 2], [2, 3],
@@ -638,7 +903,7 @@ def main() -> None:
         [4, 0], [4, 1], [4, 2], [4, 3],
       ];
       const nextP1 = [...baseP1];
-      merged.slice(0, 12).forEach((a, idx) => {
+      visibleHome.slice(0, 12).forEach((a, idx) => {
         const [r, c] = p1Slots[idx];
         nextP1.push({ kind: 'app', id: 'android:' + a.package, row: r, col: c });
       });
@@ -646,7 +911,7 @@ def main() -> None:
 
       // Populate Page 2 with next 20 Android apps (rest live cleanly inside categorized App Library!)
       const nextP2 = [];
-      merged.slice(12, 32).forEach((a, idx) => {
+      visibleHome.slice(12, 32).forEach((a, idx) => {
         nextP2.push({ kind: 'app', id: 'android:' + a.package, row: Math.floor(idx / 4), col: idx % 4 });
       });
       if (nextP2.length > 0) page2Items = nextP2;
@@ -669,6 +934,8 @@ def main() -> None:
     )
 
     # 14. Compile offline Tailwind CSS v3 for the assembled HTML (zero CDN!)
+    #     CRITICAL: Inject Tailwind AFTER the inline <style> (right before </head>), matching Tailwind CDN runtime
+    #     cascade order so utility classes like `.absolute` override `.lg-glass { position: relative }`!
     with tempfile.TemporaryDirectory() as td:
         td_path = Path(td)
         scan_html = td_path / "scan.html"
@@ -696,9 +963,15 @@ def main() -> None:
 
     html = replace_once(
         html,
-        '  <script src="https://cdn.tailwindcss.com"></script>',
-        f'  <style id="tw-offline">{tw_css}</style>',
-        "inline_offline_tailwind",
+        '  <script src="https://cdn.tailwindcss.com"></script>\n',
+        "",
+        "remove_tailwind_cdn",
+    )
+    html = replace_once(
+        html,
+        "</head>",
+        f'  <style id="tw-offline">{tw_css}</style>\n{shell_override_css}\n</head>',
+        "inject_offline_tailwind_and_shell_css",
     )
 
     OUT_HTML.parent.mkdir(parents=True, exist_ok=True)

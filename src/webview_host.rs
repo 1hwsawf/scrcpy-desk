@@ -43,16 +43,22 @@ pub fn run_webview_app(icon_rgba: Vec<u8>, icon_size: u32) -> Result<(), String>
 
     let win_icon = TaoIcon::from_rgba(icon_rgba.clone(), icon_size, icon_size).ok();
     let (init_w, init_h, init_pos) = match backend.config.window_bounds {
-        Some([x, y, w, h]) if (360..=1600).contains(&w) && (640..=1400).contains(&h) => {
+        Some([x, y, w, h])
+            if (340..=1600).contains(&w)
+                && (640..=1400).contains(&h)
+                && !(w == 393 && h == 852) =>
+        {
             (w as f64, h as f64, Some((x, y)))
         }
-        _ => (393.0_f64, 852.0_f64, None),
+        Some([x, y, _, _]) => (436.0_f64, 896.0_f64, Some((x, y))),
+        _ => (436.0_f64, 896.0_f64, None),
     };
     let mut wb = WindowBuilder::new()
         .with_title("Scrcpy Desk")
         .with_decorations(false)
+        .with_transparent(true)
         .with_inner_size(LogicalSize::new(init_w, init_h))
-        .with_min_inner_size(LogicalSize::new(360.0_f64, 680.0_f64))
+        .with_min_inner_size(LogicalSize::new(340.0_f64, 680.0_f64))
         .with_window_icon(win_icon);
     if let Some((x, y)) = init_pos {
         if (-3200..=6400).contains(&x) && (-200..=3200).contains(&y) {
@@ -161,6 +167,7 @@ pub fn run_webview_app(icon_rgba: Vec<u8>, icon_size: u32) -> Result<(), String>
             _ => false,
         })
         .with_url("http://scrcpydesk.localhost/")
+        .with_transparent(true)
         .with_devtools(cfg!(debug_assertions))
         .build(&window)
         .map_err(|e| format!("Failed to create WebView2: {}", e))?;
@@ -224,7 +231,7 @@ pub fn run_webview_app(icon_rgba: Vec<u8>, icon_size: u32) -> Result<(), String>
                         let sz = window.inner_size().to_logical::<f64>(scale);
                         let w = sz.width.round() as i32;
                         let h = sz.height.round() as i32;
-                        if (360..=1600).contains(&w) && (640..=1400).contains(&h) {
+                        if (340..=1600).contains(&w) && (640..=1400).contains(&h) {
                             backend.config.window_bounds = Some([pos.x, pos.y, w, h]);
                             let _ = backend.config.save();
                         }
