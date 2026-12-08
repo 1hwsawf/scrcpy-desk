@@ -103,6 +103,12 @@ pub enum KeyAction {
     Recents,
     VolumeUp,
     VolumeDown,
+    Mute,
+    MediaPlayPause,
+    MediaNext,
+    MediaPrev,
+    ExpandNotif,
+    CollapseNotif,
     Rotate,
 }
 
@@ -623,24 +629,43 @@ pub(crate) fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+pub fn is_protected_remote_path(remote_path: &str) -> bool {
+    let norm = normalize_remote_path(remote_path);
+    matches!(
+        norm.as_str(),
+        "/" | "/sdcard" | "/storage" | "/storage/emulated" | "/storage/emulated/0" | "/system" | "/data" | "/vendor" | "/proc" | "/dev"
+    )
+}
+
 pub fn list_remote_dir(
     adb_path: &Path,
     serial: &str,
     remote_dir: &str,
 ) -> Result<Vec<RemoteFileEntry>, String> {
     let norm = normalize_remote_path(remote_dir);
-    let cmd = format!("ls -la {}", shell_quote(&norm));
+    let cmd = format!("ls -la -- {}", shell_quote(&norm));
     let raw = run_adb_text(adb_path, &["-s", serial, "shell", &cmd])?;
     Ok(parse_ls_output(&raw, &norm))
 }
 
 pub fn make_remote_dir(adb_path: &Path, serial: &str, remote_dir: &str) -> Result<String, String> {
-    let cmd = format!("mkdir -p {}", shell_quote(remote_dir));
+    let norm = normalize_remote_path(remote_dir);
+    if norm.contains('\0') || norm.contains('\n') || norm.contains('\r') {
+        return Err("目录路径包含非法控制字符".to_string());
+    }
+    let cmd = format!("mkdir -p -- {}", shell_quote(&norm));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
 }
 
 pub fn delete_remote_path(adb_path: &Path, serial: &str, remote_path: &str) -> Result<String, String> {
-    let cmd = format!("rm -rf {}", shell_quote(remote_path));
+    let norm = normalize_remote_path(remote_path);
+    if is_protected_remote_path(&norm) {
+        return Err(format!("安全保护：禁止删除系统或存储根目录 ({})", norm));
+    }
+    if norm.contains('\0') || norm.contains('\n') || norm.contains('\r') {
+        return Err("路径包含非法控制字符".to_string());
+    }
+    let cmd = format!("rm -rf -- {}", shell_quote(&norm));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
 }
 
@@ -650,11 +675,22 @@ pub fn rename_remote_path(
     old_path: &str,
     new_path: &str,
 ) -> Result<String, String> {
-    let new_leaf = new_path.rsplit('/').next().unwrap_or("").trim();
-    if new_leaf.is_empty() || new_leaf == "." || new_leaf == ".." || new_leaf.contains('\\') {
+    let norm_old = normalize_remote_path(old_path);
+    let norm_new = normalize_remote_path(new_path);
+    if is_protected_remote_path(&norm_old) {
+        return Err("安全保护：禁止重命名存储根目录".to_string());
+    }
+    let new_leaf = norm_new.rsplit('/').next().unwrap_or("").trim();
+    if new_leaf.is_empty()
+        || new_leaf.len() > 255
+        || new_leaf == "."
+        || new_leaf == ".."
+        || new_leaf.contains('\\')
+        || new_leaf.chars().any(|c| c.is_control())
+    {
         return Err("无效的新文件名".to_string());
     }
-    let cmd = format!("mv {} {}", shell_quote(old_path), shell_quote(new_path));
+    let cmd = format!("mv -- {} {}", shell_quote(&norm_old), shell_quote(&norm_new));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
 }
 
@@ -1024,6 +1060,12 @@ pub fn send_key_action(adb_path: &Path, serial: &str, action: KeyAction) -> Resu
         )
         .map(|_| ());
     }
+    if action == KeyAction::ExpandNotif {
+        return run_adb_text(adb_path, &["-s", serial, "shell", "cmd", "statusbar", "expand-notifications"]).map(|_| ());
+    }
+    if action == KeyAction::CollapseNotif {
+        return run_adb_text(adb_path, &["-s", serial, "shell", "cmd", "statusbar", "collapse"]).map(|_| ());
+    }
     let code = match action {
         KeyAction::WakeUp => "224",
         KeyAction::Sleep => "223",
@@ -1033,9 +1075,37 @@ pub fn send_key_action(adb_path: &Path, serial: &str, action: KeyAction) -> Resu
         KeyAction::Recents => "187",
         KeyAction::VolumeUp => "24",
         KeyAction::VolumeDown => "25",
-        KeyAction::Rotate => unreachable!(),
+        KeyAction::Mute => "164",
+        KeyAction::MediaPlayPause => "85",
+        KeyAction::MediaNext => "87",
+        KeyAction::MediaPrev => "88",
+        KeyAction::ExpandNotif | KeyAction::CollapseNotif | KeyAction::Rotate => unreachable!(),
     };
     run_adb_text(adb_path, &["-s", serial, "shell", "input", "keyevent", code]).map(|_| ())
+}
+
+pub fn send_text_input(adb_path: &Path, serial: &str, text: &str) -> Result<(), String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("输入内容为空".to_string());
+    }
+    if !trimmed.is_ascii() {
+        return Err("ADB input text 仅支持 ASCII 字符（中文请直接在投屏窗口粘贴）".to_string());
+    }
+    // Escape shell metacharacters and encode spaces as %s for Android `input text`
+    let mut escaped = String::with_capacity(trimmed.len() + 16);
+    for ch in trimmed.chars().take(512) {
+        match ch {
+            ' ' => escaped.push_str("%s"),
+            '\\' | '"' | '\'' | '&' | ';' | '(' | ')' | '|' | '<' | '>' | '$' | '`' | '*' | '?' | '[' | ']' | '#' | '~' | '!' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            '\n' | '\r' => escaped.push_str("%s"),
+            _ => escaped.push(ch),
+        }
+    }
+    run_adb_text(adb_path, &["-s", serial, "shell", "input", "text", &escaped]).map(|_| ())
 }
 
 pub fn restart_server(adb_path: &Path) -> Result<String, String> {

@@ -1,0 +1,8 @@
+[package]
+name = "build_ui"
+version = "0.3.3"
+edition = "2021"
+description = "Pure-Rust UI assembler for Scrcpy Desk (ported from web/build_ui.py via rust-anything)"
+license = "MIT"
+
+[dependencies]

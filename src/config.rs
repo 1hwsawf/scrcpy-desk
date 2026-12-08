@@ -313,6 +313,8 @@ pub struct AppConfig {
     pub theme: ThemeMode,
     pub wallpaper: String,
     pub reduce_transparency: bool,
+    #[serde(default)]
+    pub window_always_on_top: bool,
     pub window_bounds: Option<[i32; 4]>,
     pub launch_mode: LaunchMode,
     pub close_action: CloseAction,
@@ -347,6 +349,7 @@ impl Default for AppConfig {
             theme: ThemeMode::Light,
             wallpaper: "wp-aurora".to_string(),
             reduce_transparency: false,
+            window_always_on_top: false,
             window_bounds: None,
             launch_mode: LaunchMode::VirtualDisplay,
             close_action: CloseAction::Ask,
@@ -450,6 +453,13 @@ impl AppConfig {
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("序列化配置失败: {}", e))?;
+        let tmp_path = path.with_extension("json.tmp");
+        if std::fs::write(&tmp_path, &json).is_ok() {
+            if std::fs::rename(&tmp_path, path).is_ok() {
+                return Ok(());
+            }
+            let _ = std::fs::remove_file(&tmp_path);
+        }
         std::fs::write(path, json).map_err(|e| format!("写入配置失败: {}", e))
     }
 

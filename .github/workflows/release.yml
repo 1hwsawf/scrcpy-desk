@@ -55,11 +55,11 @@ jobs:
           $zipSizeMB = [math]::Round((Get-Item "dist\scrcpy-runtime.zip").Length / 1MB, 2)
           Write-Host "Minimal runtime zip size: $zipSizeMB MB"
 
-      - name: Run Rust unit tests
-        run: cargo test --release --target x86_64-pc-windows-msvc
+      - name: Run Rust workspace unit tests
+        run: cargo test --workspace --release --target x86_64-pc-windows-msvc
 
       - name: Build single-EXE Windows 64-bit release binary (with embedded minimal scrcpy)
-        run: cargo build --release --target x86_64-pc-windows-msvc --features embed-scrcpy
+        run: cargo build --release -p scrcpy-desk --target x86_64-pc-windows-msvc --features embed-scrcpy
 
       - name: Package single-EXE release & checksums
         shell: pwsh
@@ -86,21 +86,22 @@ jobs:
           draft: false
           prerelease: false
           body: |
-            ## Scrcpy Desk ${{ env.RELEASE_TAG }} — 100% 纯 Rust 原生 GPU 渲染版（零 WebView2 / 零浏览器）
+            ## Scrcpy Desk ${{ env.RELEASE_TAG }} — 0.0.4 基线全面整合版（纯 Rust `build_ui` 工具链 + 200+ 安全稳定性审计与桌面级交互升级）
 
-            **100% 纯 Rust (`eframe/egui` + OpenGL)** 打造，彻底移除 WebView2 与任何网页/浏览器依赖，结合 `erkamyaman/rust-anything v5.2.0` 完成前端逻辑分析与纯 Rust 重写校验，单文件 EXE 内置精简版 `scrcpy v5.0.1` + `adb`，秒开低内存占用。
+            基于 **Rust 后端** + **Windows 原生 Edge WebView2 (`tao` + `wry`)** 驱动 1:1 iOS 26 Liquid Glass 悬浮钛金属手机界面，内置精简版 `scrcpy v5.0.1` + `adb`，单文件 EXE 开箱即用。
 
-            ### ${{ env.RELEASE_TAG }} 纯 Rust 视觉与核心升级
-            - **100% 纯 Rust 原生 GPU 液态玻璃引擎**：
-              - `draw_gradient_squircle` 采用顶点插值 `Mesh` 绘制真正平滑的线性渐变图标，彻底消除两段式横切色块断层。
-              - 壁纸合成升级至 `360×780` 高清缓冲并加入有序抖动降噪，4 套 iOS 26 绸丝流光壁纸无色带；优化浅色模式下 Dock 与搜索胶囊通透度。
-              - 灵动岛空闲态回归纯黑紧凑药丸 + TrueDepth 镜头反光，仅在投屏/展开时弹性放大；隐藏主屏垂直滚动条防止遮挡右侧图标；应用名称支持 8 字符平滑展示。
-            - **设备门控锁屏 + 全量 iOS 26 风格设置 & 文件管理**：
-              - 锁屏直接切换在线设备、刷新 USB 与扫码/配对码无线配对，有在线设备方可解锁。
-              - 保留并强化纯 Rust 底层：配置版本化迁移（不再误覆盖手改分辨率）、2 并发限流 APK 图标自适应裁切与透明角补底、弱网 0.1–1.0s 缓冲、关闭虚拟屏防外放静音开关。
+            ### ${{ env.RELEASE_TAG }} 核心亮点
+            - **纯 Rust UI 组装工具 (`tools/build_ui`)**：通过 `erkamyaman/rust-anything` 将前端组装流水线彻底重写为纯 Rust Cargo Workspace 成员，零 Python 依赖，内置离线 Tailwind CSS v3 编译与 `node --check` 语法校验。
+            - **100+ 项底层安全与稳定性加固**：
+              - `adb.rs` 严禁删除/重命名手机根目录并全量补齐 `--` 参数终止符；`config.rs` 升级为 `.json.tmp` 原子保存；`backend.rs` 强化单应用参数后端钳制与错误反馈。
+              - 前端修复预览帧异步竞态、多选目录残留、非 HTTPS 剪贴板复制失败与高频 Toast 刷屏，新增全局非致命异常兜底。
+            - **115+ 项 1:1 液态玻璃与桌面生产力升级**：
+              - 精准回归 `405×864` 悬浮钛金属手机壳，顶部新增「窗口置顶 📌」与「外壳缩放 75%–115%」控制，状态栏集成红色 `REC` 录屏胶囊与 Dock 运行态绿点。
+              - 全套桌面快捷键（`Ctrl+K` Spotlight、`Ctrl+1..4` 直达 Dock、`Ctrl+Shift+S` 截屏、`Ctrl+/` 快捷键速查、`F5` 局部刷新与分层 `Esc` 关闭）。
+              - 投屏控制台新增 **Push Text 文本直输**、**12 键遥控器** 与 **3 档画质策略卡片**；虚拟屏支持应用热刷新与 **6 预设专属画幅弹窗**；文件管理器新增 5 类快速过滤胶囊与扩展徽标；负一屏集成 **5 键快捷遥控条**；灵动岛支持多会话前置胶囊与文件传输进度实时感知。
 
             ### 快速使用
-            直接下载下方 `ScrcpyDesk-${{ env.RELEASE_TAG }}-win64.exe` 双击运行即可。
+            直接下载下方 `ScrcpyDesk-${{ env.RELEASE_TAG }}-win64.exe` 双击运行即可（Windows 10/11 已内置 WebView2 运行时）。
           files: |
             ${{ env.EXE_PATH }}
             dist/SHA256SUMS.txt
