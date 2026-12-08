@@ -86,22 +86,21 @@ jobs:
           draft: false
           prerelease: false
           body: |
-            ## Scrcpy Desk ${{ env.RELEASE_TAG }} — 悬浮钛金属手机壳 + 负一屏手势与编辑模式专项修复
+            ## Scrcpy Desk ${{ env.RELEASE_TAG }} — 100% 纯 Rust 原生 GPU 渲染版（零 WebView2 / 零浏览器）
 
-            基于 **Rust + Windows 原生 Edge WebView2 (`tao` + `wry`)** 1:1 还原 iOS 26 Liquid Glass 液态玻璃交互，单文件 EXE 内置精简版 `scrcpy v5.0.1` + `adb`，全离线零外链。
+            **100% 纯 Rust (`eframe/egui` + OpenGL)** 打造，彻底移除 WebView2 与任何网页/浏览器依赖，结合 `erkamyaman/rust-anything v5.2.0` 完成前端逻辑分析与纯 Rust 重写校验，单文件 EXE 内置精简版 `scrcpy v5.0.1` + `adb`，秒开低内存占用。
 
-            ### ${{ env.RELEASE_TAG }} 专项修复与体验升级
-            - **新增透明悬浮钛金属手机外壳（`.iphone-bezel`）与全边框自由拖动**：
-              - 窗口与 WebView2 双透明渲染（默认 `436×896`），常驻 10px 钛金属圆角手机外壳及左右 4 枚金属侧键，彻底解决此前无外壳无法移动窗口的问题。
-              - 支持按住手机外壳任意边框、顶部拖动手柄、外部透明区域或 `Alt + 左键` 自由拖动窗口；最小化/关闭按钮移至外壳外沿悬停显示，不再遮挡状态栏电池。
-            - **彻底修复负一屏与主屏滑动时鼠标移出窗口卡死的 Bug**：
-              - 为 `desktopShell` 水平翻页与下拉搜索加入 `setPointerCapture` 指针捕获，并补齐 `pointercancel`、`window.blur` 及 `pointermove (e.buttons === 0)` 自动收尾，鼠标滑出窗口再松手也能平滑回弹不卡死。
-            - **彻底修复主屏编辑模式（Jiggle Mode）错位与持久化问题**：
-              - 修正离线 Tailwind CSS 注入顺序（移至内联 `<style>` 之后），恢复与原版一致的 CSS 级联优先级，彻底解决 `+ 编辑` 与 `完成` 按钮重叠问题。
-              - 编辑态下自动避让 2×2 预览小组件绿点并禁用 `切换 ▾` 误触，移除 Android 图标后本地持久化（编辑态暂停定时覆盖），点「还原主屏幕布局」可一键恢复。
+            ### ${{ env.RELEASE_TAG }} 纯 Rust 视觉与核心升级
+            - **100% 纯 Rust 原生 GPU 液态玻璃引擎**：
+              - `draw_gradient_squircle` 采用顶点插值 `Mesh` 绘制真正平滑的线性渐变图标，彻底消除两段式横切色块断层。
+              - 壁纸合成升级至 `360×780` 高清缓冲并加入有序抖动降噪，4 套 iOS 26 绸丝流光壁纸无色带；优化浅色模式下 Dock 与搜索胶囊通透度。
+              - 灵动岛空闲态回归纯黑紧凑药丸 + TrueDepth 镜头反光，仅在投屏/展开时弹性放大；隐藏主屏垂直滚动条防止遮挡右侧图标；应用名称支持 8 字符平滑展示。
+            - **设备门控锁屏 + 全量 iOS 26 风格设置 & 文件管理**：
+              - 锁屏直接切换在线设备、刷新 USB 与扫码/配对码无线配对，有在线设备方可解锁。
+              - 保留并强化纯 Rust 底层：配置版本化迁移（不再误覆盖手改分辨率）、2 并发限流 APK 图标自适应裁切与透明角补底、弱网 0.1–1.0s 缓冲、关闭虚拟屏防外放静音开关。
 
             ### 快速使用
-            直接下载下方 `ScrcpyDesk-${{ env.RELEASE_TAG }}-win64.exe` 双击运行即可（Windows 10/11 已内置 WebView2 运行时）。
+            直接下载下方 `ScrcpyDesk-${{ env.RELEASE_TAG }}-win64.exe` 双击运行即可。
           files: |
             ${{ env.EXE_PATH }}
             dist/SHA256SUMS.txt
