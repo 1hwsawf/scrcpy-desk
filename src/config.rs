@@ -314,6 +314,8 @@ pub struct AppConfig {
     pub wallpaper: String,
     pub reduce_transparency: bool,
     #[serde(default)]
+    pub clear_icons: bool,
+    #[serde(default)]
     pub window_always_on_top: bool,
     pub window_bounds: Option<[i32; 4]>,
     pub launch_mode: LaunchMode,
@@ -349,6 +351,7 @@ impl Default for AppConfig {
             theme: ThemeMode::Light,
             wallpaper: "wp-aurora".to_string(),
             reduce_transparency: false,
+            clear_icons: false,
             window_always_on_top: false,
             window_bounds: None,
             launch_mode: LaunchMode::VirtualDisplay,
@@ -616,5 +619,15 @@ mod tests {
         cfg.record_search_term("微信");
         assert_eq!(cfg.recent_apps[0].package, "tv.danmaku.bili");
         assert_eq!(cfg.search_history[0], "微信");
+    }
+
+    #[test]
+    fn backwards_compatible_config_loads_clear_icons_default() {
+        let mut val = serde_json::to_value(AppConfig::default()).unwrap();
+        if let Some(obj) = val.as_object_mut() {
+            obj.remove("clear_icons");
+        }
+        let parsed: AppConfig = serde_json::from_value(val).unwrap();
+        assert!(!parsed.clear_icons);
     }
 }

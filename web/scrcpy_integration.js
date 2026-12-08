@@ -1,5 +1,5 @@
 /* ============================================================================
- * Scrcpy Desk v0.3.3 — iOS 26 Liquid Glass Native Bridge & Apps Integration
+ * Scrcpy Desk v0.3.4 — iOS 26 Liquid Glass Native Bridge & Apps Integration
  * Preserves 100% of iOS 26 Liquid Glass visuals, spring physics, Dock,
  * Dynamic Island, Control Center, Notification Center, and Settings App style.
  * ============================================================================ */
@@ -13,6 +13,7 @@
       theme: 'Light',
       wallpaper: 'wp-aurora',
       reduce_transparency: false,
+      clear_icons: false,
       window_always_on_top: false,
       launch_mode: 'VirtualDisplay',
       close_action: 'Ask',
@@ -119,7 +120,7 @@
     mdns_services: [],
     qr: { active: false, service_name: '', password: '', payload: '', svg: '', status: '' },
     runtime: {
-      version: 'v0.3.3',
+      version: 'v0.3.4',
       scrcpy_version: '5.0.1',
       adb_version: '内置 ADB',
       monitor_max_fps: 120,
@@ -128,6 +129,7 @@
     },
     // Local File Manager desktop selection state
     fmSelected: new Set(),
+    fmVisiblePaths: [],
     fmAnchor: null,
     fmFocused: null,
     fmSearch: '',
@@ -141,7 +143,9 @@
     vdFilter: 'user',
     vdShowAll: false,
     iconRetryMap: new Map(),
+    ipcCooldownMap: new Map(),
     lastShellSig: '',
+    lastTodaySiriSig: '',
     lastToastSig: '',
     lastToastAt: 0,
     // Settings navigation state
@@ -162,6 +166,15 @@
     }
   }
   window.__sdPost = postIpc;
+
+  function postIpcDebounced(key, payload, cooldownMs = 450) {
+    const now = Date.now();
+    const prev = SD.ipcCooldownMap.get(key) || 0;
+    if (now - prev < cooldownMs) return false;
+    SD.ipcCooldownMap.set(key, now);
+    postIpc(payload);
+    return true;
+  }
 
   function saveConfig(mutator) {
     if (typeof mutator === 'function') mutator(SD.config);
@@ -308,22 +321,21 @@
 
   const subHeader = (backLabel, title, rightHtml = '<span class="w-12"></span>') => `
     <div class="flex items-center justify-between mb-4 shrink-0">
-      <button id="set-sub-back" type="button" class="text-[16px] font-medium text-[#0A84FF] active:opacity-60 whitespace-nowrap">‹ ${escHtml(backLabel)}</button>
+      <button id="set-sub-back" type="button" class="ios26-nav-pill">
+        <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        <span>${escHtml(backLabel)}</span>
+      </button>
       <span class="text-[16.5px] font-semibold truncate px-2">${escHtml(title)}</span>
       ${rightHtml}
     </div>
   `;
 
   const segPills = (name, options, current) => `
-    <div class="flex flex-wrap gap-1.5 justify-end">
+    <div class="ios26-seg-track">
       ${options
         .map(([val, lbl]) => {
           const active = String(val) === String(current);
-          return `<button type="button" data-seg-name="${name}" data-seg-val="${escHtml(val)}" class="px-2.5 py-1 rounded-[9px] text-[12.5px] font-medium transition-all active:scale-95 ${
-            active
-              ? 'bg-[#007AFF] text-white shadow-sm'
-              : 'text-[var(--app-text)] opacity-80'
-          }" style="${active ? '' : 'background: rgba(118,118,128,0.14);'}">${escHtml(lbl)}</button>`;
+          return `<button type="button" data-seg-name="${name}" data-seg-val="${escHtml(val)}" class="ios26-seg-btn ${active ? 'is-active' : ''}">${escHtml(lbl)}</button>`;
         })
         .join('')}
     </div>
@@ -977,15 +989,16 @@
               </button>
             </div>
             <div class="ios-list-card rounded-[14px] overflow-hidden mb-5" style="background: var(--app-card);">
+              <div class="px-4 py-2.5 flex items-center justify-between"><span class="text-[15.5px]">透明液态玻璃图标 (Clear Glass)</span>${makeSwitch('set-clear-icons', Boolean(cfg.clear_icons))}</div>
               <div class="px-4 py-2.5 flex items-center justify-between"><span class="text-[15.5px]">降低透明度</span>${makeSwitch('set-rt-toggle', isRed)}</div>
               <div class="px-4 py-2.5 flex items-center justify-between"><span class="text-[15.5px]">主窗口置顶 (Always on Top)</span>${makeSwitch('set-aot-toggle', Boolean(cfg.window_always_on_top))}</div>
               <div class="px-4 py-2.5 flex items-center justify-between"><span class="text-[15.5px]">主屏实时画面预览</span>${makeSwitch('set-live-prev', cfg.live_preview_enabled)}</div>
               <div class="px-4 py-2.5 flex items-center justify-between"><span class="text-[15.5px]">手机通知同步到电脑</span>${makeSwitch('set-notif-sync', cfg.notifications_enabled)}</div>
             </div>
             <p class="text-[12px] uppercase px-3 mb-2" style="color: var(--app-subtext);">桌面外壳缩放 (${Math.round((window.__sdZoomFactor || 1) * 100)}%)</p>
-            <div class="rounded-[14px] px-4 py-3 flex items-center gap-3" style="background: var(--app-card);">
+            <div class="rounded-[20px] px-4 py-3 flex items-center gap-3" style="background: var(--app-card);">
               <input id="set-zoom-range" type="range" min="75" max="115" step="5" value="${Math.round((window.__sdZoomFactor || 1) * 100)}" class="flex-1 accent-[#0A84FF]">
-              <button id="set-zoom-reset" type="button" class="px-2.5 py-1 rounded-lg text-[12px] font-semibold text-[#0A84FF]" style="background: rgba(10,132,255,0.12);">100%</button>
+              <button id="set-zoom-reset" type="button" class="px-2.5 py-1 rounded-full text-[12px] font-semibold text-[#0A84FF]" style="background: rgba(10,132,255,0.12);">100%</button>
             </div>
           </div>
         `;
@@ -999,6 +1012,10 @@
           saveConfig((c) => { c.theme = 'Dark'; });
           window.__sdApplyAppearance();
           render('display', 'none');
+        });
+        document.getElementById('set-clear-icons').addEventListener('change', (e) => {
+          saveConfig((c) => { c.clear_icons = e.target.checked; });
+          window.__sdApplyAppearance();
         });
         document.getElementById('set-rt-toggle').addEventListener('change', (e) => {
           saveConfig((c) => { c.reduce_transparency = e.target.checked; });
@@ -1025,45 +1042,40 @@
         return;
       }
 
-      // --- SUBPAGE: 墙纸 (1:1 ios_26_liquid_glass_1_1_simulator Wallpapers) ---
+      // --- SUBPAGE: 墙纸 (1:1 ios_26_liquid_glass_1_1_simulator Wallpapers + SVG Aurora Ribbons) ---
       if (subpage === 'wallpaper') {
         const curWp = cfg.wallpaper || 'wp-aurora';
         appContent.innerHTML = `
           <div class="${animCls} flex-1 flex flex-col pt-[58px] px-4 pb-14 overflow-y-auto no-scrollbar">
             ${subHeader('设置', '墙纸')}
-            <div class="rounded-[16px] p-4 grid grid-cols-2 gap-3.5" style="background: var(--app-card);">
+            <div class="rounded-[20px] p-4 grid grid-cols-2 gap-3.5" style="background: var(--app-card);">
               ${[
-                ['wp-aurora', '液态极光'],
-                ['wp-ocean', '蔚蓝海浪'],
-                ['wp-sunset', '暮色紫霞'],
-                ['wp-night', '深邃暗夜'],
+                ['wp-aurora', '液态极光', 'rgba(90,200,250,0.42)', 'rgba(175,82,222,0.34)'],
+                ['wp-ocean', '蔚蓝海浪', 'rgba(56,189,248,0.44)', 'rgba(14,165,233,0.32)'],
+                ['wp-sunset', '暮色紫霞', 'rgba(255,107,107,0.42)', 'rgba(192,132,252,0.34)'],
+                ['wp-night', '深邃暗夜', 'rgba(99,102,241,0.36)', 'rgba(14,116,144,0.28)'],
               ]
-                .map(([cls, label]) => {
+                .map(([cls, label, r1, r2]) => {
                   const sel = curWp === cls;
                   return `
                   <button type="button" data-set-wp="${cls}" class="flex flex-col items-center gap-2 active:scale-95 transition-transform">
-                    <span class="${cls} relative w-full h-[168px] rounded-[18px] shadow flex items-end justify-end p-2 ${
+                    <span class="${cls} relative overflow-hidden w-full h-[168px] rounded-[18px] shadow flex items-end justify-end p-2 ${
                     sel ? 'ring-2 ring-[#0A84FF] ring-offset-2 ring-offset-transparent' : ''
                   }">
-                      ${sel ? '<span class="w-6 h-6 rounded-full bg-[#0A84FF] text-white text-[13px] font-bold flex items-center justify-center">✓</span>' : ''}
+                      <svg class="absolute inset-0 w-full h-full opacity-80 pointer-events-none" viewBox="0 0 200 320" preserveAspectRatio="none" aria-hidden="true">
+                        <path d="M -20,85 C 55,40 120,130 220,75 L 220,175 C 125,220 55,140 -20,185 Z" fill="${r1}"/>
+                        <path d="M -15,205 C 55,160 130,245 220,195 L 220,285 C 135,310 65,245 -15,290 Z" fill="${r2}"/>
+                      </svg>
+                      ${sel ? '<span class="relative z-10 w-6 h-6 rounded-full bg-[#0A84FF] text-white text-[13px] font-bold flex items-center justify-center shadow">✓</span>' : ''}
                     </span>
                     <span class="text-[13px] ${sel ? 'text-[#0A84FF] font-semibold' : ''}">${label}</span>
                   </button>`;
                 })
                 .join('')}
             </div>
-            <button id="about-copy-diag" type="button" class="w-full py-2.5 rounded-[14px] text-[14px] font-medium text-[#0A84FF] active:opacity-70" style="background: var(--app-card);">复制诊断信息</button>
           </div>
         `;
         bindBack();
-        const cd = document.getElementById('about-copy-diag');
-        if (cd) cd.addEventListener('click', () => {
-          const text = rows.map(([k, v]) => `${k}: ${v}`).join('\n');
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).catch(() => {});
-          }
-          if (typeof showDynamicIslandAlert === 'function') showDynamicIslandAlert('已复制诊断信息', '可直接粘贴反馈问题', '#30D158');
-        });
         appContent.querySelectorAll('[data-set-wp]').forEach((b) =>
           b.addEventListener('click', () => {
             const chosen = b.dataset.setWp;
@@ -1534,7 +1546,7 @@
       if (/\.(mp3|flac|wav|m4a|aac|ogg)$/.test(lower)) {
         return `<span class="w-8 h-8 rounded-[8px] flex items-center justify-center shrink-0 text-[10px] font-bold" style="background: rgba(255,45,85,0.14); color: #FF2D55;">AUD</span>`;
       }
-      if (/\.(pdf|docx?|xlsx?|pptx?|txt|md|json|log)$/.test(lower)) {
+      if (/\.(docx?|xlsx?|pptx?|rtf)$/.test(lower)) {
         return `<span class="w-8 h-8 rounded-[8px] flex items-center justify-center shrink-0 text-[10px] font-bold" style="background: rgba(255,149,0,0.16); color: #FF9500;">DOC</span>`;
       }
       if (/\.(zip|rar|7z|tar|gz)$/.test(lower)) {
@@ -1547,6 +1559,7 @@
       const dev = getSelectedDevice();
       const online = dev && dev.state === 'Online';
       const entries = getSortedEntries();
+      SD.fmVisiblePaths = entries.map((e) => e.full_path);
       const crumbs = buildCrumbs(SD.fm.current_dir);
       const isGrid = Boolean(SD.config.fm_grid_view);
       const selCount = SD.fmSelected.size;
@@ -1581,8 +1594,18 @@
         mainHtml = `
           <!-- Header Row -->
           <div class="flex items-center justify-between mb-2">
-            <h1 class="text-[30px] font-bold tracking-tight">浏览</h1>
-            <div class="flex items-center gap-1.5">
+            ${
+              atRoot
+                ? '<h1 class="text-[30px] font-bold tracking-tight">浏览</h1>'
+                : `<div class="flex items-center gap-2 min-w-0">
+                    <button id="app-sub-back" type="button" class="ios26-nav-pill shrink-0">
+                      <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                      <span>返回</span>
+                    </button>
+                    <h1 class="text-[20px] font-bold tracking-tight truncate">${escHtml((crumbs[crumbs.length - 1] && crumbs[crumbs.length - 1].label) || '目录')}</h1>
+                  </div>`
+            }
+            <div class="flex items-center gap-1.5 shrink-0">
               <button id="fm-view-toggle" type="button" title="切换列表/网格" class="w-8 h-8 rounded-full flex items-center justify-center text-[#007AFF] active:scale-90" style="background: rgba(118,118,128,0.14);">
                 ${
                   isGrid
@@ -1614,7 +1637,7 @@
           <!-- Clickable Breadcrumb + Parent Up + Sort -->
           <div class="flex items-center gap-1.5 mb-2.5 overflow-x-auto no-scrollbar">
             <button id="fm-up-btn" type="button" ${atRoot ? 'disabled' : ''} class="px-2 py-1 rounded-lg text-[12px] font-medium shrink-0 ${atRoot ? 'opacity-30' : 'text-[#007AFF] active:opacity-60'}" style="background: rgba(118,118,128,0.12);">↑</button>
-            <div class="flex items-center gap-1 text-[12.5px] flex-1 min-w-0 overflow-x-auto no-scrollbar whitespace-nowrap">
+            <div id="fm-crumbs-scroll" class="flex items-center gap-1 text-[12.5px] flex-1 min-w-0 overflow-x-auto no-scrollbar whitespace-nowrap">
               ${crumbs
                 .map(
                   (c, idx) =>
@@ -1680,9 +1703,13 @@
                     .map((e, idx) => {
                       const sel = SD.fmSelected.has(e.full_path);
                       return `
-                      <div data-fm-idx="${idx}" data-fm-path="${escHtml(e.full_path)}" class="group rounded-[14px] p-2.5 flex flex-col items-center gap-1.5 cursor-pointer transition-all ${
+                      <div data-fm-idx="${idx}" data-fm-path="${escHtml(e.full_path)}" class="group relative rounded-[16px] p-2.5 flex flex-col items-center gap-1.5 cursor-pointer transition-all ${
                         sel ? 'ring-2 ring-[#007AFF]' : ''
                       }" style="background: ${sel ? 'rgba(0,122,255,0.12)' : 'var(--app-card)'};">
+                        <button type="button" data-fm-cb="${escHtml(e.full_path)}" class="absolute top-1.5 left-1.5 w-4 h-4 rounded-[4px] border flex items-center justify-center text-[10px] transition-opacity ${
+                          sel || selCount > 0 ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                        } ${sel ? 'bg-[#007AFF] border-[#007AFF] text-white' : 'border-gray-400/60 bg-black/10'}">${sel ? '✓' : ''}</button>
+                        <button type="button" data-fm-more="${idx}" title="更多操作" class="absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center text-[10px] opacity-0 group-hover:opacity-100 transition-opacity" style="background: rgba(118,118,128,0.18);">•••</button>
                         ${renderFileIcon(e)}
                         <p class="text-[11.5px] font-medium text-center leading-tight line-clamp-2 w-full">${escHtml(e.name)}</p>
                         <p class="text-[10px] tabular-nums" style="color: var(--app-subtext);">${e.is_dir ? '文件夹' : fmtBytes(e.size_bytes)}</p>
@@ -1795,23 +1822,26 @@
       appContent.innerHTML = `
         <div class="flex-1 flex flex-col overflow-hidden relative" style="background: var(--app-bg); color: var(--app-text);">
           <div class="flex-1 overflow-y-auto no-scrollbar pt-[54px] px-4 pb-[96px]">${SD.fmTab === 'recent' ? quickLocationsHtml : mainHtml}</div>
-          <div class="shrink-0 pb-[74px]">${transferHtml}${SD.fmTab === 'browse' ? batchBarHtml : ''}</div>
-          <nav class="ios-tabbar absolute bottom-0 inset-x-0 z-20 grid grid-cols-3 items-center pt-1.5">
-            <button type="button" data-fm-tab="recent" class="flex flex-col items-center justify-center gap-0.5 ${SD.fmTab === 'recent' ? 'text-[#007AFF]' : 'opacity-45'}">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/></svg>
+          <div class="shrink-0 pb-[82px]">${transferHtml}${SD.fmTab === 'browse' ? batchBarHtml : ''}</div>
+          <nav class="ios26-floating-tabbar grid-cols-3">
+            <button type="button" data-fm-tab="recent" class="flex flex-col items-center justify-center gap-0.5 ${SD.fmTab === 'recent' ? 'text-[#007AFF] ios26-tab-pill-active font-semibold' : 'opacity-50'}">
+              <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/></svg>
               <span class="text-[10px] font-medium">最近项目</span>
             </button>
-            <button type="button" data-fm-tab="bookmarks" class="flex flex-col items-center justify-center gap-0.5 ${SD.fmTab === 'bookmarks' ? 'text-[#007AFF]' : 'opacity-45'}">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <button type="button" data-fm-tab="bookmarks" class="flex flex-col items-center justify-center gap-0.5 ${SD.fmTab === 'bookmarks' ? 'text-[#007AFF] ios26-tab-pill-active font-semibold' : 'opacity-50'}">
+              <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
               <span class="text-[10px] font-medium">书签收藏</span>
             </button>
-            <button type="button" data-fm-tab="browse" class="flex flex-col items-center justify-center gap-0.5 ${SD.fmTab === 'browse' ? 'text-[#007AFF]' : 'opacity-45'}">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/></svg>
+            <button type="button" data-fm-tab="browse" class="flex flex-col items-center justify-center gap-0.5 ${SD.fmTab === 'browse' ? 'text-[#007AFF] ios26-tab-pill-active font-semibold' : 'opacity-50'}">
+              <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="currentColor"><path d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/></svg>
               <span class="text-[10px] font-medium">浏览</span>
             </button>
           </nav>
         </div>
       `;
+
+      const crumbsScroll = document.getElementById('fm-crumbs-scroll');
+      if (crumbsScroll) crumbsScroll.scrollLeft = crumbsScroll.scrollWidth;
 
       const ct = document.getElementById('fm-cancel-transfer');
       if (ct) ct.addEventListener('click', () => postIpc({ cmd: 'cancel_transfer' }));
@@ -1864,14 +1894,18 @@
         render();
       });
       const rf = document.getElementById('fm-refresh-btn');
-      if (rf) rf.addEventListener('click', () => postIpc({ cmd: 'fm_list', dir: SD.fm.current_dir }));
-      const up = document.getElementById('fm-up-btn');
-      if (up && !atRoot) up.addEventListener('click', () => {
+      if (rf) rf.addEventListener('click', () => postIpcDebounced('fm_list', { cmd: 'fm_list', dir: SD.fm.current_dir }, 300));
+      const subBack = document.getElementById('app-sub-back');
+      const goUpDir = () => {
+        if (atRoot) return;
         const parts = SD.fm.current_dir.replace(/\/+$/, '').split('/');
         parts.pop();
         SD.fmSelected.clear();
         postIpc({ cmd: 'fm_list', dir: parts.join('/') || '/' });
-      });
+      };
+      if (subBack) subBack.addEventListener('click', goUpDir);
+      const up = document.getElementById('fm-up-btn');
+      if (up && !atRoot) up.addEventListener('click', goUpDir);
       appContent.querySelectorAll('[data-crumb]').forEach((b) =>
         b.addEventListener('click', () => {
           SD.fmSelected.clear();
@@ -2134,7 +2168,7 @@
       actions.push({
         label: '复制完整路径',
         onClick: () => {
-          if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(entry.full_path).catch(() => {});
+          copyTextSafe(entry.full_path);
           if (typeof showDynamicIslandAlert === 'function') showDynamicIslandAlert('已复制路径', entry.full_path, '#0A84FF');
         },
       });
@@ -2224,7 +2258,7 @@
           </div>
 
           <!-- Mode Segmented Control -->
-          <div class="rounded-[13px] p-1 grid grid-cols-3 gap-1 mb-3.5" style="background: rgba(118,118,128,0.14);">
+          <div class="ios26-seg-track w-full grid grid-cols-3 mb-3.5">
             ${[
               ['Physical', '实体主屏'],
               ['VirtualDisplay', '虚拟屏'],
@@ -2232,9 +2266,7 @@
             ]
               .map(
                 ([m, lbl]) => `
-              <button type="button" data-mir-mode="${m}" class="py-2 rounded-[10px] text-[13.5px] font-semibold transition-all ${
-                  mode === m ? 'shadow-sm' : 'opacity-65'
-                }" style="${mode === m ? 'background: var(--app-card); color: var(--app-text);' : ''}">${lbl}</button>`
+              <button type="button" data-mir-mode="${m}" class="ios26-seg-btn py-2 text-[13px] ${mode === m ? 'is-active' : ''}">${lbl}</button>`
               )
               .join('')}
           </div>
@@ -2834,7 +2866,7 @@
     el.className = 'absolute inset-0 z-[98] flex items-center justify-center p-6';
     el.style.cssText = 'background: rgba(0,0,0,0.42); backdrop-filter: blur(18px);';
     el.innerHTML = `
-      <div class="w-[292px] rounded-[22px] overflow-hidden shadow-2xl" style="background: var(--menu-bg); color: var(--menu-text); backdrop-filter: blur(40px);">
+      <div class="sd-spring-pop w-[292px] rounded-[24px] overflow-hidden shadow-2xl" style="background: var(--menu-bg); color: var(--menu-text); backdrop-filter: blur(40px);">
         <div class="px-5 pt-5 pb-3.5 text-center">
           <p class="text-[16.5px] font-semibold">关闭 Scrcpy Desk</p>
           <p class="text-[12.5px] opacity-75 mt-1.5 leading-relaxed">最小化到托盘后，左键托盘图标即可随时一键打开实体投屏。</p>
@@ -2858,6 +2890,7 @@
         postIpc({ cmd: 'window_close_choice', action, remember });
       }
     };
+    el.addEventListener('click', (e) => { if (e.target === el) send('cancel'); });
     el.querySelector('#sd-close-tray').addEventListener('click', () => send('tray'));
     el.querySelector('#sd-close-quit').addEventListener('click', () => send('quit'));
     el.querySelector('#sd-close-cancel').addEventListener('click', () => send('cancel'));
@@ -2879,7 +2912,43 @@
     if (typeof window.__sdSyncSimTheme === 'function') {
       window.__sdSyncSimTheme(isDark);
     }
+    if (typeof window.__sdSyncClearIcons === 'function') {
+      window.__sdSyncClearIcons(Boolean(SD.config.clear_icons));
+    }
+    if (typeof window.__sdApplyLanguage === 'function') {
+      window.__sdApplyLanguage(SD.config.language === 'En');
+    }
   };
+
+  function syncPreviewImages() {
+    const dev = getSelectedDevice();
+    const online = dev && dev.state === 'Online';
+    const wCard = document.getElementById('sd-home-device-widget');
+    if (wCard) {
+      const imgEl = wCard.querySelector('#sd-widget-preview-img');
+      if (imgEl) {
+        if (online && SD.preview_gen > 0) {
+          loadBufferedPreview(imgEl, previewUrl());
+        } else {
+          imgEl.removeAttribute('src');
+          imgEl.removeAttribute('data-loaded-url');
+          imgEl.classList.add('hidden');
+        }
+      }
+      const phEl = wCard.querySelector('#sd-widget-placeholder');
+      if (phEl) phEl.classList.toggle('hidden', Boolean(online && SD.preview_gen > 0));
+    }
+    const mirImg = document.getElementById('mir-live-img');
+    if (mirImg) {
+      if (online && SD.preview_gen > 0) {
+        loadBufferedPreview(mirImg, previewUrl());
+      } else {
+        mirImg.removeAttribute('src');
+        mirImg.removeAttribute('data-loaded-url');
+        mirImg.classList.add('hidden');
+      }
+    }
+  }
 
   function syncShellWidgets() {
     const dev = getSelectedDevice();
@@ -2903,20 +2972,12 @@
       window.__sdSyncStatusNetwork(dev);
     }
 
-    // Update Home Screen 2x2 Live Device Widget in place if mounted
+    // Update Home Screen 2x2 Live Device Widget labels
     const wCard = document.getElementById('sd-home-device-widget');
     if (wCard) {
       const online = dev && dev.state === 'Online';
       const running = (SD.active_sessions || []).length > 0;
       const fps = running && SD.active_sessions[0].fps ? `${SD.active_sessions[0].fps} FPS` : '';
-      const imgEl = wCard.querySelector('#sd-widget-preview-img');
-      if (imgEl) {
-        if (online && SD.preview_gen > 0) {
-          loadBufferedPreview(imgEl, previewUrl());
-        } else {
-          imgEl.classList.add('hidden');
-        }
-      }
       const nameEl = wCard.querySelector('#sd-widget-dev-name');
       if (nameEl) nameEl.textContent = devName;
       const subEl = wCard.querySelector('#sd-widget-dev-sub');
@@ -2931,15 +2992,8 @@
       if (dotEl) {
         dotEl.style.background = running ? '#30D158' : online ? '#38BDF8' : '#FF9F0A';
       }
-      const phEl = wCard.querySelector('#sd-widget-placeholder');
-      if (phEl) phEl.classList.toggle('hidden', Boolean(online && SD.preview_gen > 0));
     }
-
-    // Update live preview image inside Mirror Console if open
-    const mirImg = document.getElementById('mir-live-img');
-    if (mirImg && SD.preview_gen > 0) {
-      loadBufferedPreview(mirImg, previewUrl());
-    }
+    syncPreviewImages();
 
     // Update real Android notifications inside Notification Center
     if (typeof window.__sdSyncRealNotifications === 'function') {
@@ -3037,23 +3091,38 @@
   // =========================================================================
   window.__sdSyncTodayView = function () {
     const batCard = document.getElementById('today-battery-card');
+    const devs = SD.devices || [];
+    const dev = getSelectedDevice();
+    const online = dev && dev.state === 'Online';
+    const pct = dev && dev.battery_level != null ? dev.battery_level : 100;
+    const sCnt = (SD.active_sessions || []).length;
+    const connLbl = online ? (dev.connection === 'Wifi' ? 'Wi-Fi' : 'USB') : (dev ? dev.state : '离线');
+
+    const ltDevLbl = document.getElementById('lock-today-dev-lbl');
+    const ltConn = document.getElementById('lock-today-conn');
+    const ltSess = document.getElementById('lock-today-sess');
+    if (ltDevLbl) ltDevLbl.textContent = dev ? getDeviceDisplayName(dev) : 'Android';
+    if (ltConn) ltConn.textContent = connLbl;
+    if (ltSess) ltSess.textContent = String(sCnt);
+
     if (batCard) {
-      const devs = SD.devices || [];
-      const dev = getSelectedDevice();
-      const pct = dev && dev.battery_level != null ? dev.battery_level : 100;
       const pctEl = document.getElementById('today-bat-pct');
       const ringEl = document.getElementById('today-bat-ring');
       const subEl = document.getElementById('today-bat-sub');
+      const roleEl = document.getElementById('sd-today-dev-role');
+      const connEl = document.getElementById('sd-today-conn-lbl');
+      const sessEl = document.getElementById('sd-today-sess-cnt');
       if (pctEl) pctEl.textContent = dev ? `${pct}%` : '--';
+      if (roleEl) roleEl.textContent = dev ? getDeviceDisplayName(dev) : '手机电量';
+      if (connEl) connEl.textContent = connLbl;
+      if (sessEl) sessEl.textContent = `${sCnt} 屏`;
       if (ringEl) {
         const dash = 144.5;
         ringEl.setAttribute('stroke-dashoffset', String(Math.round(dash * (1 - pct / 100))));
         ringEl.setAttribute('stroke', dev && dev.is_charging ? '#30D158' : pct <= 20 ? '#FFCC00' : '#38BDF8');
       }
       if (subEl) {
-        const sCnt = (SD.active_sessions || []).length;
-        const connLbl = dev ? (dev.connection === 'Wifi' ? 'Wi-Fi' : 'USB') : '';
-        subEl.textContent = devs.length > 0 ? `${getDeviceDisplayName(dev)} · ${connLbl}${sCnt ? ' · ' + sCnt + '屏' : ''}` : '轻点连接设备';
+        subEl.textContent = devs.length > 0 ? `${getDeviceDisplayName(dev)} · ${connLbl}${sCnt ? ' · ' + sCnt + '屏' : ''}` : '轻点切换设备';
       }
       if (!document.getElementById('sd-today-remote') && batCard.parentElement) {
         const bar = document.createElement('div');
@@ -3065,7 +3134,7 @@
         bar.querySelectorAll('[data-today-key]').forEach((btn) => btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           const act = btn.dataset.todayKey;
-          if (act === 'screenshot') postIpc({ cmd: 'take_screenshot' });
+          if (act === 'screenshot') postIpcDebounced('shot', { cmd: 'take_screenshot' }, 400);
           else postIpc({ cmd: 'send_key', action: act });
         }));
         batCard.insertAdjacentElement('afterend', bar);
@@ -3085,8 +3154,11 @@
         }
       });
       if (combined.length > 0) {
-        siriGrid.innerHTML = combined
-          .slice(0, 4)
+        const top4 = combined.slice(0, 4);
+        const siriSig = top4.map((a) => `${a.package}:${a.name}:${SD.cached_icons && SD.cached_icons.has(a.package) ? 1 : 0}`).join('|');
+        if (siriSig === SD.lastTodaySiriSig) return;
+        SD.lastTodaySiriSig = siriSig;
+        siriGrid.innerHTML = top4
           .map((a) => {
             const hasIc = SD.cached_icons && SD.cached_icons.has(a.package);
             const ch = (a.name && a.name[0] ? a.name[0] : 'A').toUpperCase();
@@ -3105,7 +3177,7 @@
           b.addEventListener('click', (e) => {
             e.stopPropagation();
             const mode = SD.config && SD.config.launch_mode === 'Physical' ? 'Physical' : 'VirtualDisplay';
-            postIpc({ cmd: 'start_session', mode, package: b.dataset.todayAppPkg, app_name: b.dataset.todayAppName });
+            postIpcDebounced('launch_' + b.dataset.todayAppPkg, { cmd: 'start_session', mode, package: b.dataset.todayAppPkg, app_name: b.dataset.todayAppName }, 450);
           });
           b.addEventListener('contextmenu', (e) => {
             e.preventDefault();
@@ -3178,7 +3250,7 @@
       safeRerenderActiveApp();
     } else if (msg.type === 'preview_ready') {
       SD.preview_gen = msg.preview_gen || SD.preview_gen + 1;
-      syncShellWidgets();
+      syncPreviewImages();
     } else if (msg.type === 'icon_ready' && msg.package) {
       SD.cached_icons.add(msg.package);
       document.querySelectorAll(`[data-android-icon="${CSS.escape(msg.package)}"]`).forEach((img) => {
@@ -3399,36 +3471,15 @@
       return;
     }
 
-    if (e.key === 'Escape') {
-      const sc = document.getElementById('sd-shortcuts-modal');
-      if (sc) { sc.remove(); return; }
-      const ov = document.getElementById('sd-app-override-modal');
-      if (ov) { ov.remove(); return; }
-      const dm = document.getElementById('sd-device-switcher-modal');
-      if (dm) { dm.remove(); return; }
-      const cs = document.getElementById('sd-close-sheet');
-      if (cs) { cs.remove(); return; }
-      if (window.__sdCloseOverlays) window.__sdCloseOverlays();
-      if (activeApp === 'files' && SD.fmSelected.size > 0) {
-        SD.fmSelected.clear();
-        if (SD.activeAppRerender) SD.activeAppRerender();
-        return;
-      }
-      const backBtn = document.getElementById('set-sub-back') || document.getElementById('sd-set-back');
-      if (backBtn) { backBtn.click(); return; }
-      if (activeApp && window.__sdCloseActiveApp) { window.__sdCloseActiveApp(); return; }
-    }
     if (activeApp === 'files') {
-      const inInput =
-        document.activeElement &&
-        (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA');
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         const s = document.getElementById('fm-search-in');
         if (s) s.focus();
       } else if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
         e.preventDefault();
-        (SD.fm.entries || []).forEach((it) => SD.fmSelected.add(it.full_path));
+        const vis = (SD.fmVisiblePaths && SD.fmVisiblePaths.length) ? SD.fmVisiblePaths : (SD.fm.entries || []).map((it) => it.full_path);
+        vis.forEach((fp) => SD.fmSelected.add(fp));
         if (SD.activeAppRerender) SD.activeAppRerender();
       } else if (!inInput && e.key === 'Backspace') {
         const up = document.getElementById('fm-up-btn');

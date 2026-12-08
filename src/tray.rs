@@ -388,7 +388,7 @@ mod imp {
             adb::ensure_screen_awake(&s.adb_path, &serial);
             let pkg_ref = app.as_ref().map(|(p, n)| (p.as_str(), n.as_str()));
             let app_ov = app.as_ref().and_then(|(p, _)| s.config.app_overrides.get(p));
-            let args = scrcpy::build_scrcpy_args(
+            let args = scrcpy::build_scrcpy_args_with_lang(
                 &serial,
                 &s.device_name,
                 mode,
@@ -398,6 +398,7 @@ mod imp {
                 app_ov,
                 pkg_ref,
                 false,
+                s.config.language,
             );
             let mut cmd = adb::make_silent_command(&s.scrcpy_path);
             cmd.args(&args);
@@ -407,6 +408,12 @@ mod imp {
             if let Some(parent) = s.scrcpy_path.parent() {
                 if parent.is_dir() {
                     cmd.current_dir(parent);
+                    let cur_path = std::env::var_os("PATH").unwrap_or_default();
+                    let mut paths = vec![parent.to_path_buf()];
+                    paths.extend(std::env::split_paths(&cur_path));
+                    if let Ok(joined) = std::env::join_paths(paths) {
+                        cmd.env("PATH", joined);
+                    }
                     let server = parent.join("scrcpy-server");
                     if server.is_file() {
                         cmd.env("SCRCPY_SERVER_PATH", &server);

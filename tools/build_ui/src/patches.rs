@@ -11,6 +11,8 @@ pub const SHELL_OVERRIDE_CSS: &str = r#"  <style id="sd-shell-override">
     html, body {
       background: transparent !important;
       overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Microsoft YaHei UI", "Segoe UI Variable", system-ui, sans-serif;
     }
     .iphone-bezel {
       width: 405px !important;
@@ -24,22 +26,28 @@ pub const SHELL_OVERRIDE_CSS: &str = r#"  <style id="sd-shell-override">
         inset 0 1px 0 rgba(255, 255, 255, 0.24),
         inset 0 0 0 1.5px rgba(0, 0, 0, 0.86) !important;
       cursor: grab;
+      user-select: none;
     }
     .iphone-bezel:active { cursor: grabbing; }
+    .iphone-bezel input, .iphone-bezel textarea, [data-selectable] {
+      user-select: text !important;
+      -webkit-user-select: text !important;
+    }
     .hw-btn { display: block !important; }
     #phone-viewport {
       width: 393px !important;
       height: 852px !important;
       border-radius: 55px !important;
-      box-shadow: inset 0 0 0 0.8px rgba(255, 255, 255, 0.12) !important;
+      box-shadow: inset 0 0 0 0.8px rgba(255, 255, 255, 0.14) !important;
       cursor: default;
     }
+    /* Narrowed strictly between #top-nc-zone (left 134px) and #top-cc-zone (right 134px) */
     #sd-bezel-drag-top {
       position: absolute;
       top: 0;
-      left: 48px;
-      right: 48px;
-      height: 20px;
+      left: 138px;
+      right: 138px;
+      height: 18px;
       z-index: 95;
       cursor: grab;
       display: flex;
@@ -53,37 +61,44 @@ pub const SHELL_OVERRIDE_CSS: &str = r#"  <style id="sd-shell-override">
       width: 42px;
       height: 3px;
       border-radius: 9999px;
-      background: rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.28);
       transition: background 150ms ease, width 150ms ease;
     }
     #sd-bezel-drag-top:hover::after {
       width: 58px;
-      background: rgba(255, 255, 255, 0.56);
+      background: rgba(255, 255, 255, 0.62);
     }
     #sd-win-controls {
       position: absolute;
-      top: -6px;
-      right: 14px;
+      top: 2px;
+      right: 26px;
       z-index: 9999;
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 9999px;
+      background: rgba(18, 22, 34, 0.56);
+      border: 0.5px solid rgba(255, 255, 255, 0.26);
+      backdrop-filter: blur(22px) saturate(160%);
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), inset 0 0.8px 0 rgba(255, 255, 255, 0.24);
       opacity: 0;
-      transition: opacity 160ms ease;
+      transform: translate3d(0, -3px, 0) scale(0.96);
+      transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
     }
     .iphone-bezel:hover #sd-win-controls,
     #sd-win-controls:hover,
     #sd-win-controls:focus-within {
-      opacity: 0.96;
+      opacity: 0.98;
+      transform: translate3d(0, 0, 0) scale(1);
     }
     #sd-win-controls button {
-      width: 22px;
-      height: 22px;
+      width: 21px;
+      height: 21px;
       border-radius: 9999px;
-      border: 0.5px solid rgba(255,255,255,0.34);
-      background: rgba(22, 24, 32, 0.84);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      border: 0.5px solid rgba(255,255,255,0.22);
+      background: rgba(255, 255, 255, 0.10);
       color: #fff;
       font-size: 11px;
       line-height: 1;
@@ -91,13 +106,153 @@ pub const SHELL_OVERRIDE_CSS: &str = r#"  <style id="sd-shell-override">
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+      transition: background 140ms ease, transform 120ms ease, border-color 140ms ease;
     }
-    #sd-win-controls button { transition: background 140ms ease, transform 120ms ease, border-color 140ms ease; }
-    #sd-win-controls button:hover { background: rgba(52, 56, 70, 0.96); transform: scale(1.06); }
+    #sd-win-controls button:hover { background: rgba(255, 255, 255, 0.24); transform: scale(1.06); }
     #sd-win-controls button:active { transform: scale(0.92); }
     #sd-win-controls button.sd-win-pin-active { background: #0A84FF; border-color: rgba(255,255,255,0.65); box-shadow: 0 0 10px rgba(10,132,255,0.65); }
     #sd-win-controls button.sd-win-close:hover { background: #FF3B30; border-color: #FF3B30; }
+
+    /* iOS 26 Liquid Glass Materials & Components */
+    .ios-list-card {
+      border-radius: 20px !important;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), inset 0 0.8px 0 rgba(255, 255, 255, 0.65);
+    }
+    body.dark-mode .ios-list-card {
+      box-shadow: inset 0 0.8px 0 rgba(255, 255, 255, 0.11);
+      border: 0.5px solid rgba(255, 255, 255, 0.07);
+    }
+    .ios26-nav-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      height: 34px;
+      padding: 0 13px 0 9px;
+      border-radius: 9999px;
+      background: rgba(118, 118, 128, 0.14);
+      border: 0.5px solid rgba(118, 118, 128, 0.20);
+      backdrop-filter: blur(18px) saturate(160%);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      color: #0A84FF;
+      font-size: 14.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      box-shadow: inset 0 0.8px 0 rgba(255, 255, 255, 0.55);
+      transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background 140ms ease;
+    }
+    .ios26-nav-pill:active { transform: scale(0.93); background: rgba(118, 118, 128, 0.24); }
+    body.dark-mode .ios26-nav-pill {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(255, 255, 255, 0.16);
+      color: #409CFF;
+      box-shadow: inset 0 0.8px 0 rgba(255, 255, 255, 0.22);
+    }
+    .ios26-seg-track {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 9999px;
+      background: rgba(118, 118, 128, 0.14);
+      border: 0.5px solid rgba(118, 118, 128, 0.12);
+    }
+    body.dark-mode .ios26-seg-track {
+      background: rgba(255, 255, 255, 0.10);
+      border-color: rgba(255, 255, 255, 0.09);
+    }
+    .ios26-seg-btn {
+      padding: 5px 11px;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--app-text);
+      opacity: 0.72;
+      transition: all 160ms cubic-bezier(0.22, 1, 0.36, 1);
+      cursor: pointer;
+    }
+    .ios26-seg-btn:active { transform: scale(0.94); }
+    .ios26-seg-btn.is-active {
+      opacity: 1;
+      font-weight: 600;
+      background: #FFFFFF;
+      color: #111114;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12), inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
+    }
+    body.dark-mode .ios26-seg-btn.is-active {
+      background: rgba(255, 255, 255, 0.22);
+      color: #FFFFFF;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.28);
+    }
+    .ios26-floating-tabbar {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 18px;
+      height: 58px;
+      border-radius: 9999px;
+      padding: 0 10px;
+      display: grid;
+      align-items: center;
+      z-index: 25;
+      background: rgba(248, 249, 252, 0.84);
+      backdrop-filter: blur(28px) saturate(190%);
+      -webkit-backdrop-filter: blur(28px) saturate(190%);
+      box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.18), inset 0 0.8px 0 rgba(255, 255, 255, 0.85), 0 0 0 0.5px rgba(0, 0, 0, 0.07);
+    }
+    body.dark-mode .ios26-floating-tabbar {
+      background: rgba(28, 30, 38, 0.84);
+      box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.56), inset 0 0.8px 0 rgba(255, 255, 255, 0.16), 0 0 0 0.5px rgba(255, 255, 255, 0.10);
+    }
+    .ios26-tab-pill-active {
+      background: rgba(10, 132, 255, 0.13);
+      border-radius: 9999px;
+      height: 44px;
+    }
+
+    /* Clear Liquid Glass Icons Theme */
+    body.ios26-clear-icons .icon-squircle {
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.14) 55%, rgba(255, 255, 255, 0.22) 100%) !important;
+      backdrop-filter: blur(18px) saturate(160%);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      box-shadow: 0 8px 20px -4px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.62), inset 0 0 0 0.8px rgba(255, 255, 255, 0.30) !important;
+    }
+    body.dark-mode.ios26-clear-icons .icon-squircle {
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.20) 0%, rgba(30, 34, 48, 0.38) 58%, rgba(255, 255, 255, 0.12) 100%) !important;
+      box-shadow: 0 8px 20px -4px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 0 0 0.8px rgba(255, 255, 255, 0.22) !important;
+    }
+
+    /* Dynamic Island idle glass rim & live active glow + pointer refraction */
+    #dynamic-island {
+      box-shadow: inset 0 0 0 0.6px rgba(255, 255, 255, 0.16), 0 8px 20px rgba(0, 0, 0, 0.36);
+    }
+    #dynamic-island.sd-di-live {
+      box-shadow: inset 0 0 0 0.8px rgba(48, 209, 88, 0.42), 0 0 18px rgba(10, 132, 255, 0.28), 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    .lg-glass {
+      --lg-mx: 50%;
+      --lg-my: 20%;
+      background-image: radial-gradient(220px circle at var(--lg-mx) var(--lg-my), rgba(255, 255, 255, 0.14), transparent 72%);
+    }
+
+    /* Inline pulsing red clock recording badge (keeps time visible cleanly!) */
+    #status-clock-wrap.sd-rec-active {
+      background: #FF3B30;
+      color: #FFFFFF !important;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      box-shadow: 0 2px 10px rgba(255, 59, 48, 0.52);
+      cursor: pointer;
+      pointer-events: auto;
+    }
+    #status-clock-wrap.sd-rec-active #status-clock {
+      color: #FFFFFF !important;
+      font-size: 13.5px;
+    }
+    #sd-sb-rec-pill { display: none !important; }
+
     .sd-card-press { transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease; }
     .sd-card-press:active { transform: scale(0.975); }
     .sd-dock-run-dot {
@@ -112,33 +267,12 @@ pub const SHELL_OVERRIDE_CSS: &str = r#"  <style id="sd-shell-override">
       box-shadow: 0 0 6px rgba(48, 209, 88, 0.85);
       pointer-events: none;
     }
-    #sd-sb-rec-pill {
-      position: absolute;
-      top: 15px;
-      left: 22px;
-      z-index: 92;
-      padding: 2px 8px;
-      border-radius: 9999px;
-      background: #FF3B30;
-      color: #fff;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.02em;
-      box-shadow: 0 2px 10px rgba(255, 59, 48, 0.55);
-      cursor: pointer;
-      display: none;
-      align-items: center;
-      gap: 4px;
-    }
-    #sd-sb-rec-pill.is-active { display: inline-flex; }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         animation-duration: 0.01ms !important;
         transition-duration: 0.01ms !important;
       }
     }
-
-    /* Edit Mode Polish: hide widget switcher button & keep dot clear of (-) remove badge */
     body.is-home-editing [data-sd-switch-dev] {
       pointer-events: none !important;
       opacity: 0.35;
@@ -147,9 +281,13 @@ pub const SHELL_OVERRIDE_CSS: &str = r#"  <style id="sd-shell-override">
       transform: translateX(12px);
       transition: transform 180ms ease;
     }
+    body.reduce-transparency #sd-win-controls,
+    body.reduce-transparency .ios26-nav-pill,
+    body.reduce-transparency .ios26-floating-tabbar {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
     body.reduce-transparency #sd-win-controls button {
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
       background: rgba(28, 28, 32, 0.96);
     }
     :focus-visible {
@@ -176,7 +314,7 @@ pub const SHELL_OVERRIDE_CSS: &str = r#"  <style id="sd-shell-override">
   </style>"#;
 
 pub const BRIDGE_HOOKS: &str = r#"
-    // === Scrcpy Desk v0.3.3 Bridge Hooks into Simulator Scope ===
+    // === Scrcpy Desk v0.3.4 Bridge Hooks into Simulator Scope ===
     window.__sdZoomFactor = (() => {
       try {
         const z = parseFloat(localStorage.getItem('sd_shell_zoom') || '1');
@@ -193,16 +331,86 @@ pub const BRIDGE_HOOKS: &str = r#"
     window.__sdGetActiveAppId = () => activeAppId;
     window.__sdCloseActiveApp = () => { if (activeAppId) closeActiveApp(); };
     window.__sdOpenSpotlight = () => { if (typeof openSpotlight === 'function') openSpotlight(); };
+    window.__sdResetStuckPresses = () => {
+      document.querySelectorAll('.is-touch-down, .is-haptic-swell, .is-pressed').forEach((el) => {
+        el.classList.remove('is-touch-down', 'is-haptic-swell', 'is-pressed');
+      });
+      if (typeof ctxBackdrop !== 'undefined' && ctxBackdrop && !activeCtxMenu) {
+        ctxBackdrop.classList.remove('is-charging');
+      }
+      if (typeof desktopShell !== 'undefined' && desktopShell && !activeCtxMenu && ccProgress < 0.05 && ncProgress < 0.05 && spotlightProgress < 0.05 && !isSwitcherOpen) {
+        desktopShell.style.transform = '';
+      }
+    };
+    window.addEventListener('blur', () => window.__sdResetStuckPresses && window.__sdResetStuckPresses());
+    document.addEventListener('pointermove', (ev) => {
+      const card = ev.target && ev.target.closest ? ev.target.closest('.lg-glass') : null;
+      if (!card) return;
+      const r = card.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        card.style.setProperty('--lg-mx', Math.round(((ev.clientX - r.left) / r.width) * 100) + '%');
+        card.style.setProperty('--lg-my', Math.round(((ev.clientY - r.top) / r.height) * 100) + '%');
+      }
+    }, { passive: true });
+    window.__sdDismissModals = () => {
+      let dismissed = false;
+      ['sd-shortcuts-modal', 'sd-app-override-modal', 'sd-device-switcher-modal', 'sd-close-sheet'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) { el.remove(); dismissed = true; }
+      });
+      return dismissed;
+    };
     window.__sdCloseOverlays = () => {
-      try { if (typeof closeSpotlight === 'function') closeSpotlight(true); } catch (_) {}
-      try { if (typeof closeControlCenter === 'function') closeControlCenter(); } catch (_) {}
-      try { if (typeof closeNotificationCenter === 'function') closeNotificationCenter(); } catch (_) {}
+      let closed = false;
+      if (window.__sdDismissModals && window.__sdDismissModals()) closed = true;
+      try { if (powerSheet && powerSheet.classList.contains('is-open')) { closeStandalonePowerSheet(); closed = true; } } catch (_) {}
+      try { if (siriOverlay && siriOverlay.classList.contains('is-open')) { closeSiriOverlay(); closed = true; } } catch (_) {}
+      try { if (lockEmergencyOverlay && lockEmergencyOverlay.classList.contains('is-open')) { lockEmergencyOverlay.classList.remove('is-open'); closed = true; } } catch (_) {}
+      try { if (lockPasscodeOverlay && lockPasscodeOverlay.classList.contains('is-open')) { closePasscodePad(); closed = true; } } catch (_) {}
+      try { if (iosAlertBackdrop && iosAlertBackdrop.classList.contains('is-open')) { iosAlertBackdrop.classList.remove('is-open'); closed = true; } } catch (_) {}
+      try { if (activeCtxMenu) { closeContextMenu(); closed = true; } } catch (_) {}
+      try { if (editPagesModal && editPagesModal.classList.contains('is-open')) { editPagesModal.classList.remove('is-open'); closed = true; } } catch (_) {}
+      try { if (libFolderModal && libFolderModal.classList.contains('is-open')) { closeLibFolder(); closed = true; } } catch (_) {}
+      try { if (ccGalleryModal && ccGalleryModal.classList.contains('is-open')) { closeCCGallery(); closed = true; } } catch (_) {}
+      try { if (ccDetailModal && ccDetailModal.classList.contains('is-open')) { closeCCDetail(); closed = true; } } catch (_) {}
+      try { if (spotlightProgress > 0.1 || spotlightSpring.target > 0.5) { closeSpotlight(true); closed = true; } } catch (_) {}
+      try { if (ccProgress > 0.1 || ccSpring.target > 0.5) { closeControlCenter(); closed = true; } } catch (_) {}
+      try { if (ncProgress > 0.1 || ncSpring.target > 0.5) { closeNotificationCenter(); closed = true; } } catch (_) {}
+      try { if (isSwitcherOpen) { closeAppSwitcher(); closed = true; } } catch (_) {}
+      try { if (diMode === 'expanded') { setDynamicIslandMode('compact'); closed = true; } } catch (_) {}
+      return closed;
+    };
+    window.__sdHandleEscape = () => {
+      if (isPoweredOff || isScreenAsleep) return true;
+      if (window.__sdCloseOverlays()) return true;
+      if (activeAppId === 'files' && window.SD && window.SD.fmSelected && window.SD.fmSelected.size > 0) {
+        window.SD.fmSelected.clear();
+        if (window.SD.activeAppRerender) window.SD.activeAppRerender();
+        return true;
+      }
+      if (activeAppId) {
+        const subBack = appContent.querySelector('#set-sub-back, #sd-set-back, #ph-back, #msg-back, #note-back, #app-sub-back, #saf-back');
+        if (subBack) { subBack.click(); return true; }
+        closeActiveApp();
+        return true;
+      }
+      if (isEditMode) { setHomeEditMode(false); return true; }
+      return false;
     };
     window.__sdStopRec = () => {
       if (window.SD && window.SD.recording_active && window.SD.selected_serial && window.__sdPost) {
         window.__sdPost({ cmd: 'stop_session', key: window.SD.selected_serial + '::record' });
       }
     };
+    const clockWrapEl = document.getElementById('status-clock-wrap');
+    if (clockWrapEl) {
+      clockWrapEl.addEventListener('click', (ev) => {
+        if (window.SD && window.SD.recording_active) {
+          ev.stopPropagation();
+          window.__sdStopRec();
+        }
+      });
+    }
     if (spotlightInput) {
       spotlightInput.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') {
@@ -223,10 +431,28 @@ pub const BRIDGE_HOOKS: &str = r#"
       syncSystemUI();
       updateStatusBarColor();
     };
+    window.__sdSyncClearIcons = (enabled) => {
+      document.body.classList.toggle('ios26-clear-icons', Boolean(enabled));
+    };
+    window.__sdApplyLanguage = (isEn) => {
+      const pillSearchTxt = document.querySelector('#bottom-indicator-pill .pill-search-view span');
+      if (pillSearchTxt) pillSearchTxt.textContent = isEn ? 'Search' : '搜索';
+      const spotCancel = document.getElementById('spotlight-cancel-btn');
+      if (spotCancel) spotCancel.textContent = isEn ? 'Cancel' : '取消';
+      if (spotlightInput) spotlightInput.placeholder = isEn ? 'Search apps, devices, settings…' : '搜索应用、设备、设置与指令…';
+      const epDone = document.getElementById('edit-pages-done');
+      if (epDone) epDone.textContent = isEn ? 'Done' : '完成';
+      const epTitle = document.querySelector('#edit-pages-modal p');
+      if (epTitle) epTitle.textContent = isEn ? 'Edit Pages' : '编辑页面';
+      const unlockHint = document.getElementById('nc-unlock-hint');
+      if (unlockHint) unlockHint.textContent = isEn ? 'Swipe up to unlock' : '向上轻扫以解锁';
+    };
     window.__sdSyncBattery = (lvl, chg) => {
       batteryLevel = Math.max(1, Math.min(100, Number(lvl) || 100));
       isCharging = Boolean(chg);
       syncBatteryUI();
+      const ltPct = document.getElementById('lock-today-bat-pct');
+      if (ltPct) ltPct.textContent = window.SD && window.SD.selected_serial ? `${batteryLevel}%` : '--';
     };
     window.__sdOpenApp = (appId, appOpts = {}) => {
       const a = APP_BY_ID[appId];
@@ -278,10 +504,14 @@ pub const BRIDGE_HOOKS: &str = r#"
     window.__sdSyncDynamicIsland = (sessions, recActive) => {
       const recDot = document.getElementById('di-rec-dot');
       const recPill = document.getElementById('sd-sb-rec-pill');
+      const clockWrap = document.getElementById('status-clock-wrap');
+      const diEl = document.getElementById('dynamic-island');
       const transfer = window.SD && window.SD.transfer;
       const hasAny = (sessions && sessions.length > 0) || Boolean(recActive) || Boolean(transfer);
       if (recDot) recDot.classList.toggle('hidden', !recActive);
       if (recPill) recPill.classList.toggle('is-active', Boolean(recActive));
+      if (clockWrap) clockWrap.classList.toggle('sd-rec-active', Boolean(recActive));
+      if (diEl) diEl.classList.toggle('sd-di-live', Boolean(hasAny));
       window.__sdSyncDockBadges(sessions);
       const physRunning = (sessions || []).some((s) => s.mode === 'Physical');
       if (sysState.mirroring !== physRunning) {
@@ -293,6 +523,9 @@ pub const BRIDGE_HOOKS: &str = r#"
         syncSystemUI();
       }
       const tEl = document.getElementById('di-timer-dot');
+      const swLive = typeof swState !== 'undefined' && swState && swState.running;
+      const callLive = typeof activeCallState !== 'undefined' && activeCallState && activeCallState.active;
+      const mediaLive = typeof hasPlayedMedia !== 'undefined' && hasPlayedMedia && isPlaying;
       if (hasAny) {
         const s0 = (sessions || [])[0];
         if (tEl) {
@@ -307,19 +540,48 @@ pub const BRIDGE_HOOKS: &str = r#"
         }
         if (typeof refreshDynamicIslandLiveActivity === 'function') refreshDynamicIslandLiveActivity();
         if (diMode === 'idle') setDynamicIslandMode('compact');
-      } else if (!isPlaying && !isRecording && !callActive && !swRunning) {
+      } else if (!mediaLive && !sysState.screenrec && !callLive && !swLive) {
         if (tEl) tEl.classList.add('hidden');
         if (diMode === 'compact' || diMode === 'expanded') setDynamicIslandMode('idle');
       }
+    };
+    window.__sdBuildCustomMiniCard = (app) => {
+      const sd = window.SD || {};
+      const devs = sd.devices || [];
+      const dev = devs.find((d) => d.serial === sd.selected_serial);
+      const online = dev && dev.state === 'Online';
+      if (app.id === 'mirror') {
+        const sess = sd.active_sessions || [];
+        return `<div class="switcher-mini-screen flex flex-col justify-between pt-[64px] px-5 pb-12" style="background: var(--app-bg); color: var(--app-text);">
+          <div><p class="text-[12px] opacity-60 font-medium">${online ? '在线设备' : '等待设备'}</p><h2 class="text-[24px] font-bold truncate">${dev ? (dev.model || dev.serial) : 'Scrcpy Desk'}</h2></div>
+          <div class="rounded-[20px] p-4 flex-1 my-4 flex flex-col items-center justify-center" style="background: var(--app-card);">
+            ${online && sd.preview_gen > 0 ? `<img src="http://scrcpydesk.localhost/preview.jpg?v=${sd.preview_gen}" class="max-h-[380px] rounded-[14px] object-contain" alt="">` : `<div class="w-16 h-16 rounded-2xl bg-[#007AFF]/15 text-[#007AFF] flex items-center justify-center text-[24px] font-bold">📱</div>`}
+          </div>
+          <p class="text-center text-[13px] opacity-70">${sess.length > 0 ? `${sess.length} 个活跃投屏窗口` : '点击卡片恢复投屏控制台'}</p>
+        </div>`;
+      }
+      if (app.id === 'files') {
+        const cnt = (sd.fm && sd.fm.entries && sd.fm.entries.length) || 0;
+        return `<div class="switcher-mini-screen flex flex-col pt-[64px] px-5 pb-12" style="background: var(--app-bg); color: var(--app-text);">
+          <h2 class="text-[28px] font-bold mb-2">文件</h2>
+          <p class="text-[13px] opacity-65 mb-4 truncate">${(sd.fm && sd.fm.current_dir) || '/sdcard'}</p>
+          <div class="rounded-[20px] p-4 flex flex-col gap-2.5" style="background: var(--app-card);">
+            ${((sd.fm && sd.fm.entries) || []).slice(0, 6).map((e) => `<div class="flex items-center justify-between text-[14px]"><span class="truncate font-medium">${e.is_dir ? '📁 ' : '📄 '}${String(e.name || '').replace(/</g, '&lt;')}</span></div>`).join('') || `<p class="text-[13px] opacity-55 py-6 text-center">${cnt ? '' : '浏览手机存储目录'}</p>`}
+          </div>
+        </div>`;
+      }
+      return '';
     };
     let sdHasSyncedRealNotifs = false;
     window.__sdSyncRealNotifications = (realList) => {
       if (!Array.isArray(realList)) return;
       if (realList.length === 0 && !sdHasSyncedRealNotifs) return;
       if (realList.length > 0) sdHasSyncedRealNotifs = true;
+      const badgeCounts = {};
       notifications.length = 0;
       realList.slice(0, 14).forEach((n, idx) => {
         const aid = 'android:' + n.package;
+        badgeCounts[aid] = (badgeCounts[aid] || 0) + 1;
         notifications.push({
           id: 'rn-' + idx + '-' + n.key,
           realKey: n.key,
@@ -331,6 +593,10 @@ pub const BRIDGE_HOOKS: &str = r#"
         });
       });
       renderNotifications();
+      ALL_APPS.forEach((a) => {
+        if (a.androidPkg) a.badge = badgeCounts[a.id] || 0;
+      });
+      if (!isEditMode && isAppInitialized) renderAllHomeGrids();
     };
 
     // Smart categorization for all 86+ Android apps inside App Library (Item 15)
@@ -1188,5 +1454,563 @@ pub const PATCHES: &[Patch] = &[
         });
 
         // 3. Contacts Match!"#,
+    },
+    Patch {
+        label: r#"today_battery_card_real"#,
+        old: r##"                  <div class="flex items-center justify-between">
+                    <span class="text-[12.5px] font-semibold text-white/90">电池</span>
+                    <span id="today-bat-sub" class="text-[11px] text-white/60">轻点切换充电</span>
+                  </div>
+                  <div class="grid grid-cols-3 gap-2 text-center">
+                    <div class="flex flex-col items-center gap-1">
+                      <div class="relative w-[52px] h-[52px] flex items-center justify-center">
+                        <svg class="w-[52px] h-[52px] -rotate-90" viewBox="0 0 56 56">
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="5"/>
+                          <circle id="today-bat-ring" cx="28" cy="28" r="23" fill="none" stroke="#30D158" stroke-width="5" stroke-linecap="round" stroke-dasharray="144.5" stroke-dashoffset="23"/>
+                        </svg>
+                        <svg class="w-4 h-4 text-white absolute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2.5"/></svg>
+                      </div>
+                      <span id="today-bat-pct" class="text-[12px] font-semibold tabular-nums">84%</span>
+                      <span class="text-[10px] text-white/65">iPhone</span>
+                    </div>
+                    <div class="flex flex-col items-center gap-1">
+                      <div class="relative w-[52px] h-[52px] flex items-center justify-center">
+                        <svg class="w-[52px] h-[52px] -rotate-90" viewBox="0 0 56 56">
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="5"/>
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="#30D158" stroke-width="5" stroke-linecap="round" stroke-dasharray="144.5" stroke-dashoffset="10"/>
+                        </svg>
+                        <svg class="w-4 h-4 text-white absolute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9a3.5 3.5 0 0 1 7 0v3.5a2 2 0 0 1-2 2h-1.5v5a1 1 0 0 1-2 0v-5H10a2 2 0 0 1-2-2V9z" transform="translate(0.5, 0)"/></svg>
+                      </div>
+                      <span class="text-[12px] font-semibold tabular-nums">93%</span>
+                      <span class="text-[10px] text-white/65">AirPods Pro</span>
+                    </div>
+                    <div class="flex flex-col items-center gap-1">
+                      <div class="relative w-[52px] h-[52px] flex items-center justify-center">
+                        <svg class="w-[52px] h-[52px] -rotate-90" viewBox="0 0 56 56">
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="5"/>
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="#30D158" stroke-width="5" stroke-linecap="round" stroke-dasharray="144.5" stroke-dashoffset="46"/>
+                        </svg>
+                        <svg class="w-4 h-4 text-white absolute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="6" width="10" height="12" rx="3"/></svg>
+                      </div>
+                      <span class="text-[12px] font-semibold tabular-nums">68%</span>
+                      <span class="text-[10px] text-white/65">Watch</span>
+                    </div>
+                  </div>"##,
+        new: r##"                  <div class="flex items-center justify-between">
+                    <span class="text-[12.5px] font-semibold text-white/90">设备与电量</span>
+                    <span id="today-bat-sub" class="text-[11px] text-white/65 truncate max-w-[190px]">轻点切换设备</span>
+                  </div>
+                  <div class="grid grid-cols-3 gap-2 text-center">
+                    <div class="flex flex-col items-center gap-1">
+                      <div class="relative w-[52px] h-[52px] flex items-center justify-center">
+                        <svg class="w-[52px] h-[52px] -rotate-90" viewBox="0 0 56 56">
+                          <circle cx="28" cy="28" r="23" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="5"/>
+                          <circle id="today-bat-ring" cx="28" cy="28" r="23" fill="none" stroke="#30D158" stroke-width="5" stroke-linecap="round" stroke-dasharray="144.5" stroke-dashoffset="23"/>
+                        </svg>
+                        <svg class="w-4 h-4 text-white absolute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2.5"/></svg>
+                      </div>
+                      <span id="today-bat-pct" class="text-[12px] font-semibold tabular-nums">--</span>
+                      <span id="sd-today-dev-role" class="text-[10px] text-white/65 truncate max-w-[78px]">手机电量</span>
+                    </div>
+                    <div class="flex flex-col items-center gap-1">
+                      <div class="relative w-[52px] h-[52px] rounded-full border border-white/20 bg-white/10 flex items-center justify-center">
+                        <svg class="w-5 h-5 text-[#38BDF8]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor" stroke="none"/></svg>
+                      </div>
+                      <span id="sd-today-conn-lbl" class="text-[12px] font-semibold tabular-nums">离线</span>
+                      <span class="text-[10px] text-white/65">连接方式</span>
+                    </div>
+                    <div class="flex flex-col items-center gap-1">
+                      <div class="relative w-[52px] h-[52px] rounded-full border border-white/20 bg-white/10 flex items-center justify-center">
+                        <svg class="w-5 h-5 text-[#30D158]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/></svg>
+                      </div>
+                      <span id="sd-today-sess-cnt" class="text-[12px] font-semibold tabular-nums">0 屏</span>
+                      <span class="text-[10px] text-white/65">活跃窗口</span>
+                    </div>
+                  </div>"##,
+    },
+    Patch {
+        label: r#"lock_today_peek_real"#,
+        old: r#"              <div class="flex items-center justify-around text-center text-[12px] font-semibold tabular-nums">
+                <div><p id="lock-today-bat-pct" class="text-[18px] text-[#30D158]">84%</p><p class="text-[10px] text-white/65">iPhone</p></div>
+                <div><p class="text-[18px] text-[#30D158]">93%</p><p class="text-[10px] text-white/65">AirPods</p></div>
+                <div><p class="text-[18px] text-[#30D158]">68%</p><p class="text-[10px] text-white/65">Watch</p></div>
+              </div>"#,
+        new: r#"              <div class="flex items-center justify-around text-center text-[12px] font-semibold tabular-nums">
+                <div><p id="lock-today-bat-pct" class="text-[18px] text-[#30D158]">--</p><p id="lock-today-dev-lbl" class="text-[10px] text-white/65">Android</p></div>
+                <div><p id="lock-today-conn" class="text-[15px] text-[#38BDF8]">离线</p><p class="text-[10px] text-white/65">传输通道</p></div>
+                <div><p id="lock-today-sess" class="text-[18px] text-white">0</p><p class="text-[10px] text-white/65">活跃投屏</p></div>
+              </div>"#,
+    },
+    Patch {
+        label: r#"spring_engine_upgrade"#,
+        old: r#"      snap(value) {
+        if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = null; }
+        this.value = value;
+        this.target = value;
+        this.velocity = 0;
+        if (this.onUpdate) this.onUpdate(value);
+      }
+      step(now) {
+        const rawDt = Math.max(0.004, Math.min((now - this.lastTime) / 1000, 0.032));
+        this.lastTime = now;
+        // 2 sub-steps for crisp high-stiffness spring stability (clamped against negative first-frame dt #11)
+        const subDt = rawDt / 2;
+        for (let i = 0; i < 2; i++) {
+          const accel = (-this.stiffness * (this.value - this.target) - this.damping * this.velocity) / this.mass;
+          this.velocity += accel * subDt;
+          this.value += this.velocity * subDt;
+        }"#,
+        new: r#"      stop() {
+        if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = null; }
+        this.velocity = 0;
+      }
+      snap(value) {
+        this.stop();
+        this.value = value;
+        this.target = value;
+        if (this.onUpdate) this.onUpdate(value);
+      }
+      step(now) {
+        const rawDt = Math.max(0.004, Math.min((now - this.lastTime) / 1000, 0.032));
+        this.lastTime = now;
+        // 4 sub-steps for jitter-free high-stiffness spring stability
+        const subDt = rawDt / 4;
+        for (let i = 0; i < 4; i++) {
+          const accel = (-this.stiffness * (this.value - this.target) - this.damping * this.velocity) / this.mass;
+          this.velocity += accel * subDt;
+          this.value += this.velocity * subDt;
+        }"#,
+    },
+    Patch {
+        label: r#"ctx_menu_gen_guard"#,
+        old: r#"    let activeCtxMenu = null;
+
+    function closeContextMenu(instant = false) {
+      ctxBackdrop.classList.remove('is-charging');
+      if (!activeCtxMenu) return;
+      const { sourceEl, spring, setClosing } = activeCtxMenu;
+      activeCtxMenu = null;
+      if (instant) {
+        ctxBackdrop.classList.remove('is-open');
+        ctxBackdrop.style.transition = '';
+        ctxBackdrop.style.opacity = '';
+        spring.snap(0);
+        ctxPortal.innerHTML = '';
+        if (sourceEl) {
+          sourceEl.style.visibility = '';
+          sourceEl.style.opacity = '';
+          sourceEl.style.transform = '';
+          const lbl = sourceEl.querySelector('.ios-label');
+          if (lbl) lbl.style.opacity = '';
+        }
+        desktopShell.style.transition = '';
+        desktopShell.style.transform = '';
+        return;
+      }
+      if (setClosing) setClosing(true);
+      ctxBackdrop.style.pointerEvents = 'none';
+      spring.stiffness = 380;
+      spring.damping = 38;
+      spring.onRest = () => {
+        ctxBackdrop.classList.remove('is-open');
+        ctxBackdrop.style.transition = '';
+        ctxBackdrop.style.opacity = '';
+        ctxBackdrop.style.pointerEvents = '';
+        ctxPortal.innerHTML = '';
+        if (sourceEl) {
+          sourceEl.style.visibility = '';
+          sourceEl.style.opacity = '';
+          sourceEl.style.transform = '';
+          const lbl = sourceEl.querySelector('.ios-label');
+          if (lbl) lbl.style.opacity = '';
+        }
+        desktopShell.style.transition = '';
+        desktopShell.style.transform = '';
+      };
+      spring.setTarget(0);
+    }"#,
+        new: r#"    let activeCtxMenu = null;
+    let ctxMenuGen = 0;
+
+    function closeContextMenu(instant = false) {
+      ctxBackdrop.classList.remove('is-charging');
+      if (!activeCtxMenu) return;
+      const closeGen = ++ctxMenuGen;
+      const { sourceEl, spring, setClosing } = activeCtxMenu;
+      activeCtxMenu = null;
+      if (instant) {
+        ctxBackdrop.classList.remove('is-open');
+        ctxBackdrop.style.transition = '';
+        ctxBackdrop.style.opacity = '';
+        ctxBackdrop.style.pointerEvents = '';
+        spring.snap(0);
+        ctxPortal.innerHTML = '';
+        if (sourceEl) {
+          sourceEl.style.visibility = '';
+          sourceEl.style.opacity = '';
+          sourceEl.style.transform = '';
+          const lbl = sourceEl.querySelector('.ios-label');
+          if (lbl) lbl.style.opacity = '';
+        }
+        desktopShell.style.transition = '';
+        desktopShell.style.transform = '';
+        return;
+      }
+      if (setClosing) setClosing(true);
+      ctxBackdrop.style.pointerEvents = 'none';
+      spring.stiffness = 380;
+      spring.damping = 38;
+      spring.onRest = () => {
+        if (closeGen !== ctxMenuGen || activeCtxMenu) {
+          if (sourceEl) {
+            sourceEl.style.visibility = '';
+            sourceEl.style.opacity = '';
+            sourceEl.style.transform = '';
+          }
+          return;
+        }
+        ctxBackdrop.classList.remove('is-open');
+        ctxBackdrop.style.transition = '';
+        ctxBackdrop.style.opacity = '';
+        ctxBackdrop.style.pointerEvents = '';
+        ctxPortal.innerHTML = '';
+        if (sourceEl) {
+          sourceEl.style.visibility = '';
+          sourceEl.style.opacity = '';
+          sourceEl.style.transform = '';
+          const lbl = sourceEl.querySelector('.ios-label');
+          if (lbl) lbl.style.opacity = '';
+        }
+        desktopShell.style.transition = '';
+        desktopShell.style.transform = '';
+      };
+      spring.setTarget(0);
+    }"#,
+    },
+    Patch {
+        label: r#"open_ctx_menu_gen_bump"#,
+        old: r#"    function openContextMenu({ sourceEl, title, items, isWidget = false, widgetId = null, onPreviewTap = null, onStartDrag = null }) {
+      closeContextMenu();"#,
+        new: r#"    function openContextMenu({ sourceEl, title, items, isWidget = false, widgetId = null, onPreviewTap = null, onStartDrag = null }) {
+      closeContextMenu(true);
+      ctxMenuGen++;"#,
+    },
+    Patch {
+        label: r#"icon_pointerdown_guard"#,
+        old: r#"      btn.addEventListener('pointerdown', (e) => {
+        if (e.button === 2 || e.target.closest('.rm-app-btn')) return;
+        didOpenMenu = false; didDragFromMenu = false; pressed = true;
+        sx = e.clientX; sy = e.clientY;
+
+        if (isEditMode) {
+          e.stopPropagation();
+          pressed = false;
+          startIconDrag(btn, app.id, isDock ? 'dock' : page, e, 'app');
+          return;
+        }
+
+        window.addEventListener('pointermove', onWinMove);
+        window.addEventListener('pointerup', onWinUp);
+        window.addEventListener('pointercancel', onWinCancel);
+
+        sq.classList.remove('is-released', 'is-haptic-swell');
+        sq.classList.add('is-touch-down');
+
+        // 115ms: Progressive Haptic Charge (subtle blur, desktop recede, label fade-out, icon swell)
+        swellTimer = setTimeout(() => {
+          if (!pressed || swiping) return;
+          sq.classList.remove('is-touch-down');
+          sq.classList.add('is-haptic-swell');
+          if (lbl) lbl.style.opacity = '0';
+          ctxBackdrop.classList.add('is-charging');
+          desktopShell.style.transition = 'transform 220ms ease-out';
+          desktopShell.style.transform = 'scale(0.985)';
+        }, 115);
+
+        // 350ms: Stage 1 — Haptic Pop opens Context Menu
+        menuTimer = setTimeout(() => {
+          if (!pressed || swiping) return;"#,
+        new: r#"      btn.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('.rm-app-btn')) return;
+        if (ccProgress > 0.1 || ncProgress > 0.1 || spotlightProgress > 0.1 || activeAppId) return;
+        didOpenMenu = false; didDragFromMenu = false; pressed = true;
+        sx = e.clientX; sy = e.clientY;
+
+        if (isEditMode) {
+          e.stopPropagation();
+          pressed = false;
+          startIconDrag(btn, app.id, isDock ? 'dock' : page, e, 'app');
+          return;
+        }
+
+        window.addEventListener('pointermove', onWinMove);
+        window.addEventListener('pointerup', onWinUp);
+        window.addEventListener('pointercancel', onWinCancel);
+
+        sq.classList.remove('is-released', 'is-haptic-swell');
+        sq.classList.add('is-touch-down');
+
+        // 115ms: Progressive Haptic Charge (subtle blur, desktop recede, label fade-out, icon swell)
+        swellTimer = setTimeout(() => {
+          if (!pressed || swiping || !btn.isConnected || ccProgress > 0.1 || ncProgress > 0.1 || spotlightProgress > 0.1 || activeAppId) return;
+          sq.classList.remove('is-touch-down');
+          sq.classList.add('is-haptic-swell');
+          if (lbl) lbl.style.opacity = '0';
+          ctxBackdrop.classList.add('is-charging');
+          desktopShell.style.transition = 'transform 220ms ease-out';
+          desktopShell.style.transform = 'scale(0.985)';
+        }, 115);
+
+        // 350ms: Stage 1 — Haptic Pop opens Context Menu
+        menuTimer = setTimeout(() => {
+          if (!pressed || swiping || !btn.isConnected || ccProgress > 0.1 || ncProgress > 0.1 || spotlightProgress > 0.1 || activeAppId) return;"#,
+    },
+    Patch {
+        label: r#"spotlight_focus_and_mutual_excl"#,
+        old: r#"    function openSpotlight(initialVel = null) {
+      spotlightInput.value = '';
+      renderSpotlight('');
+      spotlightSpring.setTarget(1, initialVel);
+      if (spotlightKb) {
+        spotlightKb.style.display = isTouchPrimaryDevice() ? 'none' : 'flex';
+      }
+      setTimeout(() => spotlightInput.focus(), 140);
+    }
+    function closeSpotlight(instant = false) {
+      spotlightInput.blur();
+      if (instant) {
+        if (spotlightKb) spotlightKb.style.transform = 'translate3d(0, 100%, 0)';
+        spotlightSpring.snap(0);
+      } else {
+        spotlightSpring.setTarget(0);
+      }
+    }"#,
+        new: r#"    let spotlightFocusTimer = null;
+    function openSpotlight(initialVel = null) {
+      if (window.__sdDismissModals) window.__sdDismissModals();
+      if (window.__sdResetStuckPresses) window.__sdResetStuckPresses();
+      if (ccProgress > 0.05) closeControlCenter();
+      if (ncProgress > 0.05) closeNotificationCenter();
+      closeContextMenu(true);
+      spotlightInput.value = '';
+      renderSpotlight('');
+      spotlightSpring.setTarget(1, initialVel);
+      if (spotlightKb) {
+        spotlightKb.style.display = isTouchPrimaryDevice() ? 'none' : 'flex';
+      }
+      clearTimeout(spotlightFocusTimer);
+      spotlightFocusTimer = setTimeout(() => {
+        if (spotlightSpring.target > 0.5) spotlightInput.focus();
+      }, 140);
+    }
+    function closeSpotlight(instant = false) {
+      clearTimeout(spotlightFocusTimer);
+      spotlightFocusTimer = null;
+      spotlightInput.blur();
+      if (instant) {
+        if (spotlightKb) spotlightKb.style.transform = 'translate3d(0, 100%, 0)';
+        spotlightSpring.snap(0);
+      } else {
+        spotlightSpring.setTarget(0);
+      }
+    }"#,
+    },
+    Patch {
+        label: r#"di_alert_restore_live_activity"#,
+        old: r#"      diAlertTimer = setTimeout(() => {
+        if (diMode === 'alert') setDynamicIslandMode(prevDiModeBeforeAlert === 'expanded' ? 'expanded' : 'compact');
+      }, 1550);"#,
+        new: r#"      diAlertTimer = setTimeout(() => {
+        if (diMode !== 'alert') return;
+        const sessions = (window.SD && window.SD.active_sessions) || [];
+        const rec = Boolean(window.SD && window.SD.recording_active);
+        const transfer = Boolean(window.SD && window.SD.transfer);
+        const mediaLive = typeof hasPlayedMedia !== 'undefined' && hasPlayedMedia && isPlaying;
+        const swLive = typeof swState !== 'undefined' && swState && swState.running;
+        const callLive = typeof activeCallState !== 'undefined' && activeCallState && activeCallState.active;
+        const hasLive = sessions.length > 0 || rec || transfer || mediaLive || swLive || callLive;
+        setDynamicIslandMode(prevDiModeBeforeAlert === 'expanded' && hasLive ? 'expanded' : (hasLive ? 'compact' : 'idle'));
+      }, 1550);"#,
+    },
+    Patch {
+        label: r#"cc_nc_mutual_exclusion"#,
+        old: r#"    function openControlCenter(vel = null) {
+      ccClosing = false;
+      closeContextMenu();
+      closeSpotlight(true);
+      ccSpring.setTarget(1, vel);
+    }"#,
+        new: r#"    function openControlCenter(vel = null) {
+      ccClosing = false;
+      if (window.__sdDismissModals) window.__sdDismissModals();
+      if (window.__sdResetStuckPresses) window.__sdResetStuckPresses();
+      if (ncProgress > 0.05) closeNotificationCenter();
+      closeContextMenu(true);
+      closeSpotlight(true);
+      ccSpring.setTarget(1, vel);
+    }"#,
+    },
+    Patch {
+        label: r#"nc_mutual_exclusion"#,
+        old: r#"    function openNotificationCenter(vel = null, asTrueLock = false) {
+      closeContextMenu();"#,
+        new: r#"    function openNotificationCenter(vel = null, asTrueLock = false) {
+      if (window.__sdDismissModals) window.__sdDismissModals();
+      if (window.__sdResetStuckPresses) window.__sdResetStuckPresses();
+      if (ccProgress > 0.05) closeControlCenter();
+      closeSpotlight(true);
+      closeContextMenu(true);"#,
+    },
+    Patch {
+        label: r#"cc_pull_raf_guard"#,
+        old: r#"    let ccPulling = false, ccStartY = 0, ccLastY = 0, ccLastT = 0, ccPullVy = 0, ccMoved = false;
+    topCcZone.addEventListener('pointerdown', (e) => {
+      if (isPoweredOff || isScreenAsleep || isModalAlertOpen()) return;
+      e.stopPropagation();
+      ccClosing = false;
+      ccPulling = true; ccMoved = false; ccStartY = ccLastY = e.clientY; ccLastT = performance.now(); ccPullVy = 0;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!ccPulling) return;
+      const now = performance.now();
+      const dt = Math.max(now - ccLastT, 1);
+      ccPullVy = ccPullVy * 0.5 + (((e.clientY - ccLastY) / stageScale) / dt) * 1000 * 0.5;
+      ccLastY = e.clientY; ccLastT = now;
+      const dy = (e.clientY - ccStartY) / stageScale;
+      if (dy > 6) {
+        ccMoved = true;
+        const p = dy <= 250 ? dy / 250 : 1 + rubberBand(dy - 250, 220, 0.35) / 220;
+        ccSpring.snap(Math.max(0, p));
+      }
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (!ccPulling) return;
+      ccPulling = false;"#,
+        new: r#"    let ccPulling = false, ccStartY = 0, ccLastY = 0, ccLastT = 0, ccPullVy = 0, ccMoved = false, ccPullRaf = null;
+    topCcZone.addEventListener('pointerdown', (e) => {
+      if (isPoweredOff || isScreenAsleep || isModalAlertOpen()) return;
+      e.stopPropagation();
+      ccClosing = false;
+      ccPulling = true; ccMoved = false; ccStartY = ccLastY = e.clientY; ccLastT = performance.now(); ccPullVy = 0;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!ccPulling) return;
+      const now = performance.now();
+      const dt = Math.max(now - ccLastT, 1);
+      ccPullVy = ccPullVy * 0.5 + (((e.clientY - ccLastY) / stageScale) / dt) * 1000 * 0.5;
+      ccLastY = e.clientY; ccLastT = now;
+      const dy = (e.clientY - ccStartY) / stageScale;
+      if (dy > 6) {
+        ccMoved = true;
+        const p = dy <= 250 ? dy / 250 : 1 + rubberBand(dy - 250, 220, 0.35) / 220;
+        if (ccPullRaf) cancelAnimationFrame(ccPullRaf);
+        ccPullRaf = requestAnimationFrame(() => {
+          ccPullRaf = null;
+          if (ccPulling) ccSpring.snap(Math.max(0, p));
+        });
+      }
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (!ccPulling) return;
+      ccPulling = false;
+      if (ccPullRaf) { cancelAnimationFrame(ccPullRaf); ccPullRaf = null; }"#,
+    },
+    Patch {
+        label: r#"cc_media_hardware_bridge"#,
+        old: r#"      const act = btn.dataset.mediaAction;
+      hasPlayedMedia = true;
+      if (act === 'toggle') isPlaying = !isPlaying;
+      else if (act === 'next') { trackIdx = (trackIdx + 1) % TRACKS.length; trackProgress = 0; isPlaying = true; }
+      else if (act === 'prev') { trackIdx = (trackIdx - 1 + TRACKS.length) % TRACKS.length; trackProgress = 0; isPlaying = true; }
+      syncMediaUI();"#,
+        new: r#"      const act = btn.dataset.mediaAction;
+      const devOnline = window.SD && window.SD.devices && window.SD.devices.some((d) => d.state === 'Online');
+      if (devOnline && !isPlaying && !hasPlayedMedia && window.__sdPost) {
+        const keyMap = { toggle: 'media_play_pause', next: 'media_next', prev: 'media_prev' };
+        if (keyMap[act]) {
+          haptic('light');
+          window.__sdPost({ cmd: 'send_key', action: keyMap[act] });
+          showDynamicIslandAlert('手机媒体控制', act === 'toggle' ? '播放 / 暂停' : act === 'next' ? '下一曲' : '上一曲', '#FA2D48');
+          return;
+        }
+      }
+      hasPlayedMedia = true;
+      if (act === 'toggle') isPlaying = !isPlaying;
+      else if (act === 'next') { trackIdx = (trackIdx + 1) % TRACKS.length; trackProgress = 0; isPlaying = true; }
+      else if (act === 'prev') { trackIdx = (trackIdx - 1 + TRACKS.length) % TRACKS.length; trackProgress = 0; isPlaying = true; }
+      syncMediaUI();"#,
+    },
+    Patch {
+        label: r#"nc_cam_real_scrcpy"#,
+        old: r#"    bindFirmLockButton(document.getElementById('nc-cam-btn'), '长按以快速启动相机', () => {
+      const wasLocked = isScreenLocked && !isFaceIdUnlocked;
+      isLockCameraSession = wasLocked;
+      if (wasLocked) ncSpring.setTarget(0);
+      else closeNotificationCenter();
+      launchApp(document.getElementById('nc-cam-btn'), APP_BY_ID.camera, { fromOverlay: true, returnRadius: 25 });
+    });"#,
+        new: r#"    bindFirmLockButton(document.getElementById('nc-cam-btn'), '长按以快速启动相机', () => {
+      const wasLocked = isScreenLocked && !isFaceIdUnlocked;
+      isLockCameraSession = wasLocked;
+      if (wasLocked) ncSpring.setTarget(0);
+      else closeNotificationCenter();
+      const online = window.SD && window.SD.devices && window.SD.devices.some((d) => d.state === 'Online');
+      if (online && window.__sdPost) {
+        window.__sdPost({ cmd: 'start_session', mode: 'Camera' });
+      } else {
+        launchApp(document.getElementById('nc-cam-btn'), APP_BY_ID.camera, { fromOverlay: true, returnRadius: 25 });
+      }
+    });"#,
+    },
+    Patch {
+        label: r#"switcher_custom_cards"#,
+        old: r#"      return `
+        <div class="switcher-mini-screen flex flex-col items-center justify-center gap-5 px-8 text-center" style="background: var(--app-bg); color: var(--app-text);">
+          <div class="ios-squircle w-28 h-28 flex items-center justify-center shadow-xl" style="background: ${app.bg};">${renderIOSIconSVG(app.id)}</div>
+          <h2 class="text-[28px] font-bold">${app.name}</h2>
+        </div>`;"#,
+        new: r#"      const customHtml = window.__sdBuildCustomMiniCard && window.__sdBuildCustomMiniCard(app);
+      if (customHtml) return customHtml;
+      return `
+        <div class="switcher-mini-screen flex flex-col items-center justify-center gap-5 px-8 text-center" style="background: var(--app-bg); color: var(--app-text);">
+          <div class="ios-squircle w-28 h-28 flex items-center justify-center shadow-xl" style="background: ${app.bg};">${renderIOSIconSVG(app.id)}</div>
+          <h2 class="text-[28px] font-bold">${app.name}</h2>
+        </div>`;"#,
+    },
+    Patch {
+        label: r#"unified_escape_handler"#,
+        old: r#"    // Global Escape Key Handler
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (isPoweredOff || isScreenAsleep) return;
+        if (powerSheet.classList.contains('is-open')) closeStandalonePowerSheet();
+        else if (siriOverlay.classList.contains('is-open')) closeSiriOverlay();
+        else if (lockEmergencyOverlay && lockEmergencyOverlay.classList.contains('is-open')) lockEmergencyOverlay.classList.remove('is-open');
+        else if (lockPasscodeOverlay.classList.contains('is-open')) closePasscodePad();
+        else if (iosAlertBackdrop.classList.contains('is-open')) iosAlertBackdrop.classList.remove('is-open');
+        else if (activeCtxMenu) closeContextMenu();
+        else if (editPagesModal.classList.contains('is-open')) editPagesModal.classList.remove('is-open');
+        else if (libFolderModal.classList.contains('is-open')) closeLibFolder();
+        else if (ccGalleryModal && ccGalleryModal.classList.contains('is-open')) closeCCGallery();
+        else if (ccDetailModal.classList.contains('is-open')) closeCCDetail();
+        else if (ccProgress > 0.1 && ccSpring.target > 0.5) closeControlCenter();
+        else if (ncProgress > 0.1 && ncSpring.target > 0.5) closeNotificationCenter();
+        else if (spotlightProgress > 0.1 && spotlightSpring.target > 0.5) closeSpotlight();
+        else if (isSwitcherOpen) closeAppSwitcher();
+        else if (diMode === 'expanded') setDynamicIslandMode('compact');
+        else if (activeAppId) {
+          const subBack = appContent.querySelector('#set-sub-back, #ph-back, #msg-back, #note-back, #app-sub-back, #saf-back');
+          if (subBack) subBack.click();
+          else closeActiveApp();
+        }
+        else if (isEditMode) setHomeEditMode(false);
+      }
+    });"#,
+        new: r#"    // Global Escape Key Handler (Unified with Scrcpy Integration overlays & backstack)
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (window.__sdHandleEscape) window.__sdHandleEscape();
+      }
+    });"#,
     },
 ];

@@ -3,7 +3,7 @@ members = [".", "tools/build_ui"]
 
 [package]
 name = "scrcpy-desk"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2021"
 description = "Clean, lightweight, native Rust GUI for scrcpy — iOS 26 Liquid Glass Edition with Android mirroring, Virtual Display, Camera, File Manager & QR Wireless Pairing"
 license = "MIT"

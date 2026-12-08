@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -166,6 +166,9 @@ enum BgEvent {
     QrPaired {
         address: String,
         res: Result<String, String>,
+    },
+    DelayedRestartPhysicalAudio {
+        serial: String,
     },
 }
 
@@ -687,9 +690,18 @@ impl ScrcpyBackend {
                 }
             }
             BgEvent::MdnsServices(res) => {
-                if let Ok(svcs) = res {
-                    self.mdns_services = svcs;
-                    self.dirty_state = true;
+                self.qr_pairing_inflight = false;
+                match res {
+                    Ok(svcs) => {
+                        self.mdns_services = svcs;
+                        self.dirty_state = true;
+                    }
+                    Err(err) => {
+                        if !err.trim().is_empty() && self.qr.active {
+                            self.qr.status = err;
+                            self.dirty_state = true;
+                        }
+                    }
                 }
             }
             BgEvent::SessionSpawned { label, res, .. } => {
@@ -759,6 +771,12 @@ impl ScrcpyBackend {
                     }
                 }
                 self.dirty_state = true;
+            }
+            BgEvent::DelayedRestartPhysicalAudio { serial } => {
+                if self.selected_serial.as_deref() == Some(serial.as_str()) {
+                    self.start_session(&serial, LaunchMode::Physical, None, false);
+                    self.push_toast("success", "已重启主屏音频流", "新音频配置已立即生效", "#30D158");
+                }
             }
         }
     }
@@ -1025,7 +1043,10 @@ impl ScrcpyBackend {
 
         let record_path_owned = if record {
             let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
-            let p = PathBuf::from(&self.config.capture_dir).join(format!("ScrcpyRec_{}.mp4", ts));
+            let p = self
+                .config
+                .resolved_capture_dir()
+                .join(format!("ScrcpyRec_{}.mp4", ts));
             self.recording_file = Some(p.to_string_lossy().to_string());
             Some(p)
         } else {
@@ -1061,6 +1082,7 @@ impl ScrcpyBackend {
         let mirror = self.config.mirror.clone();
         let vd = self.config.virtual_display.clone();
         let camera = self.config.camera.clone();
+        let lang = self.config.language;
         let has_existing_audio = self.scrcpy.has_audio_session_for(serial);
         let serial_owned = serial.to_string();
         let tx = self.bg_tx.clone();
@@ -1082,7 +1104,7 @@ impl ScrcpyBackend {
             let app_ref = app_target
                 .as_ref()
                 .map(|(p, n)| (p.as_str(), n.as_str()));
-            let res = scrcpy::spawn_session_blocking(
+            let res = scrcpy::spawn_session_blocking_with_lang(
                 &scrcpy_path,
                 &adb_path,
                 &serial_owned,
@@ -1096,6 +1118,7 @@ impl ScrcpyBackend {
                 has_existing_audio,
                 record_path_owned.as_deref(),
                 sc_tx,
+                lang,
             );
             let _ = tx.send(BgEvent::SessionSpawned { label, res });
             (wake)();
@@ -1123,10 +1146,12 @@ impl ScrcpyBackend {
             let any_running = self.scrcpy.active_count() > 0;
             system::set_prevent_sleep(any_running && self.config.mirror.prevent_pc_sleep);
             if is_record {
-                let saved = self
-                    .recording_file
-                    .clone()
-                    .unwrap_or_else(|| self.config.capture_dir.clone());
+                let saved = self.recording_file.clone().unwrap_or_else(|| {
+                    self.config
+                        .resolved_capture_dir()
+                        .to_string_lossy()
+                        .to_string()
+                });
                 self.push_toast("success", "屏幕录制已保存", &saved, "#30D158");
             } else {
                 self.push_toast("info", "已关闭投屏窗口", "连接已安全断开", "#0A84FF");
@@ -1365,7 +1390,6 @@ impl ScrcpyBackend {
             let _ = tx.send(BgEvent::MdnsServices(Err(String::new())));
             (wake)();
         });
-        self.qr_pairing_inflight = false;
     }
 
     // =========================================================================
@@ -1403,6 +1427,9 @@ impl ScrcpyBackend {
                 let aot_changed = next.window_always_on_top != self.config.window_always_on_top;
                 let sleep_changed =
                     next.mirror.prevent_pc_sleep != self.config.mirror.prevent_pc_sleep;
+                if !next.notifications_enabled && !self.notifications.is_empty() {
+                    self.notifications.clear();
+                }
                 self.config = next;
                 let _ = self.config.save();
                 if theme_changed {
@@ -1541,7 +1568,7 @@ impl ScrcpyBackend {
                     .map(|d| self.device_display_name(d))
                     .unwrap_or_else(|| serial.clone());
                 let adb_path = self.config.resolved_adb_path();
-                let dir = PathBuf::from(&self.config.capture_dir);
+                let dir = self.config.resolved_capture_dir();
                 let tx = self.bg_tx.clone();
                 let wake = Arc::clone(&self.on_wake);
                 std::thread::spawn(move || {
@@ -1602,7 +1629,7 @@ impl ScrcpyBackend {
                     .unwrap_or_else(|| serial.clone());
                 let scrcpy_path = self.config.resolved_scrcpy_path();
                 let app_ov = self.config.app_overrides.get(&package);
-                let args = scrcpy::build_scrcpy_args(
+                let args = scrcpy::build_scrcpy_args_with_lang(
                     &serial,
                     &dev_name,
                     LaunchMode::VirtualDisplay,
@@ -1612,6 +1639,7 @@ impl ScrcpyBackend {
                     app_ov,
                     Some((&package, &name)),
                     false,
+                    self.config.language,
                 );
                 match system::create_desktop_shortcut(&name, &scrcpy_path, &args) {
                     Ok(_) => self.push_toast("success", "桌面快捷方式已创建", &name, "#30D158"),
@@ -1680,7 +1708,7 @@ impl ScrcpyBackend {
                     return;
                 }
                 let adb_path = self.config.resolved_adb_path();
-                let default_dir = PathBuf::from(&self.config.capture_dir);
+                let default_dir = self.config.resolved_capture_dir();
                 let tx = self.bg_tx.clone();
                 let wake = Arc::clone(&self.on_wake);
                 self.transfer_cancel
@@ -1980,7 +2008,7 @@ impl ScrcpyBackend {
             }
             IpcCommand::PickCaptureDir => {
                 if let Some(dir) = rfd::FileDialog::new()
-                    .set_directory(Path::new(&self.config.capture_dir))
+                    .set_directory(&self.config.resolved_capture_dir())
                     .pick_folder()
                 {
                     self.config.capture_dir = dir.to_string_lossy().to_string();
@@ -2008,7 +2036,7 @@ impl ScrcpyBackend {
                         .map(|d| d.to_path_buf())
                         .unwrap_or_else(paths::default_capture_dir)
                 } else if path == "capture" {
-                    PathBuf::from(&self.config.capture_dir)
+                    self.config.resolved_capture_dir()
                 } else {
                     PathBuf::from(path)
                 };
@@ -2074,8 +2102,14 @@ impl ScrcpyBackend {
                     let was_phys = self.scrcpy.is_mode_running_for(&serial, LaunchMode::Physical);
                     if was_phys {
                         self.stop_mode_sessions(LaunchMode::Physical);
-                        self.start_session(&serial, LaunchMode::Physical, None, false);
-                        self.push_toast("success", "已重启主屏音频流", "新音频配置已立即生效", "#30D158");
+                        let tx = self.bg_tx.clone();
+                        let wake = Arc::clone(&self.on_wake);
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(340));
+                            let _ = tx.send(BgEvent::DelayedRestartPhysicalAudio { serial });
+                            (wake)();
+                        });
+                        self.push_toast("info", "正在切换音频流", "等待旧会话释放音频通路…", "#0A84FF");
                     } else {
                         self.push_toast("info", "音频设置已保存", "下次启动投屏时生效", "#0A84FF");
                     }
@@ -2180,19 +2214,28 @@ impl ScrcpyBackend {
                 let tx = self.bg_tx.clone();
                 let wake = Arc::clone(&self.on_wake);
                 std::thread::spawn(move || {
-                    let res = adb::send_text_input(&adb_path, &serial, &cleaned);
-                    if let Err(e) = res {
-                        let _ = tx.send(BgEvent::TaskDone {
-                            level: "error",
-                            title: "发送文本失败".to_string(),
-                            status: e,
-                            refresh_dir: None,
-                            refresh_devices: false,
-                        });
-                        wake();
+                    match adb::send_text_input(&adb_path, &serial, &cleaned) {
+                        Ok(()) => {
+                            let _ = tx.send(BgEvent::TaskDone {
+                                level: "success",
+                                title: "已发送文本到手机".to_string(),
+                                status: "内容已注入当前焦点输入框".to_string(),
+                                refresh_dir: None,
+                                refresh_devices: false,
+                            });
+                        }
+                        Err(e) => {
+                            let _ = tx.send(BgEvent::TaskDone {
+                                level: "error",
+                                title: "发送文本失败".to_string(),
+                                status: e,
+                                refresh_dir: None,
+                                refresh_devices: false,
+                            });
+                        }
                     }
+                    (wake)();
                 });
-                self.push_toast("success", "已发送文本到手机", "内容已注入当前焦点输入框", "#30D158");
             }
         }
     }

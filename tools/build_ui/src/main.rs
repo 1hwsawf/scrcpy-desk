@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const APP_VERSION: &str = "0.3.3";
+pub const APP_VERSION: &str = "0.3.4";
 
 struct TempDir {
     path: PathBuf,

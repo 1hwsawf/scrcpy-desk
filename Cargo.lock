@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "build_ui"
-version = "0.3.3"
+version = "0.3.4"
 
 [[package]]
 name = "bumpalo"
@@ -2641,7 +2641,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scrcpy-desk"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "chrono",
  "directories",

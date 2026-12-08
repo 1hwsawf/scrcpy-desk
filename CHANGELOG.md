@@ -1,6 +1,24 @@
 # Scrcpy Desk — 更新日志 (Changelog)
 
-> 版本递增规范：遵循主仓库语义化版本节奏（合并 `0.0.4` 基准后继续向 `v0.3.3` 演进）。
+> 版本递增规范：遵循主仓库语义化版本节奏（持续在 `v0.3.x` 序列按 `+0.0.1` 迭代发布）。
+
+## v0.3.4 (2026-12-08) — 对照 `ios.html` 完成 56 项 1:1 对齐与 56 项全栈工程优化并发布新版本
+
+详见完整审计清单：[AUDIT_v0.3.4_DIFFS_AND_OPTIMIZATIONS.md](AUDIT_v0.3.4_DIFFS_AND_OPTIMIZATIONS.md)。
+
+### 核心视觉与交互对齐（对照 `web/ios26_base.html` 56 项）
+- **液态玻璃壳层与状态栏对齐**：补全 `.ios26-nav-pill`、`.ios26-seg-track`/`.ios26-seg-btn`、`.ios26-floating-tabbar` 悬浮胶囊与 `.ios-list-card` 20px 圆角高光描边；收窄顶部拖拽区（`138px`）与右上窗口控制胶囊高度；对齐状态栏 `REC` 红色圆点胶囊与灵动岛 `sd-di-live` 实时光晕；新增 `.lg-glass` 指针实时反光追踪。
+- **Clear Glass（透明图标模式）**：新增 `AppConfig.clear_icons` 持久化字段与显示器/壁纸面板开关，同步 `body.ios26-clear-icons` 去饱和半透明液态玻璃图标样式，并修复壁纸页 `#about-copy-diag` 空引用与静态 Aurora SVG 光带对齐。
+- **物理弹性引擎与交互互斥**：将 `.sd-spring-pop` 与桌面弹性引擎升级为 4 子步 RK4 物理模拟并补齐 `.stop()` 清理、右键菜单代际递增校验（防迟到回调）、长按移动阈值保护、Spotlight / 控制中心 / 通知中心 / 关闭弹窗四层互斥状态与统一 `Esc` 栈。
+- **主屏角标、App Switcher 与控制中心硬件联动**：主屏/Dock 图标同步 Android 真实未读角标计数；App Switcher 显示真实自定义/预置虚拟屏缩略卡并支持长按快捷移除；控制中心媒体播放/暂停/切歌按钮直连 `adb` 硬件按键；下拉通知中心相机快捷按钮直连 `Camera` 会话；灵动岛定时提示结束自动恢复 Live Activity。
+- **真实数据驱动锁屏与负一屏**：锁屏 Today Peek 与负一屏电池/设备卡片读取真实 `deviceInfo` 与活跃会话数，移除硬编码静态数字并对齐中英文切换渲染。
+
+### 全栈工程优化与 Bug 修复（56 项）
+- **Rust 后端与安全加固**：
+  - `src/adb.rs`：加固 `rename_remote_path`（拦截控制字符、校验新旧双路径、同路径 no-op 早退）；改进 `parse_ls_output` 符号链接分类（识别媒体/文档/压缩包后缀）；新增 `format_notification_post_time` 本地 `HH:MM` 格式化与 `escape_adb_input_text` 大括号转义。
+  - `src/backend.rs`：修复 `poll_qr_mdns_pair` 提前清零 `qr_pairing_inflight` 的并发竞态并透传 mDNS 错误状态；关闭通知开关时立即清空缓存列表；统一 `capture_dir` 路径解析；`RestartAudioStream` 改为 340ms 非阻塞 `DelayedRestartPhysicalAudio` 调度；修复 `SendText` 乐观成功 Toast 误报。
+  - `src/scrcpy.rs`、`src/tray.rs`、`src/system.rs`、`src/webview_host.rs`：支持英文标题本地化与 Camera 自定义窗口标题；托盘后台拉起追加 `scrcpy_path.parent()` 到 `PATH`；PowerShell Toast 转义换行符防 XML 注入；启动窗口位置拦截最小化与超界坐标；`evaluate_script` 额外转义 `\u2028`/`\u2029`。
+- **前端工程 (`web/scrcpy_integration.js` / `tools/build_ui`)**：修复预览图像 `syncPreviewImages()` 断连残留与 `preview_ready` 重绘冗余、文件管理器 `DOC` 正则死分支/深层目录左滑返回/网格复选框与菜单/面包屑自动右滚/`Ctrl+A` 可见项限制/重复监听器与 `copyTextSafe` 回退，新增 `ipcCooldownMap` 防抖。
 
 ## v0.3.3 (2026-12-08) — 全面合并 `0.0.4` 纯 Rust UI 构建基线与 200+ 审计/桌面增强并发布新版本
 

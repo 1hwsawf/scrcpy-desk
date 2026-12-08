@@ -677,8 +677,11 @@ pub fn rename_remote_path(
 ) -> Result<String, String> {
     let norm_old = normalize_remote_path(old_path);
     let norm_new = normalize_remote_path(new_path);
-    if is_protected_remote_path(&norm_old) {
-        return Err("安全保护：禁止重命名存储根目录".to_string());
+    if norm_old.contains('\0') || norm_old.contains('\n') || norm_old.contains('\r') {
+        return Err("原路径包含非法控制字符".to_string());
+    }
+    if is_protected_remote_path(&norm_old) || is_protected_remote_path(&norm_new) {
+        return Err("安全保护：禁止重命名系统或存储根目录".to_string());
     }
     let new_leaf = norm_new.rsplit('/').next().unwrap_or("").trim();
     if new_leaf.is_empty()
@@ -689,6 +692,9 @@ pub fn rename_remote_path(
         || new_leaf.chars().any(|c| c.is_control())
     {
         return Err("无效的新文件名".to_string());
+    }
+    if norm_old == norm_new {
+        return Ok(String::new());
     }
     let cmd = format!("mv -- {} {}", shell_quote(&norm_old), shell_quote(&norm_new));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
@@ -837,7 +843,7 @@ pub fn parse_ls_output(output: &str, base_dir: &str) -> Vec<RemoteFileEntry> {
         if !matches!(first, 'd' | '-' | 'l') {
             continue;
         }
-        let is_dir = first == 'd' || first == 'l';
+        let mut is_dir = first == 'd' || first == 'l';
 
         // Standard toybox `ls -la`: perms links owner group size YYYY-MM-DD HH:MM name...
         let mut parts = line.split_whitespace();
@@ -871,7 +877,25 @@ pub fn parse_ls_output(output: &str, base_dir: &str) -> Vec<RemoteFileEntry> {
         };
         let raw_name = after_ts.trim();
         let name = if first == 'l' {
-            raw_name.split(" -> ").next().unwrap_or(raw_name).trim()
+            let (link_name, target) = raw_name
+                .split_once(" -> ")
+                .map(|(l, t)| (l.trim(), t.trim()))
+                .unwrap_or((raw_name, ""));
+            if !target.ends_with('/') {
+                let check = target.rsplit('/').next().unwrap_or(link_name).to_ascii_lowercase();
+                if matches!(
+                    check.rsplit('.').next(),
+                    Some(
+                        "jpg" | "jpeg" | "png" | "webp" | "gif" | "heic" | "mp4" | "mov" | "mkv"
+                        | "mp3" | "wav" | "flac" | "m4a" | "aac" | "apk" | "zip" | "7z" | "rar"
+                        | "pdf" | "txt" | "md" | "log" | "json" | "xml" | "csv" | "doc" | "docx"
+                        | "xls" | "xlsx" | "ppt" | "pptx"
+                    )
+                ) {
+                    is_dir = false;
+                }
+            }
+            link_name
         } else {
             raw_name
         };
@@ -987,7 +1011,7 @@ pub fn parse_notifications_output(output: &str) -> Vec<PhoneNotification> {
             if line.contains("FLAG_ONGOING_EVENT") || line.contains("FLAG_FOREGROUND_SERVICE") {
                 is_ongoing = true;
             } else if let Some(rest) = line.strip_prefix("postTime=") {
-                cur_time = rest.split_whitespace().next().unwrap_or("").to_string();
+                cur_time = format_notification_post_time(rest.split_whitespace().next().unwrap_or(""));
             } else if line.contains("android.title=") {
                 if let Some(val) = extract_notification_extra(line, "android.title=") {
                     cur_title = val;
@@ -1011,6 +1035,23 @@ pub fn parse_notifications_output(output: &str) -> Vec<PhoneNotification> {
     );
 
     list
+}
+
+fn format_notification_post_time(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(num) = trimmed.parse::<i64>() {
+        let ms = if num > 1_000_000_000_000 {
+            num
+        } else if num > 1_000_000_000 {
+            num * 1000
+        } else {
+            return trimmed.to_string();
+        };
+        if let Some(dt) = chrono::DateTime::from_timestamp_millis(ms) {
+            return dt.with_timezone(&chrono::Local).format("%H:%M").to_string();
+        }
+    }
+    trimmed.to_string()
 }
 
 fn extract_notification_extra(line: &str, marker: &str) -> Option<String> {
@@ -1084,6 +1125,23 @@ pub fn send_key_action(adb_path: &Path, serial: &str, action: KeyAction) -> Resu
     run_adb_text(adb_path, &["-s", serial, "shell", "input", "keyevent", code]).map(|_| ())
 }
 
+fn escape_adb_input_text(trimmed: &str) -> String {
+    // Escape shell metacharacters and encode spaces as %s for Android `input text`
+    let mut escaped = String::with_capacity(trimmed.len() + 16);
+    for ch in trimmed.chars().take(512) {
+        match ch {
+            ' ' => escaped.push_str("%s"),
+            '\\' | '"' | '\'' | '&' | ';' | '(' | ')' | '|' | '<' | '>' | '$' | '`' | '*' | '?' | '[' | ']' | '{' | '}' | '#' | '~' | '!' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            '\n' | '\r' => escaped.push_str("%s"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
 pub fn send_text_input(adb_path: &Path, serial: &str, text: &str) -> Result<(), String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -1092,19 +1150,7 @@ pub fn send_text_input(adb_path: &Path, serial: &str, text: &str) -> Result<(), 
     if !trimmed.is_ascii() {
         return Err("ADB input text 仅支持 ASCII 字符（中文请直接在投屏窗口粘贴）".to_string());
     }
-    // Escape shell metacharacters and encode spaces as %s for Android `input text`
-    let mut escaped = String::with_capacity(trimmed.len() + 16);
-    for ch in trimmed.chars().take(512) {
-        match ch {
-            ' ' => escaped.push_str("%s"),
-            '\\' | '"' | '\'' | '&' | ';' | '(' | ')' | '|' | '<' | '>' | '$' | '`' | '*' | '?' | '[' | ']' | '#' | '~' | '!' => {
-                escaped.push('\\');
-                escaped.push(ch);
-            }
-            '\n' | '\r' => escaped.push_str("%s"),
-            _ => escaped.push(ch),
-        }
-    }
+    let escaped = escape_adb_input_text(trimmed);
     run_adb_text(adb_path, &["-s", serial, "shell", "input", "text", &escaped]).map(|_| ())
 }
 
@@ -1309,5 +1355,24 @@ adb-a237edab-XekPXb\t_adb-tls-connect._tcp\t192.168.1.108:41283
         assert!(is_image_filename("photo.jpg"));
         assert!(is_image_filename("wallpaper.webp"));
         assert!(!is_image_filename("app.apk"));
+    }
+
+    #[test]
+    fn parses_symlinks_and_formats_notification_time_and_escapes_braces() {
+        let ls = "\
+lrwxrwxrwx 1 root root 21 2026-12-02 10:20 sdcard -> /storage/emulated/0
+lrwxrwxrwx 1 root root 30 2026-12-02 10:21 cover_link -> /sdcard/Download/cover.jpg
+";
+        let entries = parse_ls_output(ls, "/");
+        let sdcard = entries.iter().find(|e| e.name == "sdcard").unwrap();
+        let cover = entries.iter().find(|e| e.name == "cover_link").unwrap();
+        assert!(sdcard.is_dir);
+        assert!(!cover.is_dir);
+
+        assert_eq!(format_notification_post_time("1733140000123").len(), 5);
+        assert!(format_notification_post_time("1733140000123").contains(':'));
+        assert_eq!(escape_adb_input_text("a {b} c"), "a%s\\{b\\}%sc");
+        assert!(rename_remote_path(Path::new("adb"), "S1", "/sdcard", "/sdcard/x").is_err());
+        assert!(rename_remote_path(Path::new("adb"), "S1", "/sdcard/a.txt", "/sdcard").is_err());
     }
 }

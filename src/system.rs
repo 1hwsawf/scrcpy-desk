@@ -537,15 +537,18 @@ pub fn show_clickable_windows_notification(
                 .replace('"', "&quot;")
                 .replace('\'', "&apos;")
         };
+        let clean_inline = |s: &str| -> String {
+            s.replace(['\r', '\n'], " ").trim().to_string()
+        };
         let head = if title.is_empty() {
-            app_name.to_string()
+            clean_inline(app_name)
         } else {
-            format!("{} · {}", app_name, title)
+            format!("{} · {}", clean_inline(app_name), clean_inline(title))
         };
         let text_body = if body.is_empty() {
             "点击此通知在虚拟显示器中打开应用".to_string()
         } else {
-            format!("{}（点击打开虚拟屏）", body)
+            format!("{}（点击打开虚拟屏）", clean_inline(body))
         };
 
         let xml = format!(

@@ -309,6 +309,41 @@ pub fn spawn_session_blocking(
     record_path: Option<&Path>,
     event_tx: Sender<ScrcpyEvent>,
 ) -> Result<PreparedSession, String> {
+    spawn_session_blocking_with_lang(
+        scrcpy_path,
+        adb_path,
+        serial,
+        device_name,
+        mode,
+        options,
+        vd_options,
+        camera_options,
+        app_override,
+        start_app_override,
+        has_existing_audio,
+        record_path,
+        event_tx,
+        crate::i18n::Language::Zh,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_session_blocking_with_lang(
+    scrcpy_path: &Path,
+    adb_path: &Path,
+    serial: &str,
+    device_name: &str,
+    mode: LaunchMode,
+    options: &MirrorOptions,
+    vd_options: &VirtualDisplayOptions,
+    camera_options: &CameraOptions,
+    app_override: Option<&PerAppOverride>,
+    start_app_override: Option<(&str, &str)>,
+    has_existing_audio: bool,
+    record_path: Option<&Path>,
+    event_tx: Sender<ScrcpyEvent>,
+    lang: crate::i18n::Language,
+) -> Result<PreparedSession, String> {
     let session_key = if record_path.is_some() {
         format!("{}::record", serial)
     } else {
@@ -330,18 +365,18 @@ pub fn spawn_session_blocking(
     let effective_has_audio = wants_audio && !audio_suppressed;
 
     let label = if record_path.is_some() {
-        "屏幕录制".to_string()
+        crate::i18n::t(lang, "屏幕录制", "Screen Record").to_string()
     } else if let Some((_, app_name)) = start_app_override {
         app_name.to_string()
     } else {
         match mode {
-            LaunchMode::Physical => "主屏".to_string(),
-            LaunchMode::VirtualDisplay => "虚拟屏".to_string(),
-            LaunchMode::Camera => "摄像头".to_string(),
+            LaunchMode::Physical => crate::i18n::t(lang, "主屏", "Physical").to_string(),
+            LaunchMode::VirtualDisplay => crate::i18n::t(lang, "虚拟屏", "Virtual").to_string(),
+            LaunchMode::Camera => crate::i18n::t(lang, "摄像头", "Camera").to_string(),
         }
     };
 
-    let mut args = build_scrcpy_args(
+    let mut args = build_scrcpy_args_with_lang(
         serial,
         device_name,
         mode,
@@ -351,6 +386,7 @@ pub fn spawn_session_blocking(
         app_override,
         start_app_override,
         audio_suppressed,
+        lang,
     );
     if let Some(rec) = record_path {
         if let Some(parent) = rec.parent() {
@@ -1136,6 +1172,33 @@ pub fn build_scrcpy_args(
     start_app_override: Option<(&str, &str)>,
     force_no_audio: bool,
 ) -> Vec<String> {
+    build_scrcpy_args_with_lang(
+        serial,
+        device_name,
+        mode,
+        options,
+        vd,
+        camera,
+        app_override,
+        start_app_override,
+        force_no_audio,
+        crate::i18n::Language::Zh,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_scrcpy_args_with_lang(
+    serial: &str,
+    device_name: &str,
+    mode: LaunchMode,
+    options: &MirrorOptions,
+    vd: &VirtualDisplayOptions,
+    camera: &CameraOptions,
+    app_override: Option<&PerAppOverride>,
+    start_app_override: Option<(&str, &str)>,
+    force_no_audio: bool,
+    lang: crate::i18n::Language,
+) -> Vec<String> {
     let mut args = Vec::new();
 
     if !serial.is_empty() {
@@ -1196,13 +1259,18 @@ pub fn build_scrcpy_args(
         if options.disable_screensaver || options.prevent_pc_sleep {
             args.push("--disable-screensaver".to_string());
         }
-        if !device_name.is_empty() {
+        if !device_name.is_empty() || !options.custom_window_title.trim().is_empty() {
             args.push("--window-title".to_string());
-            args.push(format!(
-                "{} [{}]",
-                device_name,
-                camera.facing_label_i18n(crate::i18n::Language::Zh)
-            ));
+            let title = if !options.custom_window_title.trim().is_empty() {
+                options.custom_window_title.trim().to_string()
+            } else {
+                format!(
+                    "{} [{}]",
+                    device_name,
+                    camera.facing_label_i18n(lang)
+                )
+            };
+            args.push(title);
         }
         return args;
     }
@@ -1367,7 +1435,11 @@ pub fn build_scrcpy_args(
         options.custom_window_title.trim().to_string()
     } else if !device_name.is_empty() {
         if mode == LaunchMode::VirtualDisplay {
-            format!("{} [虚拟显示器]", device_name)
+            format!(
+                "{} [{}]",
+                device_name,
+                crate::i18n::t(lang, "虚拟显示器", "Virtual Display")
+            )
         } else {
             format!("{} - Scrcpy Desk", device_name)
         }
@@ -1529,5 +1601,44 @@ List of apps:
         );
         assert!(clamped_lo.contains(&"--video-buffer=100".to_string()));
         assert!(clamped_lo.contains(&"--audio-buffer=100".to_string()));
+    }
+
+    #[test]
+    fn camera_custom_title_and_english_vd_title_work() {
+        let mut opts = MirrorOptions::default();
+        opts.custom_window_title = "My Studio Cam".to_string();
+        let vd = VirtualDisplayOptions::default();
+        let cam = CameraOptions::default();
+
+        let cam_args = build_scrcpy_args_with_lang(
+            "DEV1",
+            "Pixel",
+            LaunchMode::Camera,
+            &opts,
+            &vd,
+            &cam,
+            None,
+            None,
+            false,
+            crate::i18n::Language::En,
+        );
+        let idx = cam_args.iter().position(|a| a == "--window-title").unwrap();
+        assert_eq!(cam_args[idx + 1], "My Studio Cam");
+
+        opts.custom_window_title.clear();
+        let vd_args = build_scrcpy_args_with_lang(
+            "DEV1",
+            "Pixel",
+            LaunchMode::VirtualDisplay,
+            &opts,
+            &vd,
+            &cam,
+            None,
+            None,
+            false,
+            crate::i18n::Language::En,
+        );
+        let vd_idx = vd_args.iter().position(|a| a == "--window-title").unwrap();
+        assert_eq!(vd_args[vd_idx + 1], "Pixel [Virtual Display]");
     }
 }

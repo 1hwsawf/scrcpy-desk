@@ -86,19 +86,18 @@ jobs:
           draft: false
           prerelease: false
           body: |
-            ## Scrcpy Desk ${{ env.RELEASE_TAG }} — 0.0.4 基线全面整合版（纯 Rust `build_ui` 工具链 + 200+ 安全稳定性审计与桌面级交互升级）
+            ## Scrcpy Desk ${{ env.RELEASE_TAG }} — iOS 26 液态玻璃 56 项 1:1 对齐 & 56 项全栈工程优化版
 
             基于 **Rust 后端** + **Windows 原生 Edge WebView2 (`tao` + `wry`)** 驱动 1:1 iOS 26 Liquid Glass 悬浮钛金属手机界面，内置精简版 `scrcpy v5.0.1` + `adb`，单文件 EXE 开箱即用。
 
             ### ${{ env.RELEASE_TAG }} 核心亮点
-            - **纯 Rust UI 组装工具 (`tools/build_ui`)**：通过 `erkamyaman/rust-anything` 将前端组装流水线彻底重写为纯 Rust Cargo Workspace 成员，零 Python 依赖，内置离线 Tailwind CSS v3 编译与 `node --check` 语法校验。
-            - **100+ 项底层安全与稳定性加固**：
-              - `adb.rs` 严禁删除/重命名手机根目录并全量补齐 `--` 参数终止符；`config.rs` 升级为 `.json.tmp` 原子保存；`backend.rs` 强化单应用参数后端钳制与错误反馈。
-              - 前端修复预览帧异步竞态、多选目录残留、非 HTTPS 剪贴板复制失败与高频 Toast 刷屏，新增全局非致命异常兜底。
-            - **115+ 项 1:1 液态玻璃与桌面生产力升级**：
-              - 精准回归 `405×864` 悬浮钛金属手机壳，顶部新增「窗口置顶 📌」与「外壳缩放 75%–115%」控制，状态栏集成红色 `REC` 录屏胶囊与 Dock 运行态绿点。
-              - 全套桌面快捷键（`Ctrl+K` Spotlight、`Ctrl+1..4` 直达 Dock、`Ctrl+Shift+S` 截屏、`Ctrl+/` 快捷键速查、`F5` 局部刷新与分层 `Esc` 关闭）。
-              - 投屏控制台新增 **Push Text 文本直输**、**12 键遥控器** 与 **3 档画质策略卡片**；虚拟屏支持应用热刷新与 **6 预设专属画幅弹窗**；文件管理器新增 5 类快速过滤胶囊与扩展徽标；负一屏集成 **5 键快捷遥控条**；灵动岛支持多会话前置胶囊与文件传输进度实时感知。
+            - **56 项对照 `ios.html` 1:1 视觉与物理交互对齐**：
+              - 新增 **Clear Glass（透明玻璃图标）** 模式及持久化配置、`ios26-nav-pill` / `ios26-seg-track` / `ios26-floating-tabbar` 液态胶囊与 `.lg-glass` 指针实时反光追踪，对齐顶部拖拽区、`REC` 状态栏胶囊与灵动岛 `sd-di-live` 实时光晕。
+              - 升级 4 子步 RK4 物理弹簧引擎，完善 Spotlight / 控制中心 / 通知中心 / 关闭弹窗四层互斥与统一 `Esc` 栈；主屏/Dock 同步 Android 真实未读角标；App Switcher 显示真实虚拟屏缩略卡并支持长按移除；控制中心媒体键与通知中心相机快捷直连真机硬件。
+              - 锁屏 Today Peek 与负一屏电池/设备卡片全面接入真实设备统计与多语言动态渲染。
+            - **56 项全栈安全与稳定性优化**（详见仓库 `AUDIT_v0.3.4_DIFFS_AND_OPTIMIZATIONS.md`）：
+              - **Rust 后端**：加固 `rename_remote_path` 与 `escape_adb_input_text`、符号链接媒体/文档识别与通知 `HH:MM` 本地时间格式；修复 mDNS 扫码配对并发竞态、`SendText` 乐观成功提示、物理音频非阻塞重启调度与 `capture_dir` 路径解析一致性；增强多语言窗口标题、托盘拉起 `PATH`、PowerShell Toast 注入防护及多屏最小化坐标保护。
+              - **前端交互**：消除预览图断连残留与冗余重绘；修复文件管理器 `DOC` 正则死分支、深层目录左滑返回、网格视图多选与右键菜单、面包屑右滚、`Ctrl+A` 可见项限定及剪贴板安全降级。
 
             ### 快速使用
             直接下载下方 `ScrcpyDesk-${{ env.RELEASE_TAG }}-win64.exe` 双击运行即可（Windows 10/11 已内置 WebView2 运行时）。

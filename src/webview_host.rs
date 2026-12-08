@@ -42,15 +42,16 @@ pub fn run_webview_app(icon_rgba: Vec<u8>, icon_size: u32) -> Result<(), String>
     let media_cache = backend.media_cache();
 
     let win_icon = TaoIcon::from_rgba(icon_rgba.clone(), icon_size, icon_size).ok();
+    let pos_valid = |x: i32, y: i32| (-4000..=10000).contains(&x) && (-4000..=10000).contains(&y);
     let (init_w, init_h, init_pos) = match backend.config.window_bounds {
         Some([x, y, w, h])
             if (320..=1600).contains(&w)
                 && (640..=1400).contains(&h)
                 && !(w == 393 && h == 852) =>
         {
-            (w as f64, h as f64, Some((x, y)))
+            (w as f64, h as f64, pos_valid(x, y).then_some((x, y)))
         }
-        Some([x, y, _, _]) => (428.0_f64, 888.0_f64, Some((x, y))),
+        Some([x, y, _, _]) => (428.0_f64, 888.0_f64, pos_valid(x, y).then_some((x, y))),
         _ => (428.0_f64, 888.0_f64, None),
     };
     let mut wb = WindowBuilder::new()
@@ -261,13 +262,15 @@ pub fn run_webview_app(icon_rgba: Vec<u8>, icon_size: u32) -> Result<(), String>
         if let Some(t) = bounds_dirty_at {
             if t.elapsed() >= Duration::from_millis(600) {
                 bounds_dirty_at = None;
-                if !window.is_minimized() {
+                if backend.window_visible && !window.is_minimized() {
                     if let Ok(pos) = window.outer_position() {
                         let scale = window.scale_factor().max(1.0);
                         let sz = window.inner_size().to_logical::<f64>(scale);
                         let w = sz.width.round() as i32;
                         let h = sz.height.round() as i32;
-                        if (320..=1600).contains(&w) && (640..=1400).contains(&h) {
+                        let pos_sane = (-4000..=10000).contains(&pos.x)
+                            && (-4000..=10000).contains(&pos.y);
+                        if pos_sane && (320..=1600).contains(&w) && (640..=1400).contains(&h) {
                             backend.config.window_bounds = Some([pos.x, pos.y, w, h]);
                             let _ = backend.config.save();
                         }
@@ -286,8 +289,11 @@ pub fn run_webview_app(icon_rgba: Vec<u8>, icon_size: u32) -> Result<(), String>
                 let mut combined = String::new();
                 for msg in pushes {
                     if let Ok(json) = serde_json::to_string(&msg) {
+                        let safe_json = json
+                            .replace('\u{2028}', "\\u2028")
+                            .replace('\u{2029}', "\\u2029");
                         combined.push_str("window.__scrcpyReceive && window.__scrcpyReceive(");
-                        combined.push_str(&json);
+                        combined.push_str(&safe_json);
                         combined.push_str(");\n");
                     }
                 }
