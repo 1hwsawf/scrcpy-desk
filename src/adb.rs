@@ -7,7 +7,7 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum DeviceState {
     Online,
     Unauthorized,
@@ -26,7 +26,7 @@ impl DeviceState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum ConnectionKind {
     Usb,
     Wifi,
@@ -41,7 +41,7 @@ impl ConnectionKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct DeviceInfo {
     pub serial: String,
     pub state: DeviceState,
@@ -74,7 +74,7 @@ impl DeviceInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RemoteFileEntry {
     pub name: String,
     pub full_path: String,
@@ -83,7 +83,7 @@ pub struct RemoteFileEntry {
     pub modified: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PhoneNotification {
     pub key: String,
     pub package: String,
@@ -100,6 +100,10 @@ pub enum KeyAction {
     Power,
     Home,
     Back,
+    Recents,
+    VolumeUp,
+    VolumeDown,
+    Rotate,
 }
 
 pub fn make_silent_command(program: &Path) -> Command {
@@ -406,7 +410,7 @@ pub fn normalize_address(raw: &str) -> Result<String, String> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct MdnsService {
     pub instance: String,
     pub service_type: String,
@@ -998,12 +1002,38 @@ fn extract_notification_extra(line: &str, marker: &str) -> Option<String> {
 }
 
 pub fn send_key_action(adb_path: &Path, serial: &str, action: KeyAction) -> Result<(), String> {
+    if action == KeyAction::Rotate {
+        let cur = run_adb_text(
+            adb_path,
+            &["-s", serial, "shell", "settings", "get", "system", "user_rotation"],
+        )
+        .unwrap_or_default();
+        let next = match cur.trim() {
+            "0" => "1",
+            "1" => "2",
+            "2" => "3",
+            _ => "0",
+        };
+        let _ = run_adb_text(
+            adb_path,
+            &["-s", serial, "shell", "settings", "put", "system", "accelerometer_rotation", "0"],
+        );
+        return run_adb_text(
+            adb_path,
+            &["-s", serial, "shell", "settings", "put", "system", "user_rotation", next],
+        )
+        .map(|_| ());
+    }
     let code = match action {
         KeyAction::WakeUp => "224",
         KeyAction::Sleep => "223",
         KeyAction::Power => "26",
         KeyAction::Home => "3",
         KeyAction::Back => "4",
+        KeyAction::Recents => "187",
+        KeyAction::VolumeUp => "24",
+        KeyAction::VolumeDown => "25",
+        KeyAction::Rotate => unreachable!(),
     };
     run_adb_text(adb_path, &["-s", serial, "shell", "input", "keyevent", code]).map(|_| ())
 }

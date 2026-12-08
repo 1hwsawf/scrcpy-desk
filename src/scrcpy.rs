@@ -14,7 +14,7 @@ use crate::config::{
 use crate::paths;
 use crate::system;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AndroidAppInfo {
     pub name: String,
     pub package: String,

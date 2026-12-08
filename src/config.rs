@@ -308,6 +308,8 @@ pub struct WirelessHistoryEntry {
 pub struct AppConfig {
     pub language: Language,
     pub theme: ThemeMode,
+    pub wallpaper: String,
+    pub reduce_transparency: bool,
     pub launch_mode: LaunchMode,
     pub close_action: CloseAction,
     pub mirror: MirrorOptions,
@@ -336,6 +338,8 @@ impl Default for AppConfig {
         Self {
             language: Language::Zh,
             theme: ThemeMode::Light,
+            wallpaper: "wp-aurora".to_string(),
+            reduce_transparency: false,
             launch_mode: LaunchMode::VirtualDisplay,
             close_action: CloseAction::Ask,
             mirror: MirrorOptions::default(),
