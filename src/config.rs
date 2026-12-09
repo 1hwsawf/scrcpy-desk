@@ -303,6 +303,33 @@ pub struct WirelessHistoryEntry {
     pub last_connected: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IconAppearance {
+    Default,
+    Dark,
+    Tinted,
+    Clear,
+}
+
+impl Default for IconAppearance {
+    fn default() -> Self {
+        Self::Default
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LockClockStyle {
+    Rounded,
+    Thin,
+    Serif,
+}
+
+impl Default for LockClockStyle {
+    fn default() -> Self {
+        Self::Rounded
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -314,6 +341,7 @@ pub struct AppConfig {
     pub virtual_display: VirtualDisplayOptions,
     pub camera: CameraOptions,
     pub fm_grid_view: bool,
+    pub fm_show_hidden: bool,
     pub auto_wifi_on_usb: bool,
     pub custom_scrcpy_path: String,
     pub custom_adb_path: String,
@@ -321,6 +349,19 @@ pub struct AppConfig {
     pub push_target_dir: String,
     pub live_preview_enabled: bool,
     pub notifications_enabled: bool,
+    /// iOS 26 Liquid Glass UI & Appearance options
+    pub wallpaper: String,
+    pub icon_appearance: IconAppearance,
+    pub clear_icons: bool,
+    pub reduce_transparency: bool,
+    pub dynamic_island_enabled: bool,
+    pub night_shift_enabled: bool,
+    pub true_tone_enabled: bool,
+    pub screen_brightness: u8,
+    pub media_volume: u8,
+    pub lock_clock_style: LockClockStyle,
+    /// Persisted window geometry `[width, height, x, y]` (when valid and visible).
+    pub window_bounds: Option<[f32; 4]>,
     pub device_aliases: BTreeMap<String, String>,
     pub wireless_history: Vec<WirelessHistoryEntry>,
     /// Per-app custom resolution/DPI/bitrate/audio overrides.
@@ -342,6 +383,7 @@ impl Default for AppConfig {
             virtual_display: VirtualDisplayOptions::default(),
             camera: CameraOptions::default(),
             fm_grid_view: false,
+            fm_show_hidden: false,
             auto_wifi_on_usb: true,
             custom_scrcpy_path: String::new(),
             custom_adb_path: String::new(),
@@ -349,6 +391,17 @@ impl Default for AppConfig {
             push_target_dir: "/sdcard/Download".to_string(),
             live_preview_enabled: true,
             notifications_enabled: true,
+            wallpaper: "wp-aurora".to_string(),
+            icon_appearance: IconAppearance::Default,
+            clear_icons: false,
+            reduce_transparency: false,
+            dynamic_island_enabled: true,
+            night_shift_enabled: false,
+            true_tone_enabled: true,
+            screen_brightness: 100,
+            media_volume: 75,
+            lock_clock_style: LockClockStyle::Rounded,
+            window_bounds: None,
             device_aliases: BTreeMap::new(),
             wireless_history: Vec::new(),
             app_overrides: BTreeMap::new(),
@@ -399,7 +452,15 @@ impl AppConfig {
 
     pub fn load_from(path: &PathBuf) -> Self {
         let mut cfg: Self = match std::fs::read_to_string(path) {
-            Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
+            Ok(content) => match serde_json::from_str(&content) {
+                Ok(parsed) => parsed,
+                Err(_) => {
+                    // Back up corrupted config instead of silently discarding user data
+                    let bak = path.with_extension("json.bak");
+                    let _ = std::fs::write(&bak, content);
+                    Self::default()
+                }
+            },
             Err(_) => Self::default(),
         };
         if (cfg.virtual_display.default_width == 460
@@ -414,6 +475,32 @@ impl AppConfig {
             cfg.virtual_display.default_dpi = 420;
         }
         cfg.mirror.network_buffer_ms = cfg.mirror.network_buffer_ms.clamp(100, 1000);
+        cfg.mirror.video_bit_rate_mbps = cfg.mirror.video_bit_rate_mbps.clamp(1, 100);
+        cfg.mirror.audio_bit_rate_kbps = cfg.mirror.audio_bit_rate_kbps.clamp(32, 512);
+        cfg.virtual_display.default_width = cfg.virtual_display.default_width.clamp(240, 4096);
+        cfg.virtual_display.default_height = cfg.virtual_display.default_height.clamp(240, 4096);
+        cfg.virtual_display.default_dpi = cfg.virtual_display.default_dpi.clamp(80, 640);
+        cfg.screen_brightness = cfg.screen_brightness.clamp(20, 100);
+        cfg.media_volume = cfg.media_volume.min(100);
+        if !matches!(
+            cfg.wallpaper.as_str(),
+            "wp-aurora" | "wp-ocean" | "wp-sunset" | "wp-night"
+        ) {
+            cfg.wallpaper = "wp-aurora".to_string();
+        }
+        // Keep legacy `clear_icons` flag synchronized with `icon_appearance`
+        if cfg.clear_icons && cfg.icon_appearance == IconAppearance::Default {
+            cfg.icon_appearance = IconAppearance::Clear;
+        } else if cfg.icon_appearance == IconAppearance::Clear {
+            cfg.clear_icons = true;
+        }
+        for ov in cfg.app_overrides.values_mut() {
+            ov.width = ov.width.clamp(240, 4096);
+            ov.height = ov.height.clamp(240, 4096);
+            ov.dpi = ov.dpi.clamp(80, 640);
+            ov.video_bit_rate_mbps = ov.video_bit_rate_mbps.clamp(1, 100);
+            ov.max_fps = ov.max_fps.min(360);
+        }
         cfg
     }
 
@@ -431,7 +518,14 @@ impl AppConfig {
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("序列化配置失败: {}", e))?;
-        std::fs::write(path, json).map_err(|e| format!("写入配置失败: {}", e))
+        let tmp_path = path.with_extension("json.tmp");
+        std::fs::write(&tmp_path, &json).map_err(|e| format!("写入临时配置失败: {}", e))?;
+        if let Err(_rename_err) = std::fs::rename(&tmp_path, path) {
+            // Fallback for cross-filesystem or locked file edge cases on Windows
+            std::fs::write(path, &json).map_err(|e| format!("写入配置失败: {}", e))?;
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+        Ok(())
     }
 
     pub fn record_wireless_history(&mut self, address: &str, label: &str) {
@@ -587,5 +681,65 @@ mod tests {
         cfg.record_search_term("微信");
         assert_eq!(cfg.recent_apps[0].package, "tv.danmaku.bili");
         assert_eq!(cfg.search_history[0], "微信");
+    }
+
+    #[test]
+    fn ios26_defaults_and_clamping_work() {
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.wallpaper, "wp-aurora");
+        assert_eq!(cfg.icon_appearance, IconAppearance::Default);
+        assert!(cfg.dynamic_island_enabled);
+        assert_eq!(cfg.screen_brightness, 100);
+        assert_eq!(cfg.media_volume, 75);
+        assert_eq!(cfg.lock_clock_style, LockClockStyle::Rounded);
+
+        let tmp = std::env::temp_dir().join("scrcpy_desk_test_clamp_v022.json");
+        let raw = r#"{
+            "wallpaper": "invalid-wp",
+            "clear_icons": true,
+            "screen_brightness": 3,
+            "media_volume": 250,
+            "app_overrides": {
+                "com.demo.app": {
+                    "width": 100,
+                    "height": 9000,
+                    "dpi": 40,
+                    "video_bit_rate_mbps": 999,
+                    "max_fps": 500
+                }
+            }
+        }"#;
+        std::fs::write(&tmp, raw).unwrap();
+        let loaded = AppConfig::load_from(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+
+        assert_eq!(loaded.wallpaper, "wp-aurora");
+        assert_eq!(loaded.icon_appearance, IconAppearance::Clear);
+        assert!(loaded.clear_icons);
+        assert_eq!(loaded.screen_brightness, 20);
+        assert_eq!(loaded.media_volume, 100);
+        let ov = &loaded.app_overrides["com.demo.app"];
+        assert_eq!(ov.width, 240);
+        assert_eq!(ov.height, 4096);
+        assert_eq!(ov.dpi, 80);
+        assert_eq!(ov.video_bit_rate_mbps, 100);
+        assert_eq!(ov.max_fps, 360);
+    }
+
+    #[test]
+    fn corrupt_config_creates_backup_and_falls_back() {
+        let tmp = std::env::temp_dir().join("scrcpy_desk_test_corrupt_v022.json");
+        let bak = tmp.with_extension("json.bak");
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&bak);
+        std::fs::write(&tmp, "{not valid json!!!").unwrap();
+
+        let loaded = AppConfig::load_from(&tmp);
+        assert_eq!(loaded.wallpaper, "wp-aurora");
+        assert!(bak.is_file());
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "{not valid json!!!");
+
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&bak);
     }
 }

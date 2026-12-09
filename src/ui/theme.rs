@@ -68,106 +68,144 @@ impl Palette {
         }
     }
 
-    /// Modern iOS/macOS Frosted Cool-Slate & Tech Blue Light Palette (#F4F6F9 canvas, #FFFFFF frosted glass, #2563EB primary)
+    /// iOS 26 Light Palette matching `ios.html` (`--app-bg: #F2F2F7`, `--app-card: #FFFFFF`, `--accent: #007AFF`)
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            canvas: Color32::from_rgb(0xF4, 0xF6, 0xF9),           // Crisp cool gray-white canvas
-            header: Color32::from_rgb(0xFF, 0xFF, 0xFF),           // Translucent frosted top bar base
-            surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),          // Crisp elevated glass surface
-            surface_subtle: Color32::from_rgb(0xEE, 0xF2, 0xF6),   // Cool slate recessed container
-            surface_elevated: Color32::from_rgb(0xE2, 0xE8, 0xF0), // Cool slate hairline/divider
-            surface_hover: Color32::from_rgb(0xE6, 0xEC, 0xF4),    // Clean slate hover tint
-            input_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            canvas: Color32::from_rgb(0xF2, 0xF2, 0xF7),           // --app-bg #F2F2F7
+            header: Color32::from_rgba_unmultiplied(246, 246, 250, 236), // Frosted translucent header
+            surface: Color32::from_rgb(0xFF, 0xFF, 0xFF),          // --app-card #FFFFFF
+            surface_subtle: Color32::from_rgb(0xE5, 0xE5, 0xEA),   // iOS secondary fill
+            surface_elevated: Color32::from_rgb(0xEF, 0xEF, 0xF4), // iOS elevated grouped fill
+            surface_hover: Color32::from_rgb(0xDF, 0xE0, 0xE7),    // Subtle tap/hover feedback
+            input_bg: Color32::from_rgb(0xE5, 0xE5, 0xEA),         // iOS search pill fill
 
-            border: Color32::from_rgb(0xDC, 0xE3, 0xEE),           // Crisp hairline border
-            border_strong: Color32::from_rgb(0x94, 0xA3, 0xB8),    // Slate 400 outline
+            border: Color32::from_rgba_unmultiplied(60, 60, 67, 36),        // --app-sep rgba(60,60,67,0.14)
+            border_strong: Color32::from_rgba_unmultiplied(60, 60, 67, 74), // 0.29 separator
 
-            text_primary: Color32::from_rgb(0x0F, 0x17, 0x2A),     // Deep Charcoal Slate 900
-            text_secondary: Color32::from_rgb(0x47, 0x55, 0x69),   // Slate 600
-            text_muted: Color32::from_rgb(0x64, 0x74, 0x8B),       // Slate 500
+            text_primary: Color32::from_rgb(0x00, 0x00, 0x00),     // --app-text #000000
+            text_secondary: Color32::from_rgb(0x3C, 0x3C, 0x43),   // iOS secondary label
+            text_muted: Color32::from_rgb(0x8E, 0x8E, 0x93),       // --app-subtext #8E8E93
 
-            accent: Color32::from_rgb(0x25, 0x63, 0xEB),           // Clean Tech Blue 600
-            accent_hover: Color32::from_rgb(0x1D, 0x4E, 0xD8),     // Tech Blue 700
+            accent: Color32::from_rgb(0x00, 0x7A, 0xFF),           // iOS System Blue #007AFF
+            accent_hover: Color32::from_rgb(0x00, 0x62, 0xCC),
             accent_btn_ink: Color32::WHITE,
-            accent_soft: Color32::from_rgba_unmultiplied(37, 99, 235, 28), // Soft translucent tech-blue tint
-            accent_border: Color32::from_rgb(0x93, 0xC5, 0xFD),    // Blue 300 highlight stroke
-            accent_text: Color32::from_rgb(0x1D, 0x4E, 0xD8),      // High-contrast Blue 700 text
-            tertiary_soft: Color32::from_rgb(0xE0, 0xF2, 0xFE),    // Sky 100
-            tertiary_text: Color32::from_rgb(0x03, 0x69, 0xA1),    // Sky 700
+            accent_soft: Color32::from_rgba_unmultiplied(0, 122, 255, 34),
+            accent_border: Color32::from_rgba_unmultiplied(0, 122, 255, 110),
+            accent_text: Color32::from_rgb(0x00, 0x7A, 0xFF),
+            tertiary_soft: Color32::from_rgba_unmultiplied(94, 92, 230, 32),  // iOS Indigo soft
+            tertiary_text: Color32::from_rgb(0x5E, 0x5C, 0xE6),               // iOS Indigo #5E5CE6
 
-            success: Color32::from_rgb(0x16, 0xA3, 0x4A),
-            success_soft: Color32::from_rgb(0xDC, 0xFC, 0xE7),
-            warning: Color32::from_rgb(0xB4, 0x53, 0x09),
-            warning_soft: Color32::from_rgb(0xFE, 0xF3, 0xC7),
-            danger: Color32::from_rgb(0xDC, 0x26, 0x26),           // High-contrast Red 600
-            danger_hover: Color32::from_rgb(0xB9, 0x1C, 0x1C),     // Red 700
-            danger_soft: Color32::from_rgba_unmultiplied(239, 68, 68, 31), // Refined coral-red frost rgba(239,68,68,0.12)
+            success: Color32::from_rgb(0x34, 0xC7, 0x59),                     // iOS Green #34C759
+            success_soft: Color32::from_rgba_unmultiplied(52, 199, 89, 36),
+            warning: Color32::from_rgb(0xFF, 0x9F, 0x0A),                     // iOS Orange #FF9F0A
+            warning_soft: Color32::from_rgba_unmultiplied(255, 159, 10, 36),
+            danger: Color32::from_rgb(0xFF, 0x3B, 0x30),                      // iOS Red #FF3B30
+            danger_hover: Color32::from_rgb(0xD9, 0x2B, 0x20),
+            danger_soft: Color32::from_rgba_unmultiplied(255, 59, 48, 34),
 
             card_shadow: Shadow {
                 offset: [0, 8],
                 blur: 24,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(15, 23, 42, 16), // 0 8px 24px rgba(15,23,42,0.06)
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 18),
             },
             toast_shadow: Shadow {
-                offset: [0, 10],
-                blur: 28,
+                offset: [0, 12],
+                blur: 32,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(15, 23, 42, 26),
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 32),
             },
         }
     }
 
-    /// Google Pixel Dark Material You Scheme (authentic tonal dark surfaces + pastel blue primary)
+    /// iOS 26 Dark Palette matching `ios.html` `body.dark-mode` (`--app-bg: #000000`, `--app-card: #1C1C1E`, `#0A84FF`)
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            canvas: Color32::from_rgb(0x11, 0x13, 0x18),           // surface
-            header: Color32::from_rgb(0x1C, 0x1F, 0x26),           // surfaceContainerLow
-            surface: Color32::from_rgb(0x1C, 0x1F, 0x26),          // surfaceContainerLow
-            surface_subtle: Color32::from_rgb(0x23, 0x27, 0x30),   // surfaceContainer
-            surface_elevated: Color32::from_rgb(0x2B, 0x30, 0x3A), // surfaceContainerHigh
-            surface_hover: Color32::from_rgb(0x34, 0x39, 0x45),    // surfaceContainerHighest
-            input_bg: Color32::from_rgb(0x23, 0x27, 0x30),
+            canvas: Color32::from_rgb(0x00, 0x00, 0x00),           // --app-bg #000000
+            header: Color32::from_rgba_unmultiplied(28, 28, 30, 236),
+            surface: Color32::from_rgb(0x1C, 0x1C, 0x1E),          // --app-card #1C1C1E
+            surface_subtle: Color32::from_rgb(0x2C, 0x2C, 0x2E),   // iOS dark secondary fill
+            surface_elevated: Color32::from_rgb(0x3A, 0x3A, 0x3C), // iOS dark tertiary fill
+            surface_hover: Color32::from_rgb(0x3A, 0x3A, 0x3C),
+            input_bg: Color32::from_rgb(0x2C, 0x2C, 0x2E),
 
-            border: Color32::from_rgb(0x3E, 0x43, 0x4E),           // outlineVariant
-            border_strong: Color32::from_rgb(0x8E, 0x90, 0x99),    // outline
+            border: Color32::from_rgba_unmultiplied(84, 84, 88, 140),        // rgba(84,84,88,0.55)
+            border_strong: Color32::from_rgba_unmultiplied(142, 142, 147, 130),
 
-            text_primary: Color32::from_rgb(0xE3, 0xE2, 0xE9),     // onSurface
-            text_secondary: Color32::from_rgb(0xC4, 0xC6, 0xD0),   // onSurfaceVariant
-            text_muted: Color32::from_rgb(0x8E, 0x90, 0x99),       // outline
+            text_primary: Color32::from_rgb(0xFF, 0xFF, 0xFF),     // #FFFFFF
+            text_secondary: Color32::from_rgba_unmultiplied(235, 235, 245, 210),
+            text_muted: Color32::from_rgb(0x8E, 0x8E, 0x93),       // #8E8E93
 
-            accent: Color32::from_rgb(0xA8, 0xC7, 0xFA),           // Google Pixel Dark primary
-            accent_hover: Color32::from_rgb(0xC2, 0xD8, 0xFC),
-            accent_btn_ink: Color32::from_rgb(0x06, 0x2E, 0x6F),   // onPrimary
-            accent_soft: Color32::from_rgb(0x25, 0x3A, 0x5E),      // primaryContainer
-            accent_border: Color32::from_rgb(0x5B, 0x78, 0xC7),
-            accent_text: Color32::from_rgb(0xD3, 0xE3, 0xFD),      // onPrimaryContainer
-            tertiary_soft: Color32::from_rgb(0x4F, 0x37, 0x5B),    // tertiaryContainer
-            tertiary_text: Color32::from_rgb(0xF0, 0xD7, 0xFF),    // onTertiaryContainer
+            accent: Color32::from_rgb(0x0A, 0x84, 0xFF),           // iOS Dark System Blue #0A84FF
+            accent_hover: Color32::from_rgb(0x38, 0x9B, 0xFF),
+            accent_btn_ink: Color32::WHITE,
+            accent_soft: Color32::from_rgba_unmultiplied(10, 132, 255, 50),
+            accent_border: Color32::from_rgba_unmultiplied(10, 132, 255, 130),
+            accent_text: Color32::from_rgb(0x40, 0x9C, 0xFF),
+            tertiary_soft: Color32::from_rgba_unmultiplied(94, 92, 230, 52),
+            tertiary_text: Color32::from_rgb(0x7D, 0x7A, 0xFF),
 
-            success: Color32::from_rgb(0x6D, 0xD5, 0x8C),
-            success_soft: Color32::from_rgb(0x14, 0x36, 0x21),
-            warning: Color32::from_rgb(0xFF, 0xB7, 0x4D),
-            warning_soft: Color32::from_rgb(0x46, 0x2C, 0x04),
-            danger: Color32::from_rgb(0xFF, 0xB4, 0xAB),           // error
-            danger_hover: Color32::from_rgb(0xFF, 0xDA, 0xD6),
-            danger_soft: Color32::from_rgb(0x93, 0x00, 0x0A),      // errorContainer
+            success: Color32::from_rgb(0x30, 0xD1, 0x58),          // iOS Dark Green #30D158
+            success_soft: Color32::from_rgba_unmultiplied(48, 209, 88, 46),
+            warning: Color32::from_rgb(0xFF, 0x9F, 0x0A),          // iOS Orange #FF9F0A
+            warning_soft: Color32::from_rgba_unmultiplied(255, 159, 10, 48),
+            danger: Color32::from_rgb(0xFF, 0x45, 0x3A),           // iOS Dark Red #FF453A
+            danger_hover: Color32::from_rgb(0xFF, 0x69, 0x61),
+            danger_soft: Color32::from_rgba_unmultiplied(255, 69, 58, 48),
 
             card_shadow: Shadow::NONE,
             toast_shadow: Shadow {
-                offset: [0, 8],
-                blur: 24,
+                offset: [0, 12],
+                blur: 32,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 140),
             },
         }
+    }
+
+    pub fn menu_bg(&self) -> Color32 {
+        if self.is_dark {
+            Color32::from_rgba_unmultiplied(36, 36, 40, 236) // rgba(36,36,40,0.92)
+        } else {
+            Color32::from_rgba_unmultiplied(246, 246, 250, 238) // rgba(246,246,250,0.93)
+        }
+    }
+
+    pub fn menu_group_sep(&self) -> Color32 {
+        if self.is_dark {
+            Color32::from_rgba_unmultiplied(0, 0, 0, 96)
+        } else {
+            Color32::from_rgba_unmultiplied(60, 60, 67, 26)
+        }
+    }
+
+    pub fn ios_indigo(&self) -> Color32 {
+        Color32::from_rgb(0x5E, 0x5C, 0xE6)
+    }
+
+    pub fn ios_purple(&self) -> Color32 {
+        Color32::from_rgb(0xAF, 0x52, 0xDE)
+    }
+
+    #[allow(dead_code)]
+    pub fn ios_yellow(&self) -> Color32 {
+        Color32::from_rgb(0xFF, 0xCC, 0x00)
     }
 }
 
 pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
     let p = Palette::for_mode(mode);
+
+    let cache_id = egui::Id::new("ios26_applied_theme_mode");
+    let already_applied = ctx
+        .data(|d| d.get_temp::<ThemeMode>(cache_id))
+        .map(|prev| prev == mode)
+        .unwrap_or(false);
+    if already_applied {
+        return p;
+    }
 
     let mut visuals = if p.is_dark {
         Visuals::dark()
@@ -177,12 +215,12 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
 
     visuals.override_text_color = Some(p.text_primary);
     visuals.panel_fill = p.canvas;
-    visuals.window_fill = p.surface_elevated;
+    visuals.window_fill = p.surface;
     visuals.faint_bg_color = p.surface_subtle;
     visuals.extreme_bg_color = p.input_bg;
     visuals.code_bg_color = p.surface_subtle;
-    visuals.window_corner_radius = CornerRadius::same(28);
-    visuals.window_stroke = Stroke::NONE;
+    visuals.window_corner_radius = CornerRadius::same(22);
+    visuals.window_stroke = Stroke::new(0.8_f32, p.border);
     visuals.window_shadow = p.toast_shadow;
     visuals.popup_shadow = p.toast_shadow;
     visuals.selection.bg_fill = p.accent_soft;
@@ -190,13 +228,13 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
 
     visuals.widgets.noninteractive.bg_fill = p.surface;
     visuals.widgets.noninteractive.weak_bg_fill = p.surface_subtle;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(0.8_f32, p.border);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text_secondary);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(14);
 
     visuals.widgets.inactive.bg_fill = p.surface_subtle;
     visuals.widgets.inactive.weak_bg_fill = p.surface_subtle;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(0.8_f32, p.border);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(14);
 
@@ -224,11 +262,12 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
     style.spacing.item_spacing = egui::vec2(10.0, 10.0);
     style.spacing.button_padding = egui::vec2(12.0, 7.0);
     style.spacing.text_edit_width = 240.0;
-    style.spacing.scroll.bar_width = 6.0;
+    style.spacing.scroll.bar_width = 5.0;
     style.spacing.scroll.handle_min_length = 28.0;
-    style.interaction.tooltip_delay = 0.3;
+    style.interaction.tooltip_delay = 0.28;
     ctx.set_style(style);
 
+    ctx.data_mut(|d| d.insert_temp(cache_id, mode));
     p
 }
 
@@ -238,11 +277,13 @@ pub fn configure_fonts(ctx: &egui::Context) {
     #[cfg(windows)]
     let latin_candidates = [
         "C:\\Windows\\Fonts\\segoeui.ttf",
+        "C:\\Windows\\Fonts\\segoeuib.ttf",
         "C:\\Windows\\Fonts\\arial.ttf",
     ];
     #[cfg(windows)]
     let cjk_candidates = [
         "C:\\Windows\\Fonts\\msyh.ttc",
+        "C:\\Windows\\Fonts\\msyhbd.ttc",
         "C:\\Windows\\Fonts\\msyh.ttf",
         "C:\\Windows\\Fonts\\Deng.ttf",
         "C:\\Windows\\Fonts\\simhei.ttf",
@@ -253,19 +294,36 @@ pub fn configure_fonts(ctx: &egui::Context) {
         "C:\\Windows\\Fonts\\lucon.ttf",
     ];
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let latin_candidates = [
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/HelveticaNeue.ttc",
+    ];
+    #[cfg(target_os = "macos")]
+    let cjk_candidates = [
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+    ];
+    #[cfg(target_os = "macos")]
+    let mono_candidates = [
+        "/System/Library/Fonts/SFNSMono.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
+    ];
+
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     let latin_candidates = [
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     ];
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     let cjk_candidates = [
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     ];
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     let mono_candidates = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",

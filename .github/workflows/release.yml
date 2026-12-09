@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.2.1)'
+        description: 'Release tag (e.g. v0.2.2)'
         required: true
-        default: 'v0.2.1'
+        default: 'v0.2.2'
 
 permissions:
   contents: write
@@ -88,13 +88,13 @@ jobs:
           body: |
             ## Scrcpy Desk ${{ env.RELEASE_TAG }} — Windows 64-bit 单文件版
 
-            纯 Rust 原生打造的极简 Android 投屏、虚拟显示器、摄像头与文件管理桌面工具（单 EXE 开箱即用，无 WebView2、无 AI、无自动化、无付费项）。
+            纯 Rust 原生打造的 iOS 26 Liquid Glass 质感 Android 投屏、虚拟显示器、摄像头与文件极客桌面工作台（单 EXE 开箱即用，无 WebView2、无 AI、无自动化、无付费项）。
 
-            ### ${{ env.RELEASE_TAG }} 原生架构回归与稳定性修复
-            - **UI 与交互修复**：修复顶部设备栏切换弹窗区域判定误差、应用列表双击重复拉起、弹窗遮罩层级（Z-Order）与 `Esc` 拦截顺序、设置子页退场动画期误触、「全部关闭」虚拟屏多窗口防漏音竞争及多处双语本地化缺失。
-            - **文件极客修复与体验提升**：修复列表滚动条拖拽与框选冲突、切换目录未重置搜索过滤、深层面包屑自动右滚、单文件/软链接目录识别与多选批量下载（单次选目录）/批量删除；新增危险根目录删除与重命名防护、本地打开文件名净化。
-            - **投屏、托盘与无线配对加固**：新增异步会话启动防抖锁与多语言窗口标题；修复防漏音静音冷却期与非阻塞后台恢复、快捷方式启动管道断连风险、托盘与 URI 启动 `PATH`/前台焦点、无线扫码精确 IP 匹配与空端口兜底，以及内置运行库完整解压校验。
-            - **底层解析与系统安全**：加固 Windows 通知 XML 换行/引号转义、快捷方式参数引号转义、`explorer.exe` 直接打开含特殊字符文件及 APK 图标 ZIP/ARSC 边界保护；托盘最小化期间暂停后台截图与标题栏同步。
+            ### ${{ env.RELEASE_TAG }} 核心特性与优化
+            - **iOS 26 Liquid Glass 与物理弹簧引擎**：新增 4 子步谐振阻尼引擎、$n=4.75$ 连续超椭圆图标、`wp-aurora/ocean/sunset/night` 4 套合成壁纸、双程 $O(N)$ 霜化模糊及 `Default / Dark / Tinted / Clear` 4 种图标外观。
+            - **完整纯 Rust 系统级覆盖层与 4 页主屏**：引入 54px 状态栏、4 态灵动岛、控制中心（双竖滑块调节手机亮度/音量 + 详情卡）、锁屏 Cover Sheet、`Ctrl+K` Spotlight、`Ctrl+L` 锁屏、`Ctrl+/` 快捷键面板、多任务 3D 切换台及 Today 负一屏。
+            - **文件极客、设置与无线升级**：新增 `最近/浏览/收藏` 3 标签、5 类文件筛选、`.dotfile` 开关、网格 `•••`/APK 安装与 `Ctrl+C` 复制路径；「投屏设置」集成 `09:41` 浅深预览、多关键词检索、`关于本机` 与确认重置弹窗；无线页加入实时地址验证与 `Enter` 提交。
+            - **系统与性能加固**：配置文件损坏自动 `.json.bak` 备份与原子落盘、Win32 `ShellExecuteW` 打开文件、ConPTY 析构顺序修复、ADB 命令防注入与 3s 唤醒节流、图标 6/帧限流解码及托盘双击唤起与停止所有会话菜单项。
 
             ### 快速使用
             直接下载下方 `ScrcpyDesk-${{ env.RELEASE_TAG }}-win64.exe` 双击运行即可（已内置精简版 `scrcpy v5.0.1` + `adb`）。

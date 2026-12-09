@@ -49,12 +49,13 @@ pub fn studio_button_sized(
     let hover_t = ui
         .ctx()
         .animate_bool_responsive(resp.id.with("hov"), enabled && resp.hovered());
-    let press_offset = if enabled && resp.is_pointer_button_down_on() {
-        1.2
+    let is_down = enabled && resp.is_pointer_button_down_on();
+    // Match `ios.html` button tactile `transform: scale(0.96)` on active press
+    let draw_rect = if is_down {
+        Rect::from_center_size(rect.center(), rect.size() * 0.96)
     } else {
-        0.0
+        rect
     };
-    let draw_rect = rect.translate(Vec2::new(0.0, press_offset));
 
     let lerp_c = |a: Color32, b: Color32, t: f32| -> Color32 {
         egui::lerp(egui::Rgba::from(a)..=egui::Rgba::from(b), t).into()
@@ -79,7 +80,7 @@ pub fn studio_button_sized(
                 let bg = if !enabled {
                     p.surface_subtle
                 } else {
-                    lerp_c(p.danger_soft, Color32::from_rgb(0x3D, 0x24, 0x2A), hover_t)
+                    lerp_c(p.danger_soft, Color32::from_rgba_unmultiplied(255, 69, 58, 72), hover_t)
                 };
                 let fg = if enabled { p.danger } else { p.text_muted };
                 let st = Stroke::new(1.0_f32, if enabled { p.danger } else { p.border });
@@ -98,7 +99,7 @@ pub fn studio_button_sized(
             let bg = lerp_c(p.surface_subtle, p.surface_elevated, hover_t);
             let fg = if enabled { p.text_primary } else { p.text_muted };
             let border = lerp_c(p.border, p.border_strong, hover_t);
-            (bg, fg, Stroke::new(1.0_f32, border))
+            (bg, fg, Stroke::new(0.8_f32, border))
         }
         ButtonVariant::Subtle => {
             let bg = lerp_c(p.surface_subtle, p.accent_soft, hover_t);
@@ -114,8 +115,8 @@ pub fn studio_button_sized(
     if ui.is_rect_visible(draw_rect) {
         let painter = ui.painter();
         let rest_r = (height * 0.5).round() as u8;
-        let radius = if enabled && resp.is_pointer_button_down_on() {
-            12
+        let radius = if is_down {
+            (rest_r.saturating_sub(2)).max(10)
         } else {
             rest_r
         };
@@ -144,9 +145,14 @@ pub fn studio_button_sized(
     resp
 }
 
-/// Material Design 3 Switch (52×30 pill: OFF outline + r=7.5 thumb, ON primary fill + r=11 thumb + ✓, hover/press halo).
+/// Authentic iOS 26 Switch matching `.ios-switch` in `ios.html`:
+/// `51x31` track, `#34C759` green ON state, `27px` white floating knob that widens to `32px` on active press.
 pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
-    let desired = Vec2::new(52.0, 30.0);
+    ios_toggle(ui, p, on)
+}
+
+pub fn ios_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
+    let desired = Vec2::new(51.0, 31.0);
     let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -157,101 +163,45 @@ pub fn studio_toggle(ui: &mut Ui, p: &Palette, on: &mut bool) -> Response {
     }
 
     let how_on = ui.ctx().animate_bool_with_time(resp.id, *on, 0.16);
-    let hover_t = ui
-        .ctx()
-        .animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
     let pressed = resp.is_pointer_button_down_on();
+    let stretch_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("stretch"), pressed, 0.10);
 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let track_off = if p.is_dark {
-            Color32::from_rgb(0x2B, 0x30, 0x3B)
+            Color32::from_rgba_unmultiplied(120, 120, 128, 92)
         } else {
-            Color32::from_rgb(0xE6, 0xE8, 0xF0)
+            Color32::from_rgba_unmultiplied(120, 120, 128, 56)
         };
-        let border_off = if p.is_dark {
-            Color32::from_rgb(0x8E, 0x91, 0x9B)
-        } else {
-            Color32::from_rgb(0x74, 0x77, 0x7F)
-        };
+        let track_on = p.success; // #34C759 Light / #30D158 Dark
         let bg: Color32 = egui::lerp(
-            egui::Rgba::from(track_off)..=egui::Rgba::from(p.accent),
+            egui::Rgba::from(track_off)..=egui::Rgba::from(track_on),
             how_on,
         )
         .into();
-        let border_col: Color32 = egui::lerp(
-            egui::Rgba::from(border_off)..=egui::Rgba::from(p.accent),
-            how_on,
-        )
-        .into();
-        let radius = (rect.height() * 0.5).round() as u8;
-        painter.rect(
-            rect,
-            CornerRadius::same(radius),
-            bg,
-            Stroke::new(1.8_f32, border_col),
-            StrokeKind::Inside,
+        let r = (rect.height() * 0.5).round() as u8;
+        painter.rect_filled(rect, CornerRadius::same(r), bg);
+
+        // White thumb: 27x27 normally, widens to 32x27 toward travel interior while pressed
+        let knob_w = egui::lerp(27.0_f32..=32.0_f32, stretch_t);
+        let knob_h = 27.0_f32;
+        let pad = 2.0_f32;
+        let left_min_x = rect.left() + pad;
+        let right_min_x = rect.right() - pad - knob_w;
+        let knob_x = egui::lerp(left_min_x..=right_min_x, how_on);
+        let knob_rect = Rect::from_min_size(
+            Pos2::new(knob_x, rect.top() + pad),
+            Vec2::new(knob_w, knob_h),
         );
-
-        // Authentic M3 thumb morph: r=7.5 (15px) when OFF -> r=11.0 (22px) when ON, +1.5px when pressed
-        let base_r = egui::lerp(7.5_f32..=11.0_f32, how_on);
-        let knob_radius = if pressed { base_r + 1.5 } else { base_r };
-        let knob_x = egui::lerp((rect.left() + 15.0)..=(rect.right() - 15.0), how_on);
-        let center = Pos2::new(knob_x, rect.center().y);
-
-        // M3 hover / press state layer halo
-        if hover_t > 0.01 || pressed {
-            let halo_alpha = if pressed { 38 } else { (hover_t * 24.0) as u8 };
-            let halo_base = if *on { p.accent } else { p.text_secondary };
-            painter.circle_filled(
-                center,
-                16.0,
-                Color32::from_rgba_unmultiplied(
-                    halo_base.r(),
-                    halo_base.g(),
-                    halo_base.b(),
-                    halo_alpha,
-                ),
-            );
-        }
-
-        let off_knob = if p.is_dark {
-            Color32::from_rgb(0x9C, 0xA3, 0xAF)
-        } else {
-            Color32::from_rgb(0x74, 0x77, 0x7F)
-        };
-        let on_knob = if p.is_dark {
-            p.accent_btn_ink
-        } else {
-            Color32::WHITE
-        };
-        let knob_col: Color32 = egui::lerp(
-            egui::Rgba::from(off_knob)..=egui::Rgba::from(on_knob),
-            how_on,
-        )
-        .into();
-        painter.circle_filled(center, knob_radius, knob_col);
-
-        // Crisp M3 vector ✓ inside thumb when ON
-        if how_on > 0.5 {
-            let a = (((how_on - 0.5) * 2.0) * 255.0).round() as u8;
-            let ic_col = Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), a);
-            let st = Stroke::new(1.9_f32, ic_col);
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - 4.0, center.y + 0.2),
-                    Pos2::new(center.x - 1.0, center.y + 3.2),
-                ],
-                st,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - 1.0, center.y + 3.2),
-                    Pos2::new(center.x + 4.3, center.y - 3.1),
-                ],
-                st,
-            );
-        }
+        // Subtle Apple thumb elevation shadow
+        painter.rect_filled(
+            knob_rect.translate(Vec2::new(0.0, 1.5)),
+            CornerRadius::same(14),
+            Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 64 } else { 36 }),
+        );
+        painter.rect_filled(knob_rect, CornerRadius::same(14), Color32::WHITE);
     }
 
     resp
@@ -411,63 +361,123 @@ pub fn studio_slider_stepped(
 
     if ui.is_rect_visible(rect) {
         let frac = ((*value as f32 - min_v) / (max_v - min_v)).clamp(0.0, 1.0);
-        let handle_x = rect.left() + pad + frac * usable;
-        let track_h = 14.0_f32;
+        let thumb_x = rect.left() + pad + frac * usable;
+        let track_h = 5.0_f32;
         let track_top = rect.center().y - track_h * 0.5;
-        let gap = 6.0_f32;
 
-        // Left active track
-        let left_end = (handle_x - gap).max(rect.left());
-        if left_end > rect.left() + 2.0 {
-            let left_rect = Rect::from_min_max(
-                Pos2::new(rect.left(), track_top),
-                Pos2::new(left_end, track_top + track_h),
-            );
-            ui.painter().rect_filled(
-                left_rect,
-                CornerRadius { nw: 7, sw: 7, ne: 3, se: 3 },
-                p.accent,
-            );
-        }
-
-        // Right inactive track
-        let right_start = (handle_x + gap).min(rect.right());
-        if rect.right() > right_start + 2.0 {
-            let right_rect = Rect::from_min_max(
-                Pos2::new(right_start, track_top),
-                Pos2::new(rect.right(), track_top + track_h),
-            );
-            ui.painter().rect_filled(
-                right_rect,
-                CornerRadius { nw: 3, sw: 3, ne: 7, se: 7 },
-                p.accent_soft,
-            );
-        }
-
-        // M3 Expressive vertical pill handle (widens slightly & adds subtle halo when hovered/dragged)
-        let handle_w = if resp.dragged() { 5.5 } else if resp.hovered() { 4.8 } else { 4.0 };
-        let handle_h = if resp.dragged() { 28.0 } else { 26.0 };
-        let handle_rect = Rect::from_center_size(
-            Pos2::new(handle_x, rect.center().y),
-            Vec2::new(handle_w, handle_h),
+        // Inactive right track
+        let full_track = Rect::from_min_max(
+            Pos2::new(rect.left() + pad * 0.5, track_top),
+            Pos2::new(rect.right() - pad * 0.5, track_top + track_h),
         );
-        if resp.hovered() || resp.dragged() {
-            let halo = Color32::from_rgba_unmultiplied(
-                p.accent.r(),
-                p.accent.g(),
-                p.accent.b(),
-                if resp.dragged() { 40 } else { 24 },
-            );
-            ui.painter().rect_filled(
-                handle_rect.expand(4.0),
-                CornerRadius::same(6),
-                halo,
-            );
+        painter_rect_slider_track(ui.painter(), full_track, p.surface_subtle);
+
+        // Active left fill
+        let active_w = (thumb_x - full_track.left()).max(0.0);
+        if active_w > 1.0 {
+            let active_track = Rect::from_min_size(full_track.min, Vec2::new(active_w, track_h));
+            ui.painter()
+                .rect_filled(active_track, CornerRadius::same(3), p.accent);
         }
-        ui.painter()
-            .rect_filled(handle_rect, CornerRadius::same(3), p.accent);
+
+        // Classic floating white iOS circular knob with soft elevation shadow
+        let r = if resp.dragged() { 13.0 } else if resp.hovered() { 12.2 } else { 11.5 };
+        let center = Pos2::new(thumb_x, rect.center().y);
+        ui.painter().circle_filled(
+            center + Vec2::new(0.0, 1.5),
+            r + 0.5,
+            Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 80 } else { 38 }),
+        );
+        ui.painter().circle_filled(center, r, Color32::WHITE);
+        ui.painter().circle_stroke(
+            center,
+            r,
+            Stroke::new(0.6_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 26)),
+        );
     }
 
     resp
+}
+
+fn painter_rect_slider_track(painter: &egui::Painter, rect: Rect, color: Color32) {
+    painter.rect_filled(rect, CornerRadius::same(3), color);
+}
+
+/// iOS 26 Segmented Control pill with sliding pill highlight (`options: &[(T, &str)]`).
+#[allow(dead_code)]
+pub fn ios_segmented_control<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    p: &Palette,
+    id: egui::Id,
+    selected: &mut T,
+    options: &[(T, &str)],
+    width: f32,
+    height: f32,
+) -> bool {
+    let mut changed = false;
+    if options.is_empty() {
+        return false;
+    }
+    let (outer, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let track_bg = if p.is_dark {
+        Color32::from_rgba_unmultiplied(118, 118, 128, 62)
+    } else {
+        Color32::from_rgba_unmultiplied(118, 118, 128, 32)
+    };
+    let r = (height * 0.5).round() as u8;
+    ui.painter().rect_filled(outer, CornerRadius::same(r), track_bg);
+
+    let count = options.len();
+    let pad = 2.5_f32;
+    let inner = outer.shrink(pad);
+    let seg_w = inner.width() / count as f32;
+    let active_idx = options
+        .iter()
+        .position(|(v, _)| *v == *selected)
+        .unwrap_or(0);
+    let anim_idx = ui.ctx().animate_value_with_time(id, active_idx as f32, 0.16);
+    let thumb_rect = Rect::from_min_size(
+        Pos2::new(inner.left() + anim_idx * seg_w, inner.top()),
+        Vec2::new(seg_w, inner.height()),
+    );
+    let tr = (inner.height() * 0.5).round() as u8;
+    ui.painter().rect_filled(
+        thumb_rect.translate(Vec2::new(0.0, 1.0)),
+        CornerRadius::same(tr),
+        Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 58 } else { 24 }),
+    );
+    ui.painter().rect_filled(
+        thumb_rect,
+        CornerRadius::same(tr),
+        if p.is_dark { p.surface_elevated } else { Color32::WHITE },
+    );
+
+    for (i, (val, label)) in options.iter().enumerate() {
+        let seg_rect = Rect::from_min_size(
+            Pos2::new(inner.left() + i as f32 * seg_w, inner.top()),
+            Vec2::new(seg_w, inner.height()),
+        );
+        let resp = ui.interact(seg_rect, id.with(i), Sense::click());
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() && *val != *selected {
+            *selected = *val;
+            changed = true;
+        }
+        let col = if *val == *selected {
+            p.text_primary
+        } else {
+            p.text_secondary
+        };
+        ui.painter().text(
+            seg_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            *label,
+            FontId::proportional(12.5),
+            col,
+        );
+    }
+    changed
 }
 

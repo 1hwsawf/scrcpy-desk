@@ -1006,7 +1006,15 @@ fn save_resized_icon(
     cache_path: &Path,
 ) -> Result<(usize, usize, Vec<u8>), String> {
     let resized = img.resize_exact(88, 88, image::imageops::FilterType::Lanczos3);
-    let _ = resized.save(cache_path);
+    let tmp_path = cache_path.with_extension("tmp.png");
+    if resized.save(&tmp_path).is_ok() {
+        if std::fs::rename(&tmp_path, cache_path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+            let _ = resized.save(cache_path);
+        }
+    } else {
+        let _ = resized.save(cache_path);
+    }
     let rgba = resized.to_rgba8();
     Ok((rgba.width() as usize, rgba.height() as usize, rgba.into_raw()))
 }
@@ -1351,7 +1359,7 @@ fn parse_svg_path_subpaths(d: &str) -> Vec<Vec<(f32, f32)>> {
                 cy = ey;
             }
             b'A' | b'a' => {
-                let (Some(_rx), Some(_ry), Some(_rot), Some(_la), Some(_sw), Some(x), Some(y)) = (
+                let (Some(rx_in), Some(ry_in), Some(rot_deg), Some(la), Some(sw), Some(x), Some(y)) = (
                     next_num(&mut i),
                     next_num(&mut i),
                     next_num(&mut i),
@@ -1362,14 +1370,19 @@ fn parse_svg_path_subpaths(d: &str) -> Vec<Vec<(f32, f32)>> {
                 ) else {
                     break;
                 };
-                if cmd == b'a' {
-                    cx += x;
-                    cy += y;
-                } else {
-                    cx = x;
-                    cy = y;
-                }
-                cur.push((cx, cy));
+                let (ex, ey) = if cmd == b'a' { (cx + x, cy + y) } else { (x, y) };
+                append_svg_arc(
+                    &mut cur,
+                    (cx, cy),
+                    rx_in,
+                    ry_in,
+                    rot_deg,
+                    la != 0.0,
+                    sw != 0.0,
+                    (ex, ey),
+                );
+                cx = ex;
+                cy = ey;
             }
             b'Z' | b'z' => {
                 cx = sx;
@@ -1389,6 +1402,83 @@ fn parse_svg_path_subpaths(d: &str) -> Vec<Vec<(f32, f32)>> {
         polys.push(cur);
     }
     polys
+}
+
+fn vec_angle(ux: f32, uy: f32, vx: f32, vy: f32) -> f32 {
+    let dot = ux * vx + uy * vy;
+    let det = ux * vy - uy * vx;
+    det.atan2(dot)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_svg_arc(
+    pts: &mut Vec<(f32, f32)>,
+    (x1, y1): (f32, f32),
+    rx_in: f32,
+    ry_in: f32,
+    x_rot_deg: f32,
+    large_arc: bool,
+    sweep: bool,
+    (x2, y2): (f32, f32),
+) {
+    if (x2 - x1).abs() < 1e-4 && (y2 - y1).abs() < 1e-4 {
+        return;
+    }
+    let mut rx = rx_in.abs();
+    let mut ry = ry_in.abs();
+    if rx < 1e-4 || ry < 1e-4 {
+        pts.push((x2, y2));
+        return;
+    }
+    let phi = x_rot_deg.to_radians();
+    let (sin_phi, cos_phi) = phi.sin_cos();
+    let dx2 = (x1 - x2) * 0.5;
+    let dy2 = (y1 - y2) * 0.5;
+    let x1p = cos_phi * dx2 + sin_phi * dy2;
+    let y1p = -sin_phi * dx2 + cos_phi * dy2;
+
+    let lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+    if lambda > 1.0 {
+        let s = lambda.sqrt();
+        rx *= s;
+        ry *= s;
+    }
+
+    let rx2 = rx * rx;
+    let ry2 = ry * ry;
+    let x1p2 = x1p * x1p;
+    let y1p2 = y1p * y1p;
+    let num = (rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2).max(0.0);
+    let den = (rx2 * y1p2 + ry2 * x1p2).max(1e-6);
+    let mut coef = (num / den).sqrt();
+    if large_arc == sweep {
+        coef = -coef;
+    }
+    let cxp = coef * (rx * y1p / ry);
+    let cyp = coef * (-ry * x1p / rx);
+    let cx = cos_phi * cxp - sin_phi * cyp + (x1 + x2) * 0.5;
+    let cy = sin_phi * cxp + cos_phi * cyp + (y1 + y2) * 0.5;
+
+    let ux = (x1p - cxp) / rx;
+    let uy = (y1p - cyp) / ry;
+    let vx = (-x1p - cxp) / rx;
+    let vy = (-y1p - cyp) / ry;
+    let theta1 = vec_angle(1.0, 0.0, ux, uy);
+    let mut dtheta = vec_angle(ux, uy, vx, vy);
+    if !sweep && dtheta > 0.0 {
+        dtheta -= std::f32::consts::TAU;
+    } else if sweep && dtheta < 0.0 {
+        dtheta += std::f32::consts::TAU;
+    }
+
+    let steps = ((dtheta.abs() / std::f32::consts::FRAC_PI_4).ceil() as usize).clamp(4, 16);
+    for k in 1..=steps {
+        let theta = theta1 + dtheta * (k as f32 / steps as f32);
+        let (st, ct) = theta.sin_cos();
+        let px = cx + cos_phi * (rx * ct) - sin_phi * (ry * st);
+        let py = cy + sin_phi * (rx * ct) + cos_phi * (ry * st);
+        pts.push((px, py));
+    }
 }
 
 fn rasterize_polygons_evenodd(
@@ -1484,6 +1574,10 @@ mod tests {
         let scaled = vec![vec![(8.0, 8.0), (56.0, 8.0), (56.0, 56.0), (8.0, 56.0)]];
         let painted = rasterize_polygons_evenodd(&mut buf, 64, &scaled, [0x22, 0x88, 0xEE, 0xFF]);
         assert!(painted > 1000);
+
+        let arc_polys = parse_svg_path_subpaths("M 10 50 A 40 40 0 0 1 90 50 L 90 90 L 10 90 Z");
+        assert_eq!(arc_polys.len(), 1);
+        assert!(arc_polys[0].len() >= 6);
     }
 
     #[test]

@@ -18,6 +18,7 @@ use eframe::egui;
 fn main() -> eframe::Result<()> {
     // Extract embedded minimal scrcpy v5.0.1 runtime on first launch (single-EXE release builds)
     let _ = paths::ensure_embedded_runtime();
+    cleanup_stale_launch_logs();
 
     let args: Vec<String> = std::env::args().collect();
 
@@ -87,12 +88,22 @@ fn main() -> eframe::Result<()> {
         height: icon_size,
     };
 
-    // Phone-proportioned portrait window (420 x 880, ~1:2.1) with safe minimum bounds
-    let viewport = egui::ViewportBuilder::default()
+    // Phone-proportioned portrait window (420 x 880, ~1:2.1) or validated persisted desktop geometry
+    let mut viewport = egui::ViewportBuilder::default()
         .with_title("Scrcpy Desk")
         .with_inner_size([420.0, 880.0])
         .with_min_inner_size([380.0, 720.0])
         .with_icon(window_icon);
+
+    if let Some([w, h, x, y]) = AppConfig::load().window_bounds {
+        if (380.0..=2600.0).contains(&w)
+            && (720.0..=1800.0).contains(&h)
+            && (-2000.0..=4000.0).contains(&x)
+            && (-1000.0..=3000.0).contains(&y)
+        {
+            viewport = viewport.with_inner_size([w, h]).with_position([x, y]);
+        }
+    }
 
     let native_options = eframe::NativeOptions {
         viewport,
@@ -301,13 +312,44 @@ fn handle_launch_scrcpy_and_exit(scrcpy_args: &[String]) {
                         return;
                     }
                     Ok(None) => std::thread::sleep(std::time::Duration::from_millis(80)),
-                    Err(_) => return,
+                    Err(_) => {
+                        let _ = std::fs::remove_file(&log_path);
+                        return;
+                    }
                 }
             }
+            drop(cmd);
+            let _ = std::fs::remove_file(&log_path);
         }
         Err(e) => {
             let _ = std::fs::remove_file(&log_path);
             show_shortcut_error_dialog(&format!("无法启动 scrcpy：{}", e));
+        }
+    }
+}
+
+fn cleanup_stale_launch_logs() {
+    let dir = std::env::temp_dir();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let max_age = std::time::Duration::from_secs(3600);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with("scrcpy_desk_launch_") && name.ends_with(".log") {
+            let expired = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .map(|age| age > max_age)
+                .unwrap_or(false);
+            if expired {
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
 }

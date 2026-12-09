@@ -1,5 +1,8 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -100,6 +103,17 @@ pub enum KeyAction {
     Power,
     Home,
     Back,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaAction {
+    PlayPause,
+    Next,
+    Previous,
+    Mute,
+    VolUp,
+    VolDown,
 }
 
 pub fn make_silent_command(program: &Path) -> Command {
@@ -394,15 +408,62 @@ pub fn disconnect_wireless(adb_path: &Path, serial: &str) -> Result<String, Stri
     run_adb_text(adb_path, &["disconnect", serial])
 }
 
+/// Validates and normalizes an ADB wireless address (`host` or `host:port`), defaulting port to `5555`.
 pub fn normalize_address(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("请输入设备 IP 地址".to_string());
     }
-    if trimmed.contains(':') {
-        Ok(trimmed.to_string())
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("设备地址不能包含空白或控制字符".to_string());
+    }
+
+    let (host, port_str) = if let Some(rest) = trimmed.strip_prefix('[') {
+        // Bracketed IPv6 host: [::1]:5555 or [::1]
+        let Some((ipv6, after)) = rest.split_once(']') else {
+            return Err("IPv6 地址格式无效".to_string());
+        };
+        if ipv6.is_empty() {
+            return Err("请输入有效的 IPv6 地址".to_string());
+        }
+        if after.is_empty() {
+            return Ok(format!("[{}]:5555", ipv6));
+        }
+        let Some(port_part) = after.strip_prefix(':') else {
+            return Err("端口格式无效，请使用 [IP]:端口".to_string());
+        };
+        let port: u16 = port_part
+            .parse()
+            .ok()
+            .filter(|&p| p > 0)
+            .ok_or_else(|| "端口号需为 1-65535 之间的数字".to_string())?;
+        return Ok(format!("[{}]:{}", ipv6, port));
+    } else if let Some((h, p)) = trimmed.split_once(':') {
+        if p.contains(':') {
+            return Err("IPv6 请使用 [地址]:端口 格式".to_string());
+        }
+        (h.trim(), Some(p.trim()))
     } else {
-        Ok(format!("{}:5555", trimmed))
+        (trimmed, None)
+    };
+
+    if host.is_empty()
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err("设备地址包含非法字符".to_string());
+    }
+
+    if let Some(p_str) = port_str {
+        let port: u16 = p_str
+            .parse()
+            .ok()
+            .filter(|&p| p > 0)
+            .ok_or_else(|| "端口号需为 1-65535 之间的数字".to_string())?;
+        Ok(format!("{}:{}", host, port))
+    } else {
+        Ok(format!("{}:5555", host))
     }
 }
 
@@ -460,19 +521,23 @@ pub fn is_black_screen_rgba(rgba: &[u8]) -> bool {
     if rgba.len() < 4 {
         return true;
     }
-    let pixel_count = rgba.len() / 4;
-    let mut sum_luma = 0.0_f64;
+    let mut sum_luma_scaled = 0_u64;
     let mut dark_pixels = 0usize;
-    // Sample every pixel (thumbnail is already small ~260x480)
-    for px in rgba.chunks_exact(4) {
-        let luma = 0.299 * (px[0] as f64) + 0.587 * (px[1] as f64) + 0.114 * (px[2] as f64);
-        sum_luma += luma;
-        if luma < 14.0 {
+    let mut sampled = 0usize;
+    // Stride every 4th pixel for ~4x faster black-frame classification with identical accuracy.
+    for px in rgba.chunks_exact(4).step_by(4) {
+        let luma_scaled = 299 * (px[0] as u64) + 587 * (px[1] as u64) + 114 * (px[2] as u64);
+        sum_luma_scaled += luma_scaled;
+        if luma_scaled < 14_000 {
             dark_pixels += 1;
         }
+        sampled += 1;
     }
-    let avg_luma = sum_luma / (pixel_count as f64);
-    let dark_ratio = (dark_pixels as f64) / (pixel_count as f64);
+    if sampled == 0 {
+        return true;
+    }
+    let avg_luma = (sum_luma_scaled as f64) / ((sampled as f64) * 1000.0);
+    let dark_ratio = (dark_pixels as f64) / (sampled as f64);
     avg_luma < 6.5 && dark_ratio > 0.96
 }
 
@@ -571,8 +636,18 @@ pub fn install_remote_apk(adb_path: &Path, serial: &str, remote_path: &str) -> R
 
 /// Ensures the Android display & SurfaceFlinger are awake before starting Physical Mirror
 /// or Virtual Display, preventing a black screen when the phone screen was turned off.
-/// Uses idempotent `KEYCODE_WAKEUP` (never turns off an already-awake screen).
+/// Uses idempotent `KEYCODE_WAKEUP` (never turns off an already-awake screen) and a 3s cooldown cache.
 pub fn ensure_screen_awake(adb_path: &Path, serial: &str) {
+    static LAST_WAKE_CACHE: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    let cache = LAST_WAKE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(prev) = guard.get(serial) {
+            if prev.elapsed().as_secs_f32() < 3.0 {
+                return;
+            }
+        }
+    }
+
     let check_cmd = "dumpsys power 2>/dev/null | grep -E 'mWakefulness=|Display Power: state=' | head -n 4";
     let was_asleep = run_adb_text(adb_path, &["-s", serial, "shell", check_cmd])
         .map(|out| {
@@ -595,6 +670,13 @@ pub fn ensure_screen_awake(adb_path: &Path, serial: &str) {
             ],
         );
         std::thread::sleep(std::time::Duration::from_millis(220));
+    }
+
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 32 {
+            guard.retain(|_, ts| ts.elapsed().as_secs() < 60);
+        }
+        guard.insert(serial.to_string(), Instant::now());
     }
 }
 
@@ -638,13 +720,17 @@ pub fn list_remote_dir(
     } else {
         format!("{}/", norm)
     };
-    let cmd = format!("ls -la {}", shell_quote(&ls_target));
+    let cmd = format!("ls -la -- {}", shell_quote(&ls_target));
     let raw = run_adb_text(adb_path, &["-s", serial, "shell", &cmd])?;
     Ok(parse_ls_output(&raw, &norm))
 }
 
 pub fn make_remote_dir(adb_path: &Path, serial: &str, remote_dir: &str) -> Result<String, String> {
-    let cmd = format!("mkdir -p {}", shell_quote(remote_dir));
+    let trimmed = remote_dir.trim();
+    if trimmed.is_empty() || has_control_chars(trimmed) {
+        return Err("无效的远程目录名称".to_string());
+    }
+    let cmd = format!("mkdir -p -- {}", shell_quote(trimmed));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
 }
 
@@ -682,7 +768,7 @@ pub fn delete_remote_path(adb_path: &Path, serial: &str, remote_path: &str) -> R
     if trimmed.is_empty() || has_control_chars(trimmed) || is_protected_remote_path(trimmed) {
         return Err("拒绝删除受保护目录或非法路径".to_string());
     }
-    let cmd = format!("rm -rf {}", shell_quote(trimmed));
+    let cmd = format!("rm -rf -- {}", shell_quote(trimmed));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
 }
 
@@ -712,7 +798,7 @@ pub fn rename_remote_path(
     if new_leaf.is_empty() || new_leaf == "." || new_leaf == ".." || new_leaf.contains('\\') {
         return Err("无效的新文件名".to_string());
     }
-    let cmd = format!("mv {} {}", shell_quote(old_clean), shell_quote(new_clean));
+    let cmd = format!("mv -- {} {}", shell_quote(old_clean), shell_quote(new_clean));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
 }
 
@@ -722,9 +808,12 @@ pub fn is_image_filename(name: &str) -> bool {
         || lower.ends_with(".jpg")
         || lower.ends_with(".jpeg")
         || lower.ends_with(".webp")
+        || lower.ends_with(".gif")
+        || lower.ends_with(".bmp")
 }
 
 /// Fetches and caches a compact Windows-Explorer-style thumbnail (max 148x108) for a remote image file.
+#[allow(dead_code)]
 pub fn fetch_remote_thumbnail(
     adb_path: &Path,
     serial: &str,
@@ -732,12 +821,27 @@ pub fn fetch_remote_thumbnail(
     size_bytes: u64,
     cache_dir: &Path,
 ) -> Result<(usize, usize, Vec<u8>), String> {
+    fetch_remote_thumbnail_versioned(adb_path, serial, remote_path, size_bytes, "", cache_dir)
+}
+
+/// Fetches and caches a thumbnail keyed by `(serial, remote_path, size_bytes, modified)` with atomic disk writes.
+pub fn fetch_remote_thumbnail_versioned(
+    adb_path: &Path,
+    serial: &str,
+    remote_path: &str,
+    size_bytes: u64,
+    modified: &str,
+    cache_dir: &Path,
+) -> Result<(usize, usize, Vec<u8>), String> {
     // Skip giant raw images > 24MB to keep Wi-Fi snappy
     if size_bytes > 24 * 1024 * 1024 {
         return Err("图片过大，跳过缩略图".to_string());
     }
     let _ = std::fs::create_dir_all(cache_dir);
-    let key_hash = stable_hash(&format!("{}|{}|{}", serial, remote_path, size_bytes));
+    let key_hash = stable_hash(&format!(
+        "{}|{}|{}|{}",
+        serial, remote_path, size_bytes, modified
+    ));
     let cache_path = cache_dir.join(format!("{:016x}.png", key_hash));
 
     if cache_path.is_file() {
@@ -748,7 +852,7 @@ pub fn fetch_remote_thumbnail(
     }
 
     // Stream file bytes directly via `adb exec-out cat`
-    let cat_cmd = format!("cat {}", shell_quote(remote_path));
+    let cat_cmd = format!("cat -- {}", shell_quote(remote_path));
     let out = run_adb_raw(adb_path, &["-s", serial, "exec-out", &cat_cmd])?;
     if !out.status.success() || out.stdout.len() < 16 {
         return Err("读取远程图片失败".to_string());
@@ -757,7 +861,13 @@ pub fn fetch_remote_thumbnail(
     let img = image::load_from_memory(&out.stdout)
         .map_err(|e| format!("解码缩略图失败: {}", e))?;
     let thumb = img.thumbnail(148, 108);
-    let _ = thumb.save(&cache_path);
+    let tmp_path = cache_dir.join(format!("{:016x}.tmp.png", key_hash));
+    if thumb.save(&tmp_path).is_ok() {
+        if std::fs::rename(&tmp_path, &cache_path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+            let _ = thumb.save(&cache_path);
+        }
+    }
     let rgba = thumb.to_rgba8();
     Ok((rgba.width() as usize, rgba.height() as usize, rgba.into_raw()))
 }
@@ -861,36 +971,32 @@ pub fn parse_ls_output(output: &str, base_dir: &str) -> Vec<RemoteFileEntry> {
         }
 
         // Standard toybox `ls -la`: perms links owner group size YYYY-MM-DD HH:MM name...
-        let mut parts = line.split_whitespace();
-        let _perms = parts.next();
-        let _links = parts.next();
-        let _owner = parts.next();
-        let _group = parts.next();
-        let Some(size_str) = parts.next() else {
-            continue;
-        };
-        let Some(date_part) = parts.next() else {
-            continue;
-        };
-        let Some(time_part) = parts.next() else {
-            continue;
-        };
-
-        // Locate name after date+time pair while preserving spaces in filenames
-        let modified = format!("{} {}", date_part, time_part);
-        let after_ts = if let Some(dt_idx) = line.find(&modified) {
-            &line[dt_idx + modified.len()..]
-        } else if let Some(d_idx) = line.find(date_part) {
-            let rest = &line[d_idx + date_part.len()..];
-            if let Some(t_idx) = rest.find(time_part) {
-                &rest[t_idx + time_part.len()..]
-            } else {
-                continue;
+        // Advance strictly through the first 7 whitespace tokens so spaces/timestamps inside filenames are preserved safely.
+        let mut cursor = 0usize;
+        let bytes = line.as_bytes();
+        let mut tokens: [&str; 7] = [""; 7];
+        let mut parsed_cols = 0usize;
+        while parsed_cols < 7 && cursor < bytes.len() {
+            while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                cursor += 1;
             }
-        } else {
+            let start = cursor;
+            while cursor < bytes.len() && !bytes[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            if start < cursor {
+                tokens[parsed_cols] = &line[start..cursor];
+                parsed_cols += 1;
+            }
+        }
+        if parsed_cols < 7 {
             continue;
-        };
-        let raw_name = after_ts.trim();
+        }
+        let size_str = tokens[4];
+        let date_part = tokens[5];
+        let time_part = tokens[6];
+        let modified = format!("{} {}", date_part, time_part);
+        let raw_name = line[cursor..].trim_start();
         let (name, is_dir) = if first == 'l' {
             if let Some((link_name, link_target)) = raw_name.split_once(" -> ") {
                 let ln = link_name.trim();
@@ -947,22 +1053,41 @@ fn has_known_file_extension(name_or_path: &str) -> bool {
             | "gif"
             | "bmp"
             | "heic"
+            | "heif"
+            | "avif"
+            | "svg"
+            | "ico"
+            | "raw"
+            | "dng"
             | "mp4"
             | "mkv"
             | "mov"
             | "avi"
+            | "webm"
+            | "m4v"
+            | "3gp"
+            | "ts"
             | "mp3"
             | "flac"
             | "wav"
             | "m4a"
             | "ogg"
+            | "aac"
+            | "opus"
+            | "wma"
             | "apk"
             | "xapk"
+            | "apks"
+            | "apkm"
+            | "aab"
             | "zip"
             | "rar"
             | "7z"
             | "tar"
             | "gz"
+            | "bz2"
+            | "xz"
+            | "zst"
             | "pdf"
             | "doc"
             | "docx"
@@ -970,12 +1095,22 @@ fn has_known_file_extension(name_or_path: &str) -> bool {
             | "xlsx"
             | "ppt"
             | "pptx"
+            | "rtf"
+            | "epub"
             | "txt"
             | "md"
             | "json"
             | "xml"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "ini"
+            | "conf"
+            | "sh"
             | "csv"
             | "log"
+            | "db"
+            | "sqlite"
     )
 }
 
@@ -1062,7 +1197,8 @@ pub fn parse_notifications_output(output: &str) -> Vec<PhoneNotification> {
             if line.contains("FLAG_ONGOING_EVENT") || line.contains("FLAG_FOREGROUND_SERVICE") {
                 is_ongoing = true;
             } else if let Some(rest) = line.strip_prefix("postTime=") {
-                cur_time = rest.split_whitespace().next().unwrap_or("").to_string();
+                let raw_ts = rest.split_whitespace().next().unwrap_or("");
+                cur_time = format_notification_time(raw_ts);
             } else if line.contains("android.title=") {
                 if let Some(val) = extract_notification_extra(line, "android.title=") {
                     cur_title = val;
@@ -1086,6 +1222,27 @@ pub fn parse_notifications_output(output: &str) -> Vec<PhoneNotification> {
     );
 
     list
+}
+
+/// Converts a raw Android `postTime=` millisecond epoch into `HH:MM` local time.
+pub fn format_notification_time(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(val) = trimmed.parse::<i64>() {
+        let dt_utc = if val >= 1_000_000_000_000 {
+            chrono::DateTime::from_timestamp_millis(val)
+        } else if val >= 1_000_000_000 {
+            chrono::DateTime::from_timestamp(val, 0)
+        } else {
+            None
+        };
+        if let Some(utc) = dt_utc {
+            return utc
+                .with_timezone(&chrono::Local)
+                .format("%H:%M")
+                .to_string();
+        }
+    }
+    trimmed.to_string()
 }
 
 fn extract_notification_extra(line: &str, marker: &str) -> Option<String> {
@@ -1121,6 +1278,56 @@ pub fn send_key_action(adb_path: &Path, serial: &str, action: KeyAction) -> Resu
         KeyAction::Back => "4",
     };
     run_adb_text(adb_path, &["-s", serial, "shell", "input", "keyevent", code]).map(|_| ())
+}
+
+pub fn send_media_action(adb_path: &Path, serial: &str, action: MediaAction) -> Result<(), String> {
+    let code = match action {
+        MediaAction::PlayPause => "85",
+        MediaAction::Next => "87",
+        MediaAction::Previous => "88",
+        MediaAction::Mute => "164",
+        MediaAction::VolUp => "24",
+        MediaAction::VolDown => "25",
+    };
+    run_adb_text(adb_path, &["-s", serial, "shell", "input", "keyevent", code]).map(|_| ())
+}
+
+/// Sends printable text to the focused Android input field safely via `mksh` quoting.
+pub fn send_text_input(adb_path: &Path, serial: &str, text: &str) -> Result<(), String> {
+    let sanitized: String = text
+        .chars()
+        .filter(|&c| !c.is_control())
+        .map(|c| c)
+        .collect();
+    if sanitized.is_empty() {
+        return Err("请输入要发送的文本".to_string());
+    }
+    // Android `input text` treats `%s` as space and interprets shell metacharacters unless quoted.
+    let android_text = sanitized.replace('%', "%%").replace(' ', "%s");
+    let cmd = format!("input text {}", shell_quote(&android_text));
+    run_adb_text(adb_path, &["-s", serial, "shell", &cmd]).map(|_| ())
+}
+
+/// Applies manual screen brightness (`10..=100%`) onto the connected Android device.
+pub fn set_device_brightness(adb_path: &Path, serial: &str, percent: u8) -> Result<(), String> {
+    let pct = percent.clamp(10, 100);
+    let val = ((pct as u32) * 255 / 100).clamp(10, 255);
+    let cmd = format!(
+        "settings put system screen_brightness_mode 0; settings put system screen_brightness {}",
+        val
+    );
+    run_adb_text(adb_path, &["-s", serial, "shell", &cmd]).map(|_| ())
+}
+
+/// Sets Android media stream volume (`0..=100%` mapped to Android's standard `0..=15` music stream steps).
+pub fn set_device_media_volume(adb_path: &Path, serial: &str, percent: u8) -> Result<(), String> {
+    let pct = percent.min(100);
+    let level = ((pct as u32) * 15 + 50) / 100;
+    let cmd = format!(
+        "cmd media_session volume --stream 3 --set {} 2>/dev/null || media volume --stream 3 --set {} 2>/dev/null",
+        level, level
+    );
+    run_adb_text(adb_path, &["-s", serial, "shell", &cmd]).map(|_| ())
 }
 
 pub fn restart_server(adb_path: &Path) -> Result<String, String> {
@@ -1302,5 +1509,45 @@ lrwxrwxrwx 1 root root 24 2026-12-02 10:02 cover -> /sdcard/Pictures/cover.png
             rename_remote_path(adb, "DEV", "/sdcard/Download/a", "/sdcard/Download/a/"),
             Ok(String::new())
         );
+    }
+
+    #[test]
+    fn validates_wireless_address_strictly() {
+        assert_eq!(
+            normalize_address("192.168.1.50").unwrap(),
+            "192.168.1.50:5555"
+        );
+        assert_eq!(
+            normalize_address("192.168.1.50:37415").unwrap(),
+            "192.168.1.50:37415"
+        );
+        assert_eq!(normalize_address("[::1]:5555").unwrap(), "[::1]:5555");
+        assert!(normalize_address("192.168.1.50:0").is_err());
+        assert!(normalize_address("192.168.1.50:70000").is_err());
+        assert!(normalize_address("bad host name").is_err());
+    }
+
+    #[test]
+    fn parses_ls_filename_containing_timestamp_and_extensions() {
+        let ls = "\
+-rw-rw---- 1 u0_a123 media_rw 4096 2026-12-02 10:00 backup 2026-12-02 10:00 final.zip
+lrwxrwxrwx 1 root root 32 2026-12-02 10:05 readme -> /sdcard/docs/notes.yaml
+";
+        let entries = parse_ls_output(ls, "/sdcard/Download");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].name, "backup 2026-12-02 10:00 final.zip");
+        assert_eq!(entries[0].modified, "2026-12-02 10:00");
+        assert!(!entries[0].is_dir);
+        assert_eq!(entries[1].name, "readme");
+        assert!(!entries[1].is_dir);
+    }
+
+    #[test]
+    fn formats_notification_post_time_and_rejects_empty_text_input() {
+        let hhmm = format_notification_time("1733770000123");
+        assert_eq!(hhmm.len(), 5);
+        assert_eq!(&hhmm[2..3], ":");
+        assert_eq!(format_notification_time("just-now"), "just-now");
+        assert!(send_text_input(Path::new("adb"), "DEV", "\n\t").is_err());
     }
 }

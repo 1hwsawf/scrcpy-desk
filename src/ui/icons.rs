@@ -57,6 +57,20 @@ pub enum Icon {
     AndroidTune,
     AndroidVolume,
     AndroidInfo,
+    Lock,
+    Unlock,
+    Volume,
+    VolumeMute,
+    Brightness,
+    Flashlight,
+    Eye,
+    Keyboard,
+    Pause,
+    SkipNext,
+    SkipPrev,
+    Layers,
+    Sparkles,
+    Clock,
 }
 
 /// Draws a crisp Lucide-style anti-aliased vector icon scaled cleanly into `rect`.
@@ -447,35 +461,135 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32
             painter.circle_filled(pt(12.0, 8.2), (s * 0.055).max(1.2), color);
             painter.line_segment([pt(12.0, 11.0), pt(12.0, 16.5)], Stroke::new((sw * 1.15).max(1.6), color));
         }
+        Icon::Lock => {
+            painter.rect_stroke(r(5.0, 10.5, 14.0, 10.0), CornerRadius::same((s * 0.14) as u8), stroke, StrokeKind::Middle);
+            draw_arc(painter, pt(12.0, 10.5), s * 0.18, PI, 0.0, stroke);
+            painter.line_segment([pt(7.7, 8.5), pt(7.7, 10.5)], stroke);
+            painter.line_segment([pt(16.3, 8.5), pt(16.3, 10.5)], stroke);
+        }
+        Icon::Unlock => {
+            painter.rect_stroke(r(5.0, 10.5, 14.0, 10.0), CornerRadius::same((s * 0.14) as u8), stroke, StrokeKind::Middle);
+            draw_arc(painter, pt(12.0, 9.8), s * 0.18, PI, -0.25, stroke);
+            painter.line_segment([pt(7.7, 8.2), pt(7.7, 10.5)], stroke);
+        }
+        Icon::Volume => {
+            painter.add(Shape::convex_polygon(
+                vec![pt(3.5, 9.2), pt(7.8, 9.2), pt(12.2, 5.2), pt(12.2, 18.8), pt(7.8, 14.8), pt(3.5, 14.8)],
+                color,
+                Stroke::NONE,
+            ));
+            draw_arc(painter, pt(13.2, 12.0), s * 0.15, -PI * 0.34, PI * 0.34, stroke);
+            draw_arc(painter, pt(13.2, 12.0), s * 0.28, -PI * 0.38, PI * 0.38, stroke);
+        }
+        Icon::VolumeMute => {
+            painter.add(Shape::convex_polygon(
+                vec![pt(3.5, 9.2), pt(7.5, 9.2), pt(11.8, 5.4), pt(11.8, 18.6), pt(7.5, 14.8), pt(3.5, 14.8)],
+                color,
+                Stroke::NONE,
+            ));
+            painter.line_segment([pt(15.0, 9.0), pt(20.5, 15.0)], stroke);
+            painter.line_segment([pt(20.5, 9.0), pt(15.0, 15.0)], stroke);
+        }
+        Icon::Brightness => {
+            painter.circle_filled(pt(12.0, 12.0), s * 0.17, color);
+            for i in 0..8 {
+                let a = (i as f32) * std::f32::consts::FRAC_PI_4;
+                let (sa, ca) = a.sin_cos();
+                painter.line_segment(
+                    [pt(12.0 + ca * 6.5, 12.0 + sa * 6.5), pt(12.0 + ca * 9.5, 12.0 + sa * 9.5)],
+                    stroke,
+                );
+            }
+        }
+        Icon::Flashlight => {
+            painter.add(Shape::convex_polygon(
+                vec![pt(7.0, 4.0), pt(17.0, 4.0), pt(15.2, 8.8), pt(8.8, 8.8)],
+                Color32::TRANSPARENT,
+                stroke,
+            ));
+            painter.rect_stroke(r(9.0, 8.8, 6.0, 11.5), CornerRadius::same((s * 0.08) as u8), stroke, StrokeKind::Middle);
+            painter.circle_filled(pt(12.0, 13.5), (s * 0.06).max(1.2), color);
+        }
+        Icon::Eye => {
+            draw_arc(painter, pt(12.0, 14.5), s * 0.34, -PI * 0.82, -PI * 0.18, stroke);
+            draw_arc(painter, pt(12.0, 9.5), s * 0.34, PI * 0.18, PI * 0.82, stroke);
+            painter.circle_stroke(pt(12.0, 12.0), s * 0.13, stroke);
+        }
+        Icon::Keyboard => {
+            painter.rect_stroke(r(2.8, 5.8, 18.4, 12.4), CornerRadius::same((s * 0.12) as u8), stroke, StrokeKind::Middle);
+            for x in [6.5, 10.0, 14.0, 17.5] {
+                painter.circle_filled(pt(x, 10.0), (s * 0.04).max(1.0), color);
+            }
+            painter.line_segment([pt(7.2, 14.8), pt(16.8, 14.8)], stroke);
+        }
+        Icon::Pause => {
+            painter.rect_filled(r(6.2, 5.2, 3.8, 13.6), CornerRadius::same((s * 0.06) as u8), color);
+            painter.rect_filled(r(14.0, 5.2, 3.8, 13.6), CornerRadius::same((s * 0.06) as u8), color);
+        }
+        Icon::SkipNext => {
+            painter.add(Shape::convex_polygon(
+                vec![pt(5.0, 5.5), pt(14.5, 12.0), pt(5.0, 18.5)],
+                color,
+                Stroke::NONE,
+            ));
+            painter.rect_filled(r(16.5, 5.8, 2.6, 12.4), CornerRadius::same(1), color);
+        }
+        Icon::SkipPrev => {
+            painter.add(Shape::convex_polygon(
+                vec![pt(19.0, 5.5), pt(9.5, 12.0), pt(19.0, 18.5)],
+                color,
+                Stroke::NONE,
+            ));
+            painter.rect_filled(r(4.9, 5.8, 2.6, 12.4), CornerRadius::same(1), color);
+        }
+        Icon::Layers => {
+            painter.line_segment([pt(12.0, 4.0), pt(20.5, 8.5)], stroke);
+            painter.line_segment([pt(20.5, 8.5), pt(12.0, 13.0)], stroke);
+            painter.line_segment([pt(12.0, 13.0), pt(3.5, 8.5)], stroke);
+            painter.line_segment([pt(3.5, 8.5), pt(12.0, 4.0)], stroke);
+            painter.line_segment([pt(4.0, 13.0), pt(12.0, 17.2)], stroke);
+            painter.line_segment([pt(12.0, 17.2), pt(20.0, 13.0)], stroke);
+            painter.line_segment([pt(4.0, 16.8), pt(12.0, 20.8)], stroke);
+            painter.line_segment([pt(12.0, 20.8), pt(20.0, 16.8)], stroke);
+        }
+        Icon::Sparkles => {
+            painter.line_segment([pt(12.0, 3.2), pt(12.0, 20.8)], stroke);
+            painter.line_segment([pt(3.2, 12.0), pt(20.8, 12.0)], stroke);
+            painter.line_segment([pt(6.2, 6.2), pt(17.8, 17.8)], stroke);
+            painter.line_segment([pt(17.8, 6.2), pt(6.2, 17.8)], stroke);
+        }
+        Icon::Clock => {
+            painter.circle_stroke(pt(12.0, 12.0), s * 0.38, stroke);
+            painter.line_segment([pt(12.0, 7.2), pt(12.0, 12.0)], stroke);
+            painter.line_segment([pt(12.0, 12.0), pt(15.6, 14.0)], stroke);
+        }
     }
 }
 
-/// Draws a crisp native Android launcher app icon for `投屏设置` (Desk Settings) inside `rect`.
+/// Draws a crisp continuous superellipse app icon for `投屏设置` (Desk Settings) inside `rect`.
 pub fn draw_android_settings_app_icon(painter: &egui::Painter, rect: Rect) {
-    let radius = (rect.width() * 0.24).round() as u8;
-    // Soft blue-slate Android Material You gradient base
-    let top_col = Color32::from_rgb(0x4A, 0x6B, 0x9C);
-    let bot_col = Color32::from_rgb(0x33, 0x4E, 0x78);
-    painter.rect_filled(rect, CornerRadius::same(radius), bot_col);
-    let top_half = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.center().y + rect.height() * 0.08));
+    let top_col = Color32::from_rgb(0x63, 0x70, 0x85);
+    let bot_col = Color32::from_rgb(0x3A, 0x42, 0x52);
+    crate::ui::liquid_glass::draw_squircle_filled(painter, rect, bot_col, 4.75);
+    let inner = rect.shrink(1.5);
+    let top_half = Rect::from_min_max(inner.min, Pos2::new(inner.right(), inner.center().y + 2.0));
+    let r = (inner.width() * 0.22).round() as u8;
     painter.rect_filled(
         top_half,
         CornerRadius {
-            nw: radius,
-            ne: radius,
+            nw: r,
+            ne: r,
             sw: 0,
             se: 0,
         },
-        top_col,
+        Color32::from_rgba_unmultiplied(top_col.r(), top_col.g(), top_col.b(), 140),
     );
-    // Subtle inner gear circle glow
     painter.circle_filled(
         rect.center(),
-        rect.width() * 0.35,
-        Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+        rect.width() * 0.34,
+        Color32::from_rgba_unmultiplied(255, 255, 255, 26),
     );
-    // Iconic native Android white 6-tooth gear
-    let gear_rect = Rect::from_center_size(rect.center(), Vec2::splat(rect.width() * 0.62));
+    let gear_rect = Rect::from_center_size(rect.center(), Vec2::splat(rect.width() * 0.60));
     draw_icon(painter, gear_rect, Icon::AndroidGear, Color32::WHITE);
 }
 

@@ -108,7 +108,11 @@ pub fn ensure_embedded_runtime() -> Result<Option<PathBuf>, String> {
         let adb_bin = dir.join(ADB_BIN_NAME);
         let server = dir.join("scrcpy-server");
         let ready_flag = dir.join(".runtime_ready");
-        if sentinel.is_file() && adb_bin.is_file() && server.is_file() && ready_flag.is_file() {
+        let non_empty = |p: &Path| {
+            p.is_file() && p.metadata().map(|m| m.len() > 0).unwrap_or(false)
+        };
+        if non_empty(&sentinel) && non_empty(&adb_bin) && non_empty(&server) && ready_flag.is_file()
+        {
             return Ok(Some(dir));
         }
         std::fs::create_dir_all(&dir)
@@ -220,16 +224,52 @@ pub fn open_folder_in_explorer(dir: &Path) -> Result<(), String> {
 /// Opens a local file (e.g., downloaded screenshot) with the OS default viewer.
 pub fn open_file_in_os(path: &Path) -> Result<(), String> {
     #[cfg(windows)]
-    let res = Command::new("explorer.exe").arg(path).spawn();
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let op: Vec<u16> = "open\0".encode_utf16().collect();
+        let mut target: Vec<u16> = path.as_os_str().encode_wide().collect();
+        target.push(0);
+        let hinst = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (hinst as isize) > 32 {
+            return Ok(());
+        }
+        // Fallback to explorer.exe if ShellExecuteW returns an association error
+        return Command::new("explorer.exe")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("无法打开文件 {}: {}", path.display(), e));
+    }
 
     #[cfg(target_os = "macos")]
-    let res = Command::new("open").arg(path).spawn();
+    {
+        return Command::new("open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("无法打开文件 {}: {}", path.display(), e));
+    }
 
     #[cfg(all(not(windows), not(target_os = "macos")))]
-    let res = Command::new("xdg-open").arg(path).spawn();
-
-    res.map(|_| ())
-        .map_err(|e| format!("无法打开文件 {}: {}", path.display(), e))
+    {
+        Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("无法打开文件 {}: {}", path.display(), e))
+    }
 }
 
 #[cfg(test)]

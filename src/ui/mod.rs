@@ -1,7 +1,10 @@
 pub mod deck;
 pub mod files;
 pub mod icons;
+pub mod ios_shell;
+pub mod liquid_glass;
 pub mod preferences;
+pub mod spring;
 pub mod theme;
 pub mod widgets;
 pub mod wireless;
@@ -24,16 +27,25 @@ use crate::ui::theme::Palette;
 use crate::ui::widgets::{studio_button, studio_checkbox, ButtonVariant};
 
 pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
-    // Ensure Material You wallpaper texture is loaded
-    app.ensure_wallpaper_texture(ctx);
+    // Ensure synthesized iOS 26 wallpaper & pre-blurred frosted glass textures are ready
+    app.lg_cache.ensure(ctx, &app.config.wallpaper, p.is_dark);
 
-    // 1. Full-bleed Portrait Canvas (Cool-Slate Frosted Gradient / Dark Material You Wallpaper + Dynamic Stage)
+    let mut stage_rect = ctx.screen_rect();
+    // 1. Full-bleed Portrait Canvas (iOS 26 Procedural Wallpaper + Liquid Glass Stage + Status Bar)
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.canvas).inner_margin(Margin::ZERO))
         .show(ctx, |ui| {
             let full = ui.max_rect();
+            stage_rect = if full.width() >= 680.0 && app.active_tab == ActiveTab::Deck && !app.settings_open {
+                Rect::from_min_max(full.min, Pos2::new(full.left() + 360.0, full.bottom()))
+            } else {
+                full
+            };
             draw_immersive_background(app, ui, full, p);
-            render_top_glass_bar(app, ui, full, p);
+            if !app.settings_open {
+                ios_shell::render_ios_status_bar(app, ui, stage_rect, p);
+                render_top_glass_bar(app, ui, full, p);
+            }
         });
 
     // 2. Active Sheet Overlay
@@ -43,7 +55,7 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
         ActiveTab::Wireless => wireless::render_wireless_sheet(app, ctx, p),
     }
 
-    // 3. Full-Window Native iOS/Android 15+ `投屏设置` App Overlay (GPU-composited Push/Pop)
+    // 3. Full-Window Native iOS 26 Settings Overlay (GPU-composited Push/Pop)
     preferences::render_fullscreen_settings(app, ctx, p);
 
     // 4. Device Switcher Modal Dialog
@@ -51,10 +63,10 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
         render_device_dropdown(app, ctx, p);
     }
 
-    // 5. Redesigned Animated Right-Click Context Menus (with 160ms self-dismiss guard + smart flip)
+    // 5. Redesigned Frosted Context Menus (no speech-bubble tails, 14px iOS card)
     render_context_menus(app, ctx, p);
 
-    // 6. Modals
+    // 6. Modals & App/Settings/Close Alert Sheets
     if app.editing_alias_serial.is_some() {
         render_alias_modal(app, ctx, p);
     }
@@ -64,13 +76,59 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     if app.show_close_dialog {
         render_close_choice_dialog(app, ctx, p);
     }
+    if app.confirm_reset_settings {
+        let lang = app.config.language;
+        let choice = ios_shell::render_ios_alert(
+            ctx,
+            p,
+            "ios_confirm_reset_settings",
+            t(lang, "重置所有配置？", "Reset All Settings?"),
+            t(
+                lang,
+                "此操作将恢复壁纸、投屏编码、虚拟屏与按键设置至出厂默认值。",
+                "Restores wallpaper, codec, virtual display and shortcut options to defaults.",
+            ),
+            &[
+                (t(lang, "确认重置", "Reset Everything"), true, true),
+                (t(lang, "取消", "Cancel"), false, false),
+            ],
+        );
+        if let Some(idx) = choice {
+            app.confirm_reset_settings = false;
+            if idx == 0 {
+                app.reset_all_settings();
+            }
+        }
+    }
 
-    // 7. Frosted Drag-and-Drop Overlay (Order::Tooltip so it covers Files & Deck cleanly)
+    // 7. iOS 26 System Overlays: Control Center, Lock Screen, App Switcher, Spotlight, Shortcuts, Hardware HUD
+    let full_screen = ctx.screen_rect();
+    ios_shell::render_control_center_overlay(app, ctx, p, stage_rect);
+    ios_shell::render_lock_screen_overlay(app, ctx, p, stage_rect);
+    ios_shell::render_app_switcher_overlay(app, ctx, p, full_screen);
+    ios_shell::render_spotlight_overlay(app, ctx, p, full_screen);
+    ios_shell::render_shortcuts_modal(app, ctx, p);
+    ios_shell::render_hardware_bezel_and_volume_hud(app, ctx, p, stage_rect);
+
+    // 8. Night Shift, True Tone & Screen Brightness Dimmer Overlay
+    let fx_painter = ctx.layer_painter(egui::LayerId::new(
+        Order::Foreground,
+        egui::Id::new("ios_display_effects_layer"),
+    ));
+    liquid_glass::paint_display_effects(
+        &fx_painter,
+        full_screen,
+        app.config.night_shift_enabled,
+        app.config.true_tone_enabled,
+        app.config.screen_brightness,
+    );
+
+    // 9. Frosted Drag-and-Drop Overlay
     if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
         render_drop_overlay_layer(app, ctx, p);
     }
 
-    // 8. Toasts & Fixed 1:1 Circular Theme Reveal
+    // 10. Toasts & Fixed 1:1 Circular Theme Reveal
     render_toasts(app, ctx, p);
     if let Some(ThemeRevealState::Animating {
         origin,
@@ -82,95 +140,37 @@ pub fn render_root(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palette) {
     }
 }
 
-/// Renders the background + dynamic mode-aware central preview stage:
-/// - Light Mode: soft cool-gray gradient (#EEF2F6 -> #E2E8F0) with subtle atmospheric shimmer for frosted glass depth
-/// - Dark Mode: preserved Pixel Material You dark wallpaper & veil
+/// Renders the iOS 26 procedural aurora/ocean/sunset/night wallpaper & central device preview stage.
 fn draw_immersive_background(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, rect: Rect, p: &Palette) {
     let painter = ui.painter();
 
-    if !p.is_dark {
-        // Refined iOS/macOS cool-slate vertical gradient (#EEF2F6 -> #E8EEF5 -> #E2E8F0)
-        let top_c = Color32::from_rgb(0xEE, 0xF2, 0xF6);
-        let mid_c = Color32::from_rgb(0xE8, 0xEE, 0xF5);
-        let bot_c = Color32::from_rgb(0xE2, 0xE8, 0xF0);
-        let mid_y = rect.top() + rect.height() * 0.52;
-        let mut grad = Mesh::default();
-        grad.colored_vertex(rect.left_top(), top_c);
-        grad.colored_vertex(rect.right_top(), top_c);
-        grad.colored_vertex(Pos2::new(rect.left(), mid_y), mid_c);
-        grad.colored_vertex(Pos2::new(rect.right(), mid_y), mid_c);
-        grad.colored_vertex(rect.left_bottom(), bot_c);
-        grad.colored_vertex(rect.right_bottom(), bot_c);
-        grad.add_triangle(0, 1, 2);
-        grad.add_triangle(1, 3, 2);
-        grad.add_triangle(2, 3, 4);
-        grad.add_triangle(3, 5, 4);
-        painter.add(Shape::mesh(grad));
+    liquid_glass::paint_wallpaper(painter, rect, &app.lg_cache, if p.is_dark { 0.08 } else { 0.0 });
 
-        // Ultra-soft ambient cool-blue & ice-slate shimmer orbs so frosted glass cards visibly float
-        let orb1 = Pos2::new(rect.left() + rect.width() * 0.22, rect.top() + rect.height() * 0.24);
-        let orb2 = Pos2::new(rect.left() + rect.width() * 0.80, rect.top() + rect.height() * 0.54);
-        for (c, base_r, col) in [
-            (orb1, rect.width() * 0.42, Color32::from_rgb(0x3B, 0x82, 0xF6)),
-            (orb2, rect.width() * 0.38, Color32::from_rgb(0x0E, 0xA5, 0xE9)),
-        ] {
-            for (scale, alpha) in [(1.0_f32, 7u8), (0.68, 10u8), (0.40, 11u8)] {
-                painter.circle_filled(
-                    c,
-                    base_r * scale,
-                    Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), alpha),
-                );
-            }
-        }
-    } else {
-        // Dark Mode preserved untouched
-        if let Some(wp) = &app.wallpaper_texture {
-            let ts = wp.size_vec2();
-            if ts.x > 1.0 && ts.y > 1.0 {
-                let scale = (rect.width() / ts.x).max(rect.height() / ts.y);
-                let draw_w = ts.x * scale;
-                let draw_h = ts.y * scale;
-                let uv_w = (rect.width() / draw_w).clamp(0.0, 1.0);
-                let uv_h = (rect.height() / draw_h).clamp(0.0, 1.0);
-                let uv = Rect::from_min_max(
-                    Pos2::new((1.0 - uv_w) * 0.5, (1.0 - uv_h) * 0.5),
-                    Pos2::new(1.0 - (1.0 - uv_w) * 0.5, 1.0 - (1.0 - uv_h) * 0.5),
-                );
-                painter.image(wp.id(), rect, uv, Color32::WHITE);
-            }
-        }
-        painter.rect_filled(
-            rect,
-            CornerRadius::ZERO,
-            Color32::from_rgba_unmultiplied(0x11, 0x13, 0x18, 145),
-        );
-    }
-
-    // Only draw the central stage when Deck is visible and the bottom drawer isn't covering it
+    // Only draw the central stage when Deck is active on Main Home page (page 1) and drawer/lock/cc are open cleanly
     let is_wide = rect.width() >= 680.0;
     if app.active_tab != ActiveTab::Deck
         || app.settings_open
-        || (!is_wide && app.app_drawer_anim > 0.45)
+        || (!is_wide && (app.app_drawer_anim > 0.45 || app.home_page != 1))
     {
         return;
     }
 
     let stage = if is_wide {
-        // Wide mode: center inside Left Control Column above controls
+        // Wide mode: Left phone column between top device bar (100px) and bottom controls
         Rect::from_min_max(
-            Pos2::new(rect.left() + 18.0, rect.top() + 72.0),
+            Pos2::new(rect.left() + 18.0, rect.top() + 102.0),
             Pos2::new(
                 rect.left() + 342.0,
-                (rect.bottom() - 256.0).max(rect.top() + 190.0),
+                (rect.bottom() - 256.0).max(rect.top() + 210.0),
             ),
         )
     } else {
-        // Portrait mode: center strictly between top bar and collapsed bottom sheet
+        // Portrait Main Home: fits cleanly between iOS Status+Device bar and collapsed dock/sheet
         Rect::from_min_max(
-            Pos2::new(rect.left() + 16.0, rect.top() + 68.0),
+            Pos2::new(rect.left() + 16.0, rect.top() + 102.0),
             Pos2::new(
                 rect.right() - 16.0,
-                (rect.bottom() - 262.0).max(rect.top() + 200.0),
+                (rect.bottom() - 280.0).max(rect.top() + 210.0),
             ),
         )
     };
@@ -1435,35 +1435,19 @@ fn draw_camera_preview_stage(
 }
 
 /// Top floating frosted glass capsule bar:
-/// Single full-width frosted pill containing Left = status dot + device name, Right = refined battery indicator.
+/// Frosted Liquid Glass Device Switcher Capsule positioned below the iOS 26 Status Bar (`y = 56..96`).
 fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, p: &Palette) {
     let lang = app.config.language;
     let is_wide_deck = full.width() >= 680.0 && app.active_tab == ActiveTab::Deck && !app.settings_open;
     let bar_rect = if is_wide_deck {
         Rect::from_min_max(
-            Pos2::new(full.left() + 16.0, full.top() + 16.0),
-            Pos2::new(full.left() + 344.0, full.top() + 60.0),
+            Pos2::new(full.left() + 16.0, full.top() + 56.0),
+            Pos2::new(full.left() + 344.0, full.top() + 96.0),
         )
     } else {
         Rect::from_min_max(
-            Pos2::new(full.left() + 14.0, full.top() + 14.0),
-            Pos2::new(full.right() - 14.0, full.top() + 58.0),
-        )
-    };
-
-    let (pill_bg, pill_hover, pill_ink, pill_border) = if p.is_dark {
-        (
-            Color32::from_rgba_unmultiplied(0x1E, 0x21, 0x28, 240),
-            Color32::from_rgba_unmultiplied(0x28, 0x2C, 0x36, 248),
-            Color32::from_rgb(0xE3, 0xE2, 0xE9),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-        )
-    } else {
-        (
-            Color32::from_rgba_unmultiplied(255, 255, 255, 212),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 240),
-            Color32::from_rgb(0x0F, 0x17, 0x2A),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 238),
+            Pos2::new(full.left() + 16.0, full.top() + 56.0),
+            Pos2::new(full.right() - 16.0, full.top() + 96.0),
         )
     };
 
@@ -1481,7 +1465,7 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
             } else {
                 match dev.state {
                     DeviceState::Online => p.success,
-                    DeviceState::Unauthorized => Color32::from_rgb(0xE3, 0x74, 0x00),
+                    DeviceState::Unauthorized => Color32::from_rgb(0xFF, 0x9F, 0x0A),
                     _ => p.danger,
                 }
             };
@@ -1495,61 +1479,91 @@ fn render_top_glass_bar(app: &mut ScrcpyDeskApp, ui: &mut egui::Ui, full: Rect, 
 
     let mut toggle_dev_menu = false;
     let resp = ui.interact(bar_rect, ui.id().with("unified_top_device_pill"), Sense::click());
-    let bg = if resp.hovered() || app.device_dropdown_open {
-        pill_hover
+    let stage_ref = if is_wide_deck {
+        Rect::from_min_max(full.min, Pos2::new(full.left() + 360.0, full.bottom()))
     } else {
-        pill_bg
+        full
     };
-
-    // Soft layered elevation shadow underneath frosted glass capsule
-    if !p.is_dark {
-        ui.painter().rect_filled(
-            bar_rect.translate(Vec2::new(0.0, 5.0)).expand(1.0),
-            CornerRadius::same(23),
-            Color32::from_rgba_unmultiplied(15, 23, 42, 13),
-        );
-        ui.painter().rect_filled(
-            bar_rect.translate(Vec2::new(0.0, 2.0)),
-            CornerRadius::same(22),
-            Color32::from_rgba_unmultiplied(15, 23, 42, 10),
-        );
-    }
-    ui.painter().rect(
+    liquid_glass::draw_glass_rect(
+        ui.painter(),
+        stage_ref,
         bar_rect,
-        CornerRadius::same(22),
-        bg,
-        Stroke::new(1.0_f32, pill_border),
-        StrokeKind::Inside,
+        20.0,
+        Some(&app.lg_cache),
+        p.is_dark,
+        app.config.clear_icons,
+        app.config.reduce_transparency,
+        if resp.hovered() || app.device_dropdown_open {
+            Some(if p.is_dark {
+                Color32::from_rgba_unmultiplied(44, 48, 58, 175)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 196)
+            })
+        } else if app.active_tab != ActiveTab::Deck {
+            Some(p.surface)
+        } else {
+            None
+        },
     );
 
-    // Left: Status dot + Device name (exact vertical centerline)
+    // Left: Status dot + Device name
     let cy = bar_rect.center().y;
-    ui.painter().circle_filled(
-        Pos2::new(bar_rect.left() + 18.0, cy),
-        4.5,
-        dot_color,
-    );
+    let text_col = if app.active_tab == ActiveTab::Deck && !p.is_dark {
+        Color32::from_rgb(0x11, 0x11, 0x14)
+    } else {
+        p.text_primary
+    };
+    ui.painter()
+        .circle_filled(Pos2::new(bar_rect.left() + 18.0, cy), 4.5, dot_color);
     ui.painter().text(
         Pos2::new(bar_rect.left() + 31.0, cy),
         Align2::LEFT_CENTER,
         &dev_label,
         FontId::proportional(14.0),
-        pill_ink,
+        text_col,
     );
 
-    // Right: Vertically centered battery indicator inside the unified frosted capsule
+    // Right: Spotlight trigger pill + Battery capsule
+    let spot_rect = Rect::from_center_size(Pos2::new(bar_rect.right() - 78.0, cy), Vec2::splat(26.0));
+    let r_spot = ui
+        .interact(spot_rect, ui.id().with("top_spot_btn"), Sense::click())
+        .on_hover_text(t(lang, "Spotlight 全局搜索 (Ctrl+K)", "Spotlight Search (Ctrl+K)"));
+    if r_spot.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.painter().circle_filled(
+            spot_rect.center(),
+            13.0,
+            Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 24),
+        );
+    }
+    draw_icon(
+        ui.painter(),
+        Rect::from_center_size(spot_rect.center(), Vec2::splat(14.0)),
+        Icon::Search,
+        text_col,
+    );
+    if r_spot.clicked() {
+        app.open_spotlight();
+    } else if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+
     if let Some(dev) = &selected {
         if let Some(lvl) = dev.battery_level {
             let bat_w = if dev.is_charging { 56.0 } else { 46.0 };
-            let bat_center = Pos2::new(bar_rect.right() - 14.0 - bat_w * 0.5, cy);
+            let bat_center = Pos2::new(bar_rect.right() - 12.0 - bat_w * 0.5, cy);
             draw_android17_battery(ui.painter(), bat_center, lvl, dev.is_charging, p.is_dark);
         }
+    } else {
+        draw_icon(
+            ui.painter(),
+            Rect::from_center_size(Pos2::new(bar_rect.right() - 22.0, cy), Vec2::splat(14.0)),
+            Icon::ChevronDown,
+            text_col,
+        );
     }
 
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if resp.clicked() {
+    if resp.clicked() && !r_spot.clicked() {
         toggle_dev_menu = true;
     }
 
@@ -2262,33 +2276,23 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
             .any(|a| a.package == app_info.package);
         let has_custom = app.config.app_overrides.contains_key(&app_info.package);
 
-        let bubble_bg = if p.is_dark {
-            Color32::from_rgb(0x28, 0x2C, 0x36)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 246)
-        };
+        let bubble_bg = p.menu_bg();
 
         let area_resp = egui::Area::new(egui::Id::new("app_icon_ctx_menu_v7"))
             .order(Order::Foreground)
             .fixed_pos(clamped)
             .show(ctx, |ui| {
                 ui.multiply_opacity(ease.max(0.08));
-                let frame_resp = Frame::new()
+                let _frame_resp = Frame::new()
                     .fill(bubble_bg)
-                    .stroke(Stroke::new(
-                        1.0_f32,
-                        if p.is_dark {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
-                        } else {
-                            Color32::from_rgba_unmultiplied(15, 23, 42, 20)
-                        },
-                    ))
-                    .corner_radius(CornerRadius::same(22))
+                    .stroke(Stroke::new(0.6_f32, p.border))
+                    .corner_radius(CornerRadius::same(14))
                     .shadow(p.toast_shadow)
-                    .inner_margin(Margin::symmetric(6, 8))
+                    .inner_margin(Margin::symmetric(0, 4))
                     .show(ui, |ui| {
-                        ui.set_min_width(menu_w - 12.0);
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                        let inner_w = menu_w;
+                        ui.set_min_width(inner_w);
+                        ui.spacing_mut().item_spacing.y = 0.0;
 
                         let items: [(Icon, &str, bool); 4] = [
                             (
@@ -2322,38 +2326,40 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                         ];
 
                         for (idx, (ic, lbl, active_tint)) in items.iter().enumerate() {
-                            let (r, resp) = ui.allocate_exact_size(
-                                Vec2::new(menu_w - 12.0, 40.0),
-                                Sense::click(),
-                            );
-                            if resp.hovered() {
-                                ui.painter().rect_filled(
-                                    r,
-                                    CornerRadius::same(14),
-                                    if p.is_dark {
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 18)
-                                    } else {
-                                        Color32::from_rgba_unmultiplied(11, 87, 208, 20)
-                                    },
+                            if idx > 0 {
+                                ui.painter().line_segment(
+                                    [
+                                        Pos2::new(ui.cursor().left() + 12.0, ui.cursor().top()),
+                                        Pos2::new(
+                                            ui.cursor().left() + inner_w - 12.0,
+                                            ui.cursor().top(),
+                                        ),
+                                    ],
+                                    Stroke::new(0.5_f32, p.border),
                                 );
+                            }
+                            let (r, resp) =
+                                ui.allocate_exact_size(Vec2::new(inner_w, 40.0), Sense::click());
+                            if resp.hovered() {
+                                ui.painter().rect_filled(r, CornerRadius::ZERO, p.surface_hover);
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                             }
                             let ic_col = if *active_tint { p.accent } else { p.text_primary };
-                            draw_icon(
-                                ui.painter(),
-                                Rect::from_center_size(
-                                    Pos2::new(r.left() + 24.0, r.center().y),
-                                    Vec2::splat(18.0),
-                                ),
-                                *ic,
-                                ic_col,
-                            );
                             ui.painter().text(
-                                Pos2::new(r.left() + 48.0, r.center().y),
+                                Pos2::new(r.left() + 14.0, r.center().y),
                                 Align2::LEFT_CENTER,
                                 *lbl,
                                 FontId::proportional(theme::type_scale::BODY),
                                 p.text_primary,
+                            );
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(
+                                    Pos2::new(r.right() - 22.0, r.center().y),
+                                    Vec2::splat(16.0),
+                                ),
+                                *ic,
+                                ic_col,
                             );
                             if resp.clicked() {
                                 match idx {
@@ -2402,24 +2408,6 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                             }
                         }
                     });
-
-                // Speech-bubble pointer triangle matching Pixel Launcher (image_2.png)
-                let br = frame_resp.response.rect;
-                let tip_x = pos.x.clamp(br.left() + 26.0, br.right() - 26.0);
-                let tri = if place_above {
-                    vec![
-                        Pos2::new(tip_x - 7.0, br.bottom() - 1.0),
-                        Pos2::new(tip_x + 7.0, br.bottom() - 1.0),
-                        Pos2::new(tip_x, br.bottom() + 7.0),
-                    ]
-                } else {
-                    vec![
-                        Pos2::new(tip_x - 7.0, br.top() + 1.0),
-                        Pos2::new(tip_x + 7.0, br.top() + 1.0),
-                        Pos2::new(tip_x, br.top() - 7.0),
-                    ]
-                };
-                ui.painter().add(Shape::convex_polygon(tri, bubble_bg, Stroke::NONE));
             });
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -2438,16 +2426,17 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
         }
     }
 
-    // 2. File Manager Entry Context Menu (unified Pixel Launcher M3 Expressive bubble matching main screen)
+    // 2. File Manager Entry Context Menu (iOS 26 .ios-ctx-menu frosted 14px card, trailing SF icons + 6px destructive group sep)
     if let Some((pos, entry)) = app.file_context_menu.clone() {
         let is_apk = !entry.is_dir && entry.name.to_ascii_lowercase().ends_with(".apk");
-        let menu_w = 224.0_f32;
+        let menu_w = 228.0_f32;
 
         #[derive(Clone, Copy)]
         enum FileMenuAction {
             InstallApk,
             Open,
             Download,
+            CopyPath,
             Rename,
             MultiSelect,
             Delete,
@@ -2459,7 +2448,7 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
             Danger,
         }
 
-        let mut items: Vec<(Icon, &str, FileMenuAction, RowTone)> = Vec::with_capacity(6);
+        let mut items: Vec<(Icon, &str, FileMenuAction, RowTone)> = Vec::with_capacity(7);
         if is_apk {
             items.push((
                 Icon::Package,
@@ -2490,6 +2479,12 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
             ));
         }
         items.push((
+            Icon::Copy,
+            t(lang, "复制远程路径", "Copy Remote Path"),
+            FileMenuAction::CopyPath,
+            RowTone::Normal,
+        ));
+        items.push((
             Icon::Edit,
             t(lang, "重命名", "Rename"),
             FileMenuAction::Rename,
@@ -2508,7 +2503,7 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
             RowTone::Danger,
         ));
 
-        let menu_h = 34.0 + items.len() as f32 * 42.0 + 18.0;
+        let menu_h = 34.0 + items.len() as f32 * 40.0 + 18.0;
         let place_above = pos.y - menu_h - 14.0 >= screen.top() + 12.0;
         let clamped_x = (pos.x - menu_w * 0.5).clamp(
             screen.left() + 12.0,
@@ -2523,43 +2518,32 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
         let clamped = Pos2::new(clamped_x, clamped_y);
         let mut close = false;
 
-        let bubble_bg = if p.is_dark {
-            Color32::from_rgb(0x28, 0x2C, 0x36)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 246)
-        };
-        let border_col = if p.is_dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
-        } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 20)
-        };
-
+        let bubble_bg = p.menu_bg();
         let area_resp = egui::Area::new(egui::Id::new("file_ctx_menu_v7"))
             .order(Order::Tooltip)
             .fixed_pos(clamped)
             .show(ctx, |ui| {
                 ui.multiply_opacity(ease.max(0.08));
-                let frame_resp = Frame::new()
+                let _frame_resp = Frame::new()
                     .fill(bubble_bg)
-                    .stroke(Stroke::new(1.0_f32, border_col))
-                    .corner_radius(CornerRadius::same(22))
+                    .stroke(Stroke::new(0.6_f32, p.border))
+                    .corner_radius(CornerRadius::same(14))
                     .shadow(p.toast_shadow)
-                    .inner_margin(Margin::symmetric(6, 8))
+                    .inner_margin(Margin::symmetric(0, 4))
                     .show(ui, |ui| {
-                        let inner_w = menu_w - 12.0;
+                        let inner_w = menu_w;
                         ui.set_min_width(inner_w);
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().item_spacing.y = 0.0;
 
-                        // Compact filename caption pill at top of bubble
-                        let short_n: String = if entry.name.chars().count() > 20 {
-                            format!("{}…", entry.name.chars().take(19).collect::<String>())
+                        let short_n: String = if entry.name.chars().count() > 22 {
+                            format!("{}…", entry.name.chars().take(21).collect::<String>())
                         } else {
                             entry.name.clone()
                         };
                         let (hdr_r, _) =
-                            ui.allocate_exact_size(Vec2::new(inner_w, 24.0), Sense::hover());
+                            ui.allocate_exact_size(Vec2::new(inner_w, 26.0), Sense::hover());
                         ui.painter().text(
-                            Pos2::new(hdr_r.left() + 16.0, hdr_r.center().y),
+                            Pos2::new(hdr_r.left() + 14.0, hdr_r.center().y),
                             Align2::LEFT_CENTER,
                             &short_n,
                             FontId::proportional(11.5),
@@ -2567,37 +2551,42 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                         );
                         ui.painter().line_segment(
                             [
-                                Pos2::new(hdr_r.left() + 12.0, hdr_r.bottom() - 1.0),
-                                Pos2::new(hdr_r.right() - 12.0, hdr_r.bottom() - 1.0),
+                                Pos2::new(hdr_r.left(), hdr_r.bottom() - 0.5),
+                                Pos2::new(hdr_r.right(), hdr_r.bottom() - 0.5),
                             ],
-                            Stroke::new(1.0_f32, border_col),
+                            Stroke::new(0.5_f32, p.border),
                         );
 
-                        for (ic, lbl, action, tone) in &items {
+                        for (idx, (ic, lbl, action, tone)) in items.iter().enumerate() {
                             if matches!(tone, RowTone::Danger) {
                                 let (div_r, _) =
                                     ui.allocate_exact_size(Vec2::new(inner_w, 6.0), Sense::hover());
+                                ui.painter().rect_filled(
+                                    div_r,
+                                    CornerRadius::ZERO,
+                                    p.menu_group_sep(),
+                                );
+                            } else if idx > 0 {
                                 ui.painter().line_segment(
                                     [
-                                        Pos2::new(div_r.left() + 12.0, div_r.center().y),
-                                        Pos2::new(div_r.right() - 12.0, div_r.center().y),
+                                        Pos2::new(ui.cursor().left() + 12.0, ui.cursor().top()),
+                                        Pos2::new(
+                                            ui.cursor().left() + inner_w - 12.0,
+                                            ui.cursor().top(),
+                                        ),
                                     ],
-                                    Stroke::new(1.0_f32, border_col),
+                                    Stroke::new(0.5_f32, p.border),
                                 );
                             }
 
                             let (r, resp) =
-                                ui.allocate_exact_size(Vec2::new(inner_w, 40.0), Sense::click());
+                                ui.allocate_exact_size(Vec2::new(inner_w, 39.0), Sense::click());
                             if resp.hovered() {
                                 let hov_bg = match tone {
                                     RowTone::Danger => p.danger_soft,
-                                    _ if p.is_dark => {
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 18)
-                                    }
-                                    _ => Color32::from_rgba_unmultiplied(37, 99, 235, 18),
+                                    _ => p.surface_hover,
                                 };
-                                ui.painter()
-                                    .rect_filled(r, CornerRadius::same(14), hov_bg);
+                                ui.painter().rect_filled(r, CornerRadius::ZERO, hov_bg);
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                             }
                             let (ic_col, txt_col) = match tone {
@@ -2605,21 +2594,21 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                                 RowTone::Accent => (p.accent, p.accent_text),
                                 RowTone::Danger => (p.danger, p.danger),
                             };
-                            draw_icon(
-                                ui.painter(),
-                                Rect::from_center_size(
-                                    Pos2::new(r.left() + 24.0, r.center().y),
-                                    Vec2::splat(18.0),
-                                ),
-                                *ic,
-                                ic_col,
-                            );
                             ui.painter().text(
-                                Pos2::new(r.left() + 48.0, r.center().y),
+                                Pos2::new(r.left() + 14.0, r.center().y),
                                 Align2::LEFT_CENTER,
                                 *lbl,
                                 FontId::proportional(theme::type_scale::BODY),
                                 txt_col,
+                            );
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(
+                                    Pos2::new(r.right() - 22.0, r.center().y),
+                                    Vec2::splat(16.0),
+                                ),
+                                *ic,
+                                ic_col,
                             );
                             if resp.clicked() {
                                 match action {
@@ -2635,6 +2624,14 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                                     }
                                     FileMenuAction::Download => {
                                         app.download_remote_file(&entry);
+                                    }
+                                    FileMenuAction::CopyPath => {
+                                        let tip = if lang.is_en() {
+                                            format!("Copied path: {}", entry.full_path)
+                                        } else {
+                                            format!("已复制路径：{}", entry.full_path)
+                                        };
+                                        app.copy_to_clipboard(ctx, &entry.full_path, &tip);
                                     }
                                     FileMenuAction::Rename => {
                                         app.fm_renaming = Some((entry.clone(), entry.name.clone()));
@@ -2655,25 +2652,6 @@ fn render_context_menus(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &Palett
                             }
                         }
                     });
-
-                // Speech-bubble pointer triangle matching main screen app context menu
-                let br = frame_resp.response.rect;
-                let tip_x = pos.x.clamp(br.left() + 26.0, br.right() - 26.0);
-                let tri = if place_above {
-                    vec![
-                        Pos2::new(tip_x - 7.0, br.bottom() - 1.0),
-                        Pos2::new(tip_x + 7.0, br.bottom() - 1.0),
-                        Pos2::new(tip_x, br.bottom() + 7.0),
-                    ]
-                } else {
-                    vec![
-                        Pos2::new(tip_x - 7.0, br.top() + 1.0),
-                        Pos2::new(tip_x + 7.0, br.top() + 1.0),
-                        Pos2::new(tip_x, br.top() - 7.0),
-                    ]
-                };
-                ui.painter()
-                    .add(Shape::convex_polygon(tri, bubble_bg, Stroke::NONE));
             });
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -2810,7 +2788,6 @@ fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
     let mut do_quit = false;
     let mut do_cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
-    // Subtle modal scrim
     let screen = ctx.screen_rect();
     egui::Area::new(egui::Id::new("close_prompt_scrim"))
         .order(Order::Tooltip)
@@ -2820,13 +2797,14 @@ fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
             ui.painter().rect_filled(
                 screen,
                 CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 140 } else { 85 }),
+                Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 145 } else { 95 }),
             );
             if resp.clicked() {
                 do_cancel = true;
             }
         });
 
+    let card_w = 274.0_f32;
     egui::Window::new("close_prompt_dialog")
         .title_bar(false)
         .collapsible(false)
@@ -2835,78 +2813,82 @@ fn render_close_choice_dialog(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .frame(
             Frame::new()
-                .fill(p.surface)
-                .stroke(Stroke::NONE)
-                .corner_radius(CornerRadius::same(28))
+                .fill(p.menu_bg())
+                .stroke(Stroke::new(0.8_f32, p.border))
+                .corner_radius(CornerRadius::same(16))
                 .shadow(p.toast_shadow)
-                .inner_margin(Margin::same(22)),
+                .inner_margin(Margin::ZERO),
         )
-        .fixed_size(Vec2::new(340.0, 0.0))
+        .fixed_size(Vec2::new(card_w, 0.0))
         .show(ctx, |ui| {
-            ui.set_width(300.0);
-            ui.label(
-                RichText::new(t(lang, "关闭 Scrcpy Desk", "Close Scrcpy Desk"))
-                    .size(theme::type_scale::TITLE_LG)
-                    .strong()
-                    .color(p.text_primary),
-            );
-            ui.add_space(10.0);
-            ui.label(
-                RichText::new(t(
-                    lang,
-                    "关闭窗口时希望如何处理？最小化到托盘后，左键托盘图标即可快速打开投屏。",
-                    "How would you like to close the window? When minimized to tray, left-clicking the tray icon launches mirroring directly.",
-                ))
-                .size(theme::type_scale::BODY)
-                .color(p.text_secondary),
-            );
-            ui.add_space(14.0);
-            studio_checkbox(
-                ui,
-                p,
-                &mut app.close_remember_choice,
-                t(lang, "记住我的选择", "Remember my choice"),
-            );
-            ui.add_space(18.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if studio_button(
-                    ui,
-                    p,
-                    t(lang, "最小化到托盘", "To tray"),
-                    None,
-                    ButtonVariant::Primary,
-                    true,
-                )
-                .clicked()
-                {
-                    do_tray = true;
-                }
-                if studio_button(
-                    ui,
-                    p,
-                    t(lang, "直接退出", "Quit"),
-                    None,
-                    ButtonVariant::Subtle,
-                    true,
-                )
-                .clicked()
-                {
-                    do_quit = true;
-                }
-                if studio_button(
-                    ui,
-                    p,
-                    t(lang, "取消", "Cancel"),
-                    None,
-                    ButtonVariant::Subtle,
-                    true,
-                )
-                .clicked()
-                {
-                    do_cancel = true;
-                }
+            ui.set_width(card_w);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            Frame::new().inner_margin(Margin::symmetric(18, 16)).show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new(t(lang, "关闭 Scrcpy Desk", "Close Scrcpy Desk"))
+                            .size(16.5)
+                            .strong()
+                            .color(p.text_primary),
+                    );
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(t(
+                                lang,
+                                "关闭窗口时希望如何处理？最小化到托盘后，左键托盘图标即可快速打开投屏。",
+                                "How would you like to close the window? When minimized to tray, clicking the tray icon launches mirroring directly.",
+                            ))
+                            .size(12.5)
+                            .color(p.text_secondary),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(10.0);
+                    studio_checkbox(
+                        ui,
+                        p,
+                        &mut app.close_remember_choice,
+                        t(lang, "记住我的选择", "Remember my choice"),
+                    );
+                });
             });
+
+            // iOS 26 Full-Width Vertically Stacked Hairline Alert Action Buttons
+            for (idx, (lbl, color, bold)) in [
+                (t(lang, "最小化到托盘", "Minimize to Tray"), p.accent, true),
+                (t(lang, "直接退出", "Quit Scrcpy Desk"), p.danger, false),
+                (t(lang, "取消", "Cancel"), p.accent, false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (row_r, resp) =
+                    ui.allocate_exact_size(Vec2::new(card_w, 44.0), Sense::click());
+                ui.painter().line_segment(
+                    [row_r.left_top(), row_r.right_top()],
+                    Stroke::new(0.6_f32, p.border),
+                );
+                if resp.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    ui.painter()
+                        .rect_filled(row_r, CornerRadius::ZERO, p.surface_hover);
+                }
+                ui.painter().text(
+                    row_r.center(),
+                    Align2::CENTER_CENTER,
+                    lbl,
+                    FontId::proportional(if bold { 16.0 } else { 15.5 }),
+                    color,
+                );
+                if resp.clicked() {
+                    match idx {
+                        0 => do_tray = true,
+                        1 => do_quit = true,
+                        _ => do_cancel = true,
+                    }
+                }
+            }
         });
 
     if do_tray {

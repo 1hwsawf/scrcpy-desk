@@ -5,12 +5,13 @@ use eframe::egui::{
     Sense, Stroke, StrokeKind, Vec2,
 };
 
-use crate::adb::DeviceState;
+use crate::adb::{DeviceState, KeyAction};
 use crate::app::{ActiveTab, LogLevel, ScrcpyDeskApp};
-use crate::config::LaunchMode;
+use crate::config::{IconAppearance, LaunchMode};
 use crate::i18n::t;
 use crate::scrcpy::AndroidAppInfo;
 use crate::ui::icons::{draw_android_settings_app_icon, draw_icon, Icon};
+use crate::ui::liquid_glass;
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{studio_button, studio_checkbox, ButtonVariant};
 
@@ -21,22 +22,11 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
     let screen = ctx.screen_rect();
     let is_wide = screen.width() >= 680.0;
 
-    let glass_sheet_bg = if p.is_dark {
-        Color32::from_rgba_unmultiplied(0x19, 0x1C, 0x24, 226)
-    } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 226)
-    };
-    let glass_stroke = if p.is_dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 28)
-    } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 246)
-    };
-
     if is_wide {
-        // Large-screen Dual-Pane Workspace (328px left + 16px gap + spacious right):
+        let stage_left = Rect::from_min_max(screen.min, Pos2::new(screen.left() + 360.0, screen.bottom()));
         let ctrl_h = 228.0_f32;
         let left_rect = Rect::from_min_max(
-            Pos2::new(screen.left() + 16.0, (screen.bottom() - 16.0 - ctrl_h).max(screen.top() + 80.0)),
+            Pos2::new(screen.left() + 16.0, (screen.bottom() - 16.0 - ctrl_h).max(screen.top() + 104.0)),
             Pos2::new(screen.left() + 344.0, screen.bottom() - 16.0),
         );
         egui::Area::new(egui::Id::new("wide_left_deck_v10"))
@@ -45,11 +35,23 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
             .show(ctx, |ui| {
                 ui.set_min_size(left_rect.size());
                 ui.set_max_size(left_rect.size());
+                liquid_glass::draw_glass_rect(
+                    ui.painter(),
+                    stage_left,
+                    left_rect,
+                    24.0,
+                    Some(&app.lg_cache),
+                    p.is_dark,
+                    app.config.clear_icons,
+                    app.config.reduce_transparency,
+                    Some(if p.is_dark {
+                        Color32::from_rgba_unmultiplied(24, 26, 34, 212)
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 216)
+                    }),
+                );
                 Frame::new()
-                    .fill(glass_sheet_bg)
-                    .stroke(Stroke::new(1.0_f32, glass_stroke))
-                    .corner_radius(CornerRadius::same(22))
-                    .shadow(p.card_shadow)
+                    .fill(Color32::TRANSPARENT)
                     .inner_margin(Margin::same(14))
                     .show(ui, |ui| {
                         let inner_sz = left_rect.size() - Vec2::splat(28.0);
@@ -59,22 +61,11 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                     });
             });
 
-        // Right Pane: Spacious Expanded App Launcher Workspace (guaranteed 16px gap from left pane)
         let right_rect = Rect::from_min_max(
             Pos2::new(screen.left() + 360.0, screen.top() + 16.0),
             Pos2::new(screen.right() - 16.0, screen.bottom() - 16.0),
         );
         if right_rect.width() >= 260.0 {
-            let right_bg = if p.is_dark {
-                Color32::from_rgb(0x15, 0x18, 0x20)
-            } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 214)
-            };
-            let right_stroke = if p.is_dark {
-                Stroke::NONE
-            } else {
-                Stroke::new(1.0_f32, glass_stroke)
-            };
             egui::Area::new(egui::Id::new("wide_right_workspace_v10"))
                 .order(Order::Middle)
                 .fixed_pos(right_rect.min)
@@ -82,11 +73,23 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
                     ui.set_clip_rect(right_rect);
                     ui.set_min_size(right_rect.size());
                     ui.set_max_size(right_rect.size());
+                    liquid_glass::draw_glass_rect(
+                        ui.painter(),
+                        screen,
+                        right_rect,
+                        24.0,
+                        Some(&app.lg_cache),
+                        p.is_dark,
+                        app.config.clear_icons,
+                        app.config.reduce_transparency,
+                        Some(if p.is_dark {
+                            Color32::from_rgba_unmultiplied(21, 24, 32, 224)
+                        } else {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 220)
+                        }),
+                    );
                     Frame::new()
-                        .fill(right_bg)
-                        .stroke(right_stroke)
-                        .corner_radius(CornerRadius::same(24))
-                        .shadow(p.card_shadow)
+                        .fill(Color32::TRANSPARENT)
                         .inner_margin(Margin::same(18))
                         .show(ui, |ui| {
                             ui.set_min_size(right_rect.size() - Vec2::splat(36.0));
@@ -98,160 +101,1043 @@ pub fn render_immersive_deck(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p: &P
         return;
     }
 
+    // Compact / Portrait iOS 26 4-Page Home & Expanded App Drawer
     let anim = app.app_drawer_anim.clamp(0.0, 1.0);
-    let collapsed_h = 248.0_f32;
-    let expanded_h = (screen.height() - 74.0).max(420.0);
-    let sheet_h = collapsed_h + (expanded_h - collapsed_h) * anim;
+    if anim > 0.04 {
+        let collapsed_h = 248.0_f32;
+        let expanded_h = (screen.height() - 102.0).max(420.0);
+        let sheet_h = collapsed_h + (expanded_h - collapsed_h) * anim;
+        let sheet_rect = Rect::from_min_max(
+            Pos2::new(screen.left(), screen.bottom() - sheet_h),
+            Pos2::new(screen.right(), screen.bottom()),
+        );
+        let travel = (expanded_h - collapsed_h).max(120.0);
 
-    let sheet_rect = Rect::from_min_max(
-        Pos2::new(screen.left(), screen.bottom() - sheet_h),
-        Pos2::new(screen.right(), screen.bottom()),
-    );
+        egui::Area::new(egui::Id::new("immersive_bottom_sheet_v7"))
+            .order(Order::Middle)
+            .fixed_pos(sheet_rect.min)
+            .show(ctx, |ui| {
+                ui.set_min_size(sheet_rect.size());
+                ui.set_max_size(sheet_rect.size());
+                let sheet_cr = CornerRadius {
+                    nw: 28,
+                    ne: 28,
+                    sw: 0,
+                    se: 0,
+                };
+                Frame::new()
+                    .fill(if p.is_dark {
+                        Color32::from_rgba_unmultiplied(20, 22, 28, 244)
+                    } else {
+                        Color32::from_rgba_unmultiplied(245, 246, 252, 242)
+                    })
+                    .stroke(Stroke::new(0.8_f32, p.border))
+                    .corner_radius(sheet_cr)
+                    .shadow(p.toast_shadow)
+                    .inner_margin(Margin::symmetric(16, 10))
+                    .show(ui, |ui| {
+                        ui.set_min_size(sheet_rect.size() - Vec2::new(32.0, 20.0));
+                        ui.set_max_size(sheet_rect.size() - Vec2::new(32.0, 20.0));
+                        render_sheet_handle(app, ui, p, travel);
+                        ui.add_space(6.0);
+                        render_expanded_app_drawer(app, ctx, ui, p);
+                    });
+            });
+        return;
+    }
 
-    // Compact per-window session pills floating right above the collapsed sheet
-    // (In VirtualDisplay mode, active VD apps are prominently shown on the central preview stage)
-    if anim < 0.25 && !app.settings_open {
-        if let Some(serial) = app.selected_serial.clone() {
-            let sessions: Vec<_> = app
-                .scrcpy
-                .active_sessions_for(&serial)
-                .into_iter()
-                .filter(|(_, _, mode, _)| {
-                    !(app.config.launch_mode == LaunchMode::VirtualDisplay
-                        && *mode == LaunchMode::VirtualDisplay)
-                })
-                .collect();
-            if !sessions.is_empty() {
-                let pill_y = (sheet_rect.top() - 36.0).max(screen.top() + 58.0);
-                let mut close_key: Option<String> = None;
-                egui::Area::new(egui::Id::new("active_session_pills_v8"))
-                    .order(Order::Middle)
-                    .fixed_pos(Pos2::new(screen.left() + 14.0, pill_y))
-                    .show(ctx, |ui| {
-                        ui.set_max_width(screen.width() - 28.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-                            for (key, label, _mode, _pkg) in &sessions {
-                                let glass = Color32::from_rgba_unmultiplied(15, 23, 42, 168);
-                                let stroke = Color32::from_rgba_unmultiplied(255, 255, 255, 58);
-                                Frame::new()
-                                    .fill(glass)
-                                    .stroke(Stroke::new(1.0_f32, stroke))
-                                    .corner_radius(CornerRadius::same(14))
-                                    .inner_margin(Margin::symmetric(9, 4))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 5.0;
-                                            let (dot_r, _) = ui.allocate_exact_size(
-                                                Vec2::splat(6.0),
-                                                Sense::hover(),
-                                            );
-                                            ui.painter().circle_filled(
-                                                dot_r.center(),
-                                                3.0,
-                                                p.success,
-                                            );
-                                            ui.label(
-                                                RichText::new(label)
-                                                    .size(11.5)
-                                                    .color(Color32::WHITE),
-                                            );
-                                            let (xr, xresp) = ui.allocate_exact_size(
-                                                Vec2::splat(14.0),
-                                                Sense::click(),
-                                            );
-                                            draw_icon(
-                                                ui.painter(),
-                                                Rect::from_center_size(
-                                                    xr.center(),
-                                                    Vec2::splat(10.0),
-                                                ),
-                                                Icon::Close,
-                                                if xresp.hovered() {
-                                                    p.danger
-                                                } else {
-                                                    Color32::from_rgba_unmultiplied(
-                                                        255, 255, 255, 200,
-                                                    )
-                                                },
-                                            );
-                                            if xresp.hovered() {
-                                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                            }
-                                            if xresp.clicked() {
-                                                close_key = Some(key.clone());
-                                            }
-                                        });
-                                    });
+    if !app.lock_open && !app.cc_open && !app.spotlight_open && !app.switcher_open {
+        let pager_rect = Rect::from_min_max(
+            Pos2::new(screen.left(), screen.top() + 102.0),
+            Pos2::new(screen.right(), (screen.bottom() - 126.0).max(screen.top() + 260.0)),
+        );
+
+        match app.home_page {
+            0 => render_ios_today_view_page(app, ctx, p, screen, pager_rect),
+            1 => render_ios_main_home_controls(app, ctx, p, screen, pager_rect),
+            2 => render_ios_apps_grid_page(app, ctx, p, screen, pager_rect),
+            _ => render_ios_app_library_page(app, ctx, p, screen, pager_rect),
+        }
+
+        render_ios_page_indicator_pill(app, ctx, p, screen);
+        render_ios_concentric_dock(app, ctx, p, screen);
+    }
+}
+
+/// Portrait Page 0 (Today View): Spotlight Search Pill, Batteries & Device Link summary, Quick 5-Key Remote + Push Text, Smart Stack.
+fn render_ios_today_view_page(
+    app: &mut ScrcpyDeskApp,
+    ctx: &egui::Context,
+    p: &Palette,
+    stage_rect: Rect,
+    pager_rect: Rect,
+) {
+    let lang = app.config.language;
+    let selected = app.selected_device().cloned();
+    let is_online = selected.as_ref().is_some_and(|d| d.state == DeviceState::Online);
+    let serial = selected.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
+
+    egui::Area::new(egui::Id::new("ios_today_view_page"))
+        .order(Order::Middle)
+        .fixed_pos(pager_rect.min)
+        .show(ctx, |ui| {
+            ui.set_min_size(pager_rect.size());
+            ui.set_max_size(pager_rect.size());
+            Frame::new().inner_margin(Margin::symmetric(16, 4)).show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let (sp_r, r_sp) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
+                    liquid_glass::draw_glass_rect(
+                        ui.painter(),
+                        stage_rect,
+                        sp_r,
+                        19.0,
+                        Some(&app.lg_cache),
+                        p.is_dark,
+                        app.config.clear_icons,
+                        app.config.reduce_transparency,
+                        None,
+                    );
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_center_size(Pos2::new(sp_r.left() + 18.0, sp_r.center().y), Vec2::splat(15.0)),
+                        Icon::Search,
+                        Color32::WHITE,
+                    );
+                    ui.painter().text(
+                        Pos2::new(sp_r.left() + 36.0, sp_r.center().y),
+                        Align2::LEFT_CENTER,
+                        t(lang, "搜索全部应用、投屏模式与设置...", "Search apps, modes & settings..."),
+                        FontId::proportional(13.0),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 225),
+                    );
+                    if r_sp.clicked() {
+                        app.open_spotlight();
+                    }
+
+                    ui.add_space(10.0);
+
+                    let (bat_r, _) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 94.0), Sense::hover());
+                    liquid_glass::draw_glass_rect(
+                        ui.painter(),
+                        stage_rect,
+                        bat_r,
+                        24.0,
+                        Some(&app.lg_cache),
+                        p.is_dark,
+                        app.config.clear_icons,
+                        app.config.reduce_transparency,
+                        None,
+                    );
+                    let bat_pct = selected.as_ref().and_then(|d| d.battery_level).unwrap_or(0);
+                    ui.painter().text(
+                        Pos2::new(bat_r.left() + 16.0, bat_r.top() + 20.0),
+                        Align2::LEFT_CENTER,
+                        t(lang, "电池与连接概览", "Batteries & Link"),
+                        FontId::proportional(12.5),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 210),
+                    );
+                    let dev_name = selected
+                        .as_ref()
+                        .map(|d| app.device_display_name(d))
+                        .unwrap_or_else(|| t(lang, "未连接安卓手机", "No Phone Connected").to_string());
+                    ui.painter().text(
+                        Pos2::new(bat_r.left() + 16.0, bat_r.top() + 46.0),
+                        Align2::LEFT_CENTER,
+                        dev_name,
+                        FontId::proportional(16.0),
+                        Color32::WHITE,
+                    );
+                    ui.painter().text(
+                        Pos2::new(bat_r.left() + 16.0, bat_r.bottom() - 20.0),
+                        Align2::LEFT_CENTER,
+                        if is_online {
+                            format!(
+                                "{} {}% · {}Hz · {} {}",
+                                t(lang, "电量", "Battery"),
+                                bat_pct,
+                                app.monitor_max_fps,
+                                app.scrcpy.active_count(),
+                                t(lang, "路投屏运行中", "active mirrors")
+                            )
+                        } else {
+                            t(lang, "请通过 USB 或无线 ADB 配对连接", "Connect via USB or Wireless QR").to_string()
+                        },
+                        FontId::proportional(11.5),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 195),
+                    );
+
+                    ui.add_space(10.0);
+
+                    let (rem_r, _) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 124.0), Sense::hover());
+                    liquid_glass::draw_glass_rect(
+                        ui.painter(),
+                        stage_rect,
+                        rem_r,
+                        24.0,
+                        Some(&app.lg_cache),
+                        p.is_dark,
+                        app.config.clear_icons,
+                        app.config.reduce_transparency,
+                        None,
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rem_r.shrink(14.0)), |ui| {
+                        ui.label(
+                            RichText::new(t(lang, "快捷遥控与文字推送", "Remote Keys & Push Text"))
+                                .size(12.5)
+                                .strong()
+                                .color(Color32::WHITE),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let btn_w = ((ui.available_width() - 24.0) / 5.0).max(38.0);
+                            for (ic, action, lbl) in [
+                                (Icon::Sun, KeyAction::WakeUp, t(lang, "唤醒", "Wake")),
+                                (Icon::Power, KeyAction::Power, t(lang, "电源", "Power")),
+                                (Icon::Home, KeyAction::Home, t(lang, "主页", "Home")),
+                                (Icon::Back, KeyAction::Back, t(lang, "返回", "Back")),
+                                (Icon::Moon, KeyAction::Sleep, t(lang, "熄屏", "Sleep")),
+                            ] {
+                                let (br, r) =
+                                    ui.allocate_exact_size(Vec2::new(btn_w, 34.0), Sense::click());
+                                ui.painter().rect_filled(
+                                    br,
+                                    CornerRadius::same(11),
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, if r.hovered() { 64 } else { 36 }),
+                                );
+                                draw_icon(
+                                    ui.painter(),
+                                    Rect::from_center_size(br.center(), Vec2::splat(16.0)),
+                                    ic,
+                                    Color32::WHITE,
+                                );
+                                if r.on_hover_text(lbl).clicked() && is_online {
+                                    app.send_key_action(&serial, action, lbl);
+                                }
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let ed = ui.add(
+                                egui::TextEdit::singleline(&mut app.remote_text_draft)
+                                    .desired_width((ui.available_width() - 78.0).max(110.0))
+                                    .hint_text(
+                                        RichText::new(t(
+                                            lang,
+                                            "输入英文/数字发送到手机...",
+                                            "Type text to push to phone...",
+                                        ))
+                                        .color(p.text_muted),
+                                    ),
+                            );
+                            let enter = ed.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+                            if (studio_button(
+                                ui,
+                                p,
+                                t(lang, "发送", "Send"),
+                                None,
+                                ButtonVariant::Primary,
+                                !app.remote_text_draft.trim().is_empty(),
+                            )
+                            .clicked()
+                                || enter)
+                                && !app.remote_text_draft.trim().is_empty()
+                            {
+                                let msg = std::mem::take(&mut app.remote_text_draft);
+                                app.push_remote_text(msg);
                             }
                         });
                     });
-                if let Some(k) = close_key {
-                    app.stop_session_by_key(&k);
-                }
+
+                    ui.add_space(10.0);
+
+                    let (stk_r, _) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 92.0), Sense::hover());
+                    liquid_glass::draw_glass_rect(
+                        ui.painter(),
+                        stage_rect,
+                        stk_r,
+                        24.0,
+                        Some(&app.lg_cache),
+                        p.is_dark,
+                        app.config.clear_icons,
+                        app.config.reduce_transparency,
+                        None,
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(stk_r.shrink(14.0)), |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(t(lang, "智能叠放 · 手机动态", "Smart Stack"))
+                                    .size(12.5)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if studio_button(
+                                    ui,
+                                    p,
+                                    t(lang, "截屏", "Shot"),
+                                    Some(Icon::Camera),
+                                    ButtonVariant::Secondary,
+                                    is_online,
+                                )
+                                .clicked()
+                                {
+                                    app.take_screenshot_now();
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                        let summary = if let Some(first) = app.live_notifications.first() {
+                            format!("{}: {}", first.app_name, first.title)
+                        } else {
+                            t(
+                                lang,
+                                "手机端收到微信/系统消息时会实时同步到此卡片。",
+                                "Incoming Android notifications appear live here.",
+                            )
+                            .to_string()
+                        };
+                        ui.label(
+                            RichText::new(summary)
+                                .size(12.0)
+                                .color(Color32::from_rgba_unmultiplied(255, 255, 255, 215)),
+                        );
+                    });
+                });
+            });
+        });
+}
+
+fn render_ios_main_home_controls(
+    app: &mut ScrcpyDeskApp,
+    ctx: &egui::Context,
+    p: &Palette,
+    stage_rect: Rect,
+    _pager_rect: Rect,
+) {
+    let sheet_h = 228.0_f32;
+    let sheet_rect = Rect::from_min_max(
+        Pos2::new(stage_rect.left() + 12.0, (stage_rect.bottom() - 126.0 - sheet_h).max(stage_rect.top() + 220.0)),
+        Pos2::new(stage_rect.right() - 12.0, stage_rect.bottom() - 126.0),
+    );
+    let travel = (stage_rect.height() - 320.0).max(160.0);
+
+    if let Some(serial) = app.selected_serial.clone() {
+        let sessions: Vec<_> = app
+            .scrcpy
+            .active_sessions_for(&serial)
+            .into_iter()
+            .filter(|(_, _, mode, _)| {
+                !(app.config.launch_mode == LaunchMode::VirtualDisplay
+                    && *mode == LaunchMode::VirtualDisplay)
+            })
+            .collect();
+        if !sessions.is_empty() {
+            let pill_y = (sheet_rect.top() - 32.0).max(stage_rect.top() + 98.0);
+            let mut close_key: Option<String> = None;
+            egui::Area::new(egui::Id::new("active_session_pills_v8"))
+                .order(Order::Middle)
+                .fixed_pos(Pos2::new(stage_rect.left() + 14.0, pill_y))
+                .show(ctx, |ui| {
+                    ui.set_max_width(stage_rect.width() - 28.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                        for (key, label, _mode, _pkg) in &sessions {
+                            Frame::new()
+                                .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 178))
+                                .stroke(Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 65)))
+                                .corner_radius(CornerRadius::same(14))
+                                .inner_margin(Margin::symmetric(9, 4))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 5.0;
+                                        ui.label(RichText::new(label).size(11.5).color(Color32::WHITE));
+                                        let (xr, xresp) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::click());
+                                        draw_icon(
+                                            ui.painter(),
+                                            Rect::from_center_size(xr.center(), Vec2::splat(10.0)),
+                                            Icon::Close,
+                                            Color32::WHITE,
+                                        );
+                                        if xresp.clicked() {
+                                            close_key = Some(key.clone());
+                                        }
+                                    });
+                                });
+                        }
+                    });
+                });
+            if let Some(k) = close_key {
+                app.stop_session_by_key(&k);
             }
         }
     }
 
-    let travel = (expanded_h - collapsed_h).max(120.0);
-
-    egui::Area::new(egui::Id::new("immersive_bottom_sheet_v7"))
+    egui::Area::new(egui::Id::new("ios_home_main_glass_card"))
         .order(Order::Middle)
         .fixed_pos(sheet_rect.min)
         .show(ctx, |ui| {
             ui.set_min_size(sheet_rect.size());
             ui.set_max_size(sheet_rect.size());
-
-            // High-density frosted white glass in Light Mode (rgba(255,255,255,0.88)) + subtle top highlight separator
-            let sheet_fill = if anim < 0.35 {
-                if p.is_dark {
-                    p.surface
+            liquid_glass::draw_glass_rect(
+                ui.painter(),
+                stage_rect,
+                sheet_rect,
+                26.0,
+                Some(&app.lg_cache),
+                p.is_dark,
+                app.config.clear_icons,
+                app.config.reduce_transparency,
+                Some(if p.is_dark {
+                    Color32::from_rgba_unmultiplied(26, 28, 36, 185)
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 226)
-                }
-            } else if p.is_dark {
-                p.canvas
-            } else {
-                Color32::from_rgba_unmultiplied(248, 250, 252, 246)
-            };
-            let sheet_stroke = if p.is_dark {
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 16))
-            } else {
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 248))
-            };
-            let sheet_cr = CornerRadius {
-                nw: 28,
-                ne: 28,
-                sw: 0,
-                se: 0,
-            };
-            // Subtle upward ambient edge separation above the frosted bottom sheet in Light Mode
-            if !p.is_dark {
-                ui.painter().rect_filled(
-                    sheet_rect.translate(Vec2::new(0.0, -4.0)),
-                    sheet_cr,
-                    Color32::from_rgba_unmultiplied(15, 23, 42, 12),
-                );
-            }
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 198)
+                }),
+            );
             Frame::new()
-                .fill(sheet_fill)
-                .stroke(sheet_stroke)
-                .corner_radius(sheet_cr)
-                .shadow(p.toast_shadow)
-                .inner_margin(Margin::symmetric(16, 10))
+                .fill(Color32::TRANSPARENT)
+                .inner_margin(Margin::symmetric(14, 8))
                 .show(ui, |ui| {
-                    ui.set_min_size(sheet_rect.size() - Vec2::new(32.0, 20.0));
-                    ui.set_max_size(sheet_rect.size() - Vec2::new(32.0, 20.0));
-
+                    ui.set_min_size(sheet_rect.size() - Vec2::new(28.0, 16.0));
+                    ui.set_max_size(sheet_rect.size() - Vec2::new(28.0, 16.0));
                     render_sheet_handle(app, ui, p, travel);
-                    ui.add_space(6.0);
-
-                    if anim < 0.35 {
-                        render_collapsed_controls(app, ctx, ui, p);
-                    } else {
-                        render_expanded_app_drawer(app, ctx, ui, p);
-                    }
+                    ui.add_space(4.0);
+                    render_collapsed_controls(app, ctx, ui, p);
                 });
+        });
+}
+
+fn render_ios_apps_grid_page(
+    app: &mut ScrcpyDeskApp,
+    ctx: &egui::Context,
+    p: &Palette,
+    stage_rect: Rect,
+    pager_rect: Rect,
+) {
+    let lang = app.config.language;
+    let serial = app.selected_device().map(|d| d.serial.clone()).unwrap_or_default();
+    let is_online = app.selected_device().is_some_and(|d| d.state == DeviceState::Online);
+    let apps = app.device_apps.get(&serial).cloned().unwrap_or_default();
+    let jiggle = app.ios_jiggle_mode;
+    let appearance = app.config.icon_appearance;
+
+    let mut launch_app: Option<(String, String)> = None;
+    let mut open_ctx: Option<(Pos2, AndroidAppInfo)> = None;
+    let mut unpin_pkg: Option<(String, String)> = None;
+
+    egui::Area::new(egui::Id::new("ios_home_apps_grid_page"))
+        .order(Order::Middle)
+        .fixed_pos(pager_rect.min)
+        .show(ctx, |ui| {
+            ui.set_min_size(pager_rect.size());
+            ui.set_max_size(pager_rect.size());
+            Frame::new().inner_margin(Margin::symmetric(14, 4)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(t(lang, "桌面应用矩阵", "Apps Grid"))
+                            .size(16.0)
+                            .strong()
+                            .color(Color32::WHITE),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let edit_lbl = if jiggle {
+                            t(lang, "完成", "Done")
+                        } else {
+                            t(lang, "编辑图标", "Edit")
+                        };
+                        if studio_button(
+                            ui,
+                            p,
+                            edit_lbl,
+                            None,
+                            if jiggle {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            true,
+                        )
+                        .clicked()
+                        {
+                            app.ios_jiggle_mode = !app.ios_jiggle_mode;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+
+                if apps.is_empty() {
+                    ui.add_space(48.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new(t(
+                                lang,
+                                "连接在线安卓设备后自动同步手机端应用",
+                                "Connect an online Android phone to browse its apps",
+                            ))
+                            .size(13.0)
+                            .color(Color32::from_rgba_unmultiplied(255, 255, 255, 220)),
+                        );
+                    });
+                } else {
+                    let avail = ui.available_width().max(260.0);
+                    let (cols, cell_w) = compute_grid_metrics(avail);
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for chunk in apps.iter().take(36).collect::<Vec<_>>().chunks(cols) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                for info in chunk {
+                                    let tex = app.app_icons.get(&info.package).cloned();
+                                    let has_ov = app.config.app_overrides.contains_key(&info.package);
+                                    if is_online && !serial.is_empty() {
+                                        app.request_app_icon(&serial, &info.package);
+                                    }
+                                    let resp = draw_ios_squircle_app_tile(
+                                        ui,
+                                        p,
+                                        stage_rect,
+                                        Some(&app.lg_cache),
+                                        appearance,
+                                        app.config.reduce_transparency,
+                                        jiggle,
+                                        &info.name,
+                                        &info.package,
+                                        tex.as_ref(),
+                                        cell_w,
+                                        has_ov,
+                                        true,
+                                    );
+                                    if resp.clicked() {
+                                        if jiggle {
+                                            unpin_pkg = Some((info.package.clone(), info.name.clone()));
+                                        } else if is_online {
+                                            launch_app = Some((info.package.clone(), info.name.clone()));
+                                        }
+                                    }
+                                    if resp.secondary_clicked() {
+                                        open_ctx = Some((
+                                            Pos2::new(resp.rect.center().x, resp.rect.top() + 4.0),
+                                            (*info).clone(),
+                                        ));
+                                    }
+                                }
+                            });
+                            ui.add_space(6.0);
+                        }
+                    });
+                }
+            });
+        });
+
+    if let Some((pkg, name)) = unpin_pkg {
+        let added = app.config.toggle_pinned_tray_app(&pkg, &name);
+        app.save_config();
+        app.push_toast(
+            LogLevel::Info,
+            if added {
+                format!("已固定到 Dock/常用：{}", name)
+            } else {
+                format!("已移出常用：{}", name)
+            },
+            None,
+        );
+    }
+    if let Some((pkg, name)) = launch_app {
+        app.start_app_session(&serial, LaunchMode::VirtualDisplay, Some((&pkg, &name)), false);
+    }
+    if let Some((pos, info)) = open_ctx {
+        app.close_all_context_menus();
+        app.app_context_menu = Some((pos, serial, info));
+        app.context_menu_opened_at = Instant::now();
+    }
+}
+
+fn render_ios_app_library_page(
+    app: &mut ScrcpyDeskApp,
+    ctx: &egui::Context,
+    p: &Palette,
+    stage_rect: Rect,
+    pager_rect: Rect,
+) {
+    let lang = app.config.language;
+    let serial = app.selected_device().map(|d| d.serial.clone()).unwrap_or_default();
+    let is_online = app.selected_device().is_some_and(|d| d.state == DeviceState::Online);
+    let apps = app.device_apps.get(&serial).cloned().unwrap_or_default();
+
+    let mut cat_social: Vec<AndroidAppInfo> = Vec::new();
+    let mut cat_media: Vec<AndroidAppInfo> = Vec::new();
+    let mut cat_tools: Vec<AndroidAppInfo> = Vec::new();
+    let mut cat_other: Vec<AndroidAppInfo> = Vec::new();
+
+    for a in &apps {
+        let low = format!("{} {}", a.name, a.package).to_ascii_lowercase();
+        if low.contains("mm")
+            || low.contains("qq")
+            || low.contains("wechat")
+            || low.contains("telegram")
+            || low.contains("weibo")
+            || low.contains("line")
+            || low.contains("discord")
+            || low.contains("社")
+        {
+            cat_social.push(a.clone());
+        } else if low.contains("bili")
+            || low.contains("video")
+            || low.contains("music")
+            || low.contains("read")
+            || low.contains("youtube")
+            || low.contains("tv")
+            || low.contains("aweme")
+        {
+            cat_media.push(a.clone());
+        } else if low.contains("setting")
+            || low.contains("file")
+            || low.contains("browser")
+            || low.contains("mail")
+            || low.contains("clock")
+            || low.contains("note")
+            || low.contains("tools")
+        {
+            cat_tools.push(a.clone());
+        } else {
+            cat_other.push(a.clone());
+        }
+    }
+
+    let cats: [(&str, Vec<AndroidAppInfo>); 4] = [
+        (t(lang, "社交通讯", "Social"), cat_social),
+        (t(lang, "影音阅读", "Media"), cat_media),
+        (t(lang, "实用工具", "Utilities"), cat_tools),
+        (t(lang, "全部应用", "Everything"), if cat_other.is_empty() { apps.clone() } else { cat_other }),
+    ];
+
+    let mut open_folder_name: Option<String> = None;
+    egui::Area::new(egui::Id::new("ios_app_library_page"))
+        .order(Order::Middle)
+        .fixed_pos(pager_rect.min)
+        .show(ctx, |ui| {
+            ui.set_min_size(pager_rect.size());
+            ui.set_max_size(pager_rect.size());
+            Frame::new().inner_margin(Margin::symmetric(16, 4)).show(ui, |ui| {
+                let (sr, r_sr) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
+                liquid_glass::draw_glass_rect(
+                    ui.painter(),
+                    stage_rect,
+                    sr,
+                    19.0,
+                    Some(&app.lg_cache),
+                    p.is_dark,
+                    app.config.clear_icons,
+                    app.config.reduce_transparency,
+                    None,
+                );
+                draw_icon(
+                    ui.painter(),
+                    Rect::from_center_size(Pos2::new(sr.left() + 18.0, sr.center().y), Vec2::splat(15.0)),
+                    Icon::Search,
+                    Color32::WHITE,
+                );
+                ui.painter().text(
+                    sr.center(),
+                    Align2::CENTER_CENTER,
+                    t(lang, "App 资源库 · 点按浏览全部", "App Library · Tap to Search"),
+                    FontId::proportional(13.0),
+                    Color32::WHITE,
+                );
+                if r_sr.clicked() {
+                    app.open_spotlight();
+                }
+
+                ui.add_space(12.0);
+                let col_w = ((ui.available_width() - 12.0) * 0.5).max(120.0);
+                for row_chunk in cats.chunks(2) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        for (cat_title, list) in row_chunk {
+                            let (card_r, resp) =
+                                ui.allocate_exact_size(Vec2::new(col_w, 166.0), Sense::click());
+                            liquid_glass::draw_glass_squircle(
+                                ui.painter(),
+                                stage_rect,
+                                card_r,
+                                4.75,
+                                Some(&app.lg_cache),
+                                p.is_dark,
+                                app.config.clear_icons,
+                                app.config.reduce_transparency,
+                                None,
+                            );
+
+                            let pad = 16.0_f32;
+                            let cell = ((col_w - pad * 3.0) * 0.5).clamp(32.0, 52.0);
+                            for i in 0..4 {
+                                let gx = i % 2;
+                                let gy = i / 2;
+                                let ir = Rect::from_min_size(
+                                    Pos2::new(
+                                        card_r.left() + pad + gx as f32 * (cell + pad * 0.6),
+                                        card_r.top() + 14.0 + gy as f32 * (cell + 8.0),
+                                    ),
+                                    Vec2::splat(cell),
+                                );
+                                if let Some(info) = list.get(i) {
+                                    if is_online && !serial.is_empty() {
+                                        app.request_app_icon(&serial, &info.package);
+                                    }
+                                    if let Some(tex) = app.app_icons.get(&info.package) {
+                                        egui::Image::from_texture((tex.id(), ir.size()))
+                                            .corner_radius(CornerRadius::same(11))
+                                            .paint_at(ui, ir);
+                                    } else {
+                                        liquid_glass::draw_squircle_filled(
+                                            ui.painter(),
+                                            ir,
+                                            app_fallback_color(&info.package),
+                                            4.75,
+                                        );
+                                    }
+                                } else {
+                                    liquid_glass::draw_squircle_filled(
+                                        ui.painter(),
+                                        ir,
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                                        4.75,
+                                    );
+                                }
+                            }
+
+                            ui.painter().text(
+                                Pos2::new(card_r.center().x, card_r.bottom() - 16.0),
+                                Align2::CENTER_CENTER,
+                                format!("{} ({})", cat_title, list.len()),
+                                FontId::proportional(12.5),
+                                Color32::WHITE,
+                            );
+                            if resp.hovered() {
+                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if resp.clicked() {
+                                open_folder_name = Some((*cat_title).to_string());
+                            }
+                        }
+                    });
+                    ui.add_space(12.0);
+                }
+            });
+        });
+
+    if let Some(fname) = open_folder_name {
+        app.app_lib_folder = Some(fname);
+    }
+
+    if let Some(folder_title) = app.app_lib_folder.clone() {
+        let mut launch: Option<(String, String)> = None;
+        let list_for_folder = cats
+            .iter()
+            .find(|(name, _)| *name == folder_title)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| apps.clone());
+        let modal_r = Rect::from_center_size(
+            stage_rect.center(),
+            Vec2::new((stage_rect.width() - 40.0).min(340.0), 380.0),
+        );
+        egui::Area::new(egui::Id::new("ios_app_lib_folder_modal"))
+            .order(Order::Tooltip)
+            .fixed_pos(stage_rect.min)
+            .show(ctx, |ui| {
+                ui.set_min_size(stage_rect.size());
+                ui.set_max_size(stage_rect.size());
+                ui.painter().rect_filled(
+                    stage_rect,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 145),
+                );
+                if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                    || (ui.interact(stage_rect, egui::Id::new("lib_modal_bg"), Sense::click()).clicked()
+                        && ctx.pointer_interact_pos().is_some_and(|pt| !modal_r.contains(pt)))
+                {
+                    app.app_lib_folder = None;
+                }
+                liquid_glass::draw_glass_rect(
+                    ui.painter(),
+                    stage_rect,
+                    modal_r,
+                    28.0,
+                    Some(&app.lg_cache),
+                    p.is_dark,
+                    app.config.clear_icons,
+                    app.config.reduce_transparency,
+                    None,
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(modal_r.shrink(16.0)), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(&folder_title)
+                                .size(17.0)
+                                .strong()
+                                .color(Color32::WHITE),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if studio_button(ui, p, t(lang, "关闭", "Close"), None, ButtonVariant::Secondary, true).clicked() {
+                                app.app_lib_folder = None;
+                            }
+                        });
+                    });
+                    ui.add_space(10.0);
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        let (_, cell_w) = compute_grid_metrics(ui.available_width());
+                        for ch in list_for_folder.chunks(4) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                for item in ch {
+                                    let tex = app.app_icons.get(&item.package).cloned();
+                                    let r = draw_ios_squircle_app_tile(
+                                        ui,
+                                        p,
+                                        stage_rect,
+                                        Some(&app.lg_cache),
+                                        app.config.icon_appearance,
+                                        app.config.reduce_transparency,
+                                        false,
+                                        &item.name,
+                                        &item.package,
+                                        tex.as_ref(),
+                                        cell_w,
+                                        app.config.app_overrides.contains_key(&item.package),
+                                        true,
+                                    );
+                                    if r.clicked() && is_online {
+                                        launch = Some((item.package.clone(), item.name.clone()));
+                                    }
+                                }
+                            });
+                            ui.add_space(6.0);
+                        }
+                    });
+                });
+            });
+        if let Some((pkg, name)) = launch {
+            app.app_lib_folder = None;
+            app.start_app_session(&serial, LaunchMode::VirtualDisplay, Some((&pkg, &name)), false);
+        }
+    }
+}
+
+fn render_ios_page_indicator_pill(
+    app: &mut ScrcpyDeskApp,
+    ctx: &egui::Context,
+    p: &Palette,
+    stage_rect: Rect,
+) {
+    let pill_w = 188.0_f32;
+    let pill_h = 26.0_f32;
+    let pill_rect = Rect::from_center_size(
+        Pos2::new(stage_rect.center().x, stage_rect.bottom() - 106.0),
+        Vec2::new(pill_w, pill_h),
+    );
+    egui::Area::new(egui::Id::new("ios_home_pager_dots_pill"))
+        .order(Order::Middle)
+        .fixed_pos(pill_rect.min)
+        .show(ctx, |ui| {
+            ui.set_min_size(pill_rect.size());
+            ui.set_max_size(pill_rect.size());
+            liquid_glass::draw_glass_rect(
+                ui.painter(),
+                stage_rect,
+                pill_rect,
+                13.0,
+                Some(&app.lg_cache),
+                p.is_dark,
+                app.config.clear_icons,
+                app.config.reduce_transparency,
+                None,
+            );
+            let labels = [
+                t(app.config.language, "今日", "Today"),
+                "●",
+                "●●",
+                t(app.config.language, "资源库", "Lib"),
+            ];
+            let seg_w = pill_w / 4.0;
+            for (idx, lbl) in labels.iter().enumerate() {
+                let seg_r = Rect::from_min_size(
+                    Pos2::new(pill_rect.left() + idx as f32 * seg_w, pill_rect.top()),
+                    Vec2::new(seg_w, pill_h),
+                );
+                let active = app.home_page as usize == idx;
+                if active {
+                    ui.painter().rect_filled(
+                        seg_r.shrink(2.5),
+                        CornerRadius::same(11),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 58),
+                    );
+                }
+                ui.painter().text(
+                    seg_r.center(),
+                    Align2::CENTER_CENTER,
+                    *lbl,
+                    FontId::proportional(if idx == 1 || idx == 2 { 10.0 } else { 11.0 }),
+                    if active {
+                        Color32::WHITE
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 165)
+                    },
+                );
+                let r = ui.interact(seg_r, egui::Id::new(("pg_dot", idx)), Sense::click());
+                if r.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if r.clicked() {
+                    app.set_home_page(idx as u8);
+                }
+            }
+        });
+}
+
+fn render_ios_concentric_dock(
+    app: &mut ScrcpyDeskApp,
+    ctx: &egui::Context,
+    p: &Palette,
+    stage_rect: Rect,
+) {
+    let lang = app.config.language;
+    let dock_w = (stage_rect.width() - 28.0).min(368.0);
+    let dock_h = 74.0_f32;
+    let dock_rect = Rect::from_min_size(
+        Pos2::new(stage_rect.center().x - dock_w * 0.5, stage_rect.bottom() - dock_h - 14.0),
+        Vec2::new(dock_w, dock_h),
+    );
+    let selected_online = app
+        .selected_device()
+        .filter(|d| d.state == DeviceState::Online)
+        .cloned();
+
+    egui::Area::new(egui::Id::new("ios_concentric_dock"))
+        .order(Order::Middle)
+        .fixed_pos(dock_rect.min)
+        .show(ctx, |ui| {
+            ui.set_min_size(dock_rect.size());
+            ui.set_max_size(dock_rect.size());
+            liquid_glass::draw_glass_rect(
+                ui.painter(),
+                stage_rect,
+                dock_rect,
+                31.0,
+                Some(&app.lg_cache),
+                p.is_dark,
+                app.config.clear_icons,
+                app.config.reduce_transparency,
+                None,
+            );
+
+            let items: [(&str, Icon, Color32, usize); 4] = [
+                (t(lang, "投屏", "Mirror"), Icon::Smartphone, p.accent, 0),
+                (t(lang, "文件", "Files"), Icon::Folder, Color32::from_rgb(0x0A, 0x84, 0xFF), 1),
+                (t(lang, "无线", "Wi-Fi"), Icon::Wifi, p.success, 2),
+                (t(lang, "设置", "Prefs"), Icon::AndroidGear, Color32::from_rgb(0x63, 0x6E, 0x7B), 3),
+            ];
+
+            let slot_w = dock_w / 4.0;
+            for (idx, (lbl, ic, col, action_id)) in items.into_iter().enumerate() {
+                let slot_c = Pos2::new(
+                    dock_rect.left() + slot_w * (idx as f32 + 0.5),
+                    dock_rect.center().y - 1.0,
+                );
+                let icon_r = Rect::from_center_size(slot_c, Vec2::splat(48.0));
+                let r = ui
+                    .interact(icon_r, egui::Id::new(("dock_item", idx)), Sense::click())
+                    .on_hover_text(lbl);
+                let draw_r = if r.is_pointer_button_down_on() {
+                    Rect::from_center_size(icon_r.center(), icon_r.size() * 0.92)
+                } else {
+                    icon_r
+                };
+                if r.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+
+                if action_id == 3 {
+                    draw_android_settings_app_icon(ui.painter(), draw_r);
+                } else {
+                    match app.config.icon_appearance {
+                        IconAppearance::Clear => {
+                            liquid_glass::draw_glass_squircle(
+                                ui.painter(),
+                                stage_rect,
+                                draw_r,
+                                4.75,
+                                Some(&app.lg_cache),
+                                p.is_dark,
+                                true,
+                                app.config.reduce_transparency,
+                                None,
+                            );
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(draw_r.center(), Vec2::splat(22.0)),
+                                ic,
+                                Color32::WHITE,
+                            );
+                        }
+                        IconAppearance::Dark => {
+                            liquid_glass::draw_squircle_filled(
+                                ui.painter(),
+                                draw_r,
+                                Color32::from_rgb(0x1C, 0x1C, 0x1E),
+                                4.75,
+                            );
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(draw_r.center(), Vec2::splat(22.0)),
+                                ic,
+                                col,
+                            );
+                        }
+                        IconAppearance::Tinted => {
+                            liquid_glass::draw_squircle_filled(
+                                ui.painter(),
+                                draw_r,
+                                app.lg_cache.wallpaper_accent(),
+                                4.75,
+                            );
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(draw_r.center(), Vec2::splat(22.0)),
+                                ic,
+                                Color32::WHITE,
+                            );
+                        }
+                        IconAppearance::Default => {
+                            liquid_glass::draw_squircle_filled(ui.painter(), draw_r, col, 4.75);
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_center_size(draw_r.center(), Vec2::splat(22.0)),
+                                ic,
+                                Color32::WHITE,
+                            );
+                        }
+                    }
+                }
+
+                if r.clicked() {
+                    match action_id {
+                        0 => {
+                            if let Some(dev) = &selected_online {
+                                app.start_session(&dev.serial, app.config.launch_mode, false);
+                            } else {
+                                app.app_drawer_open = true;
+                            }
+                        }
+                        1 => app.switch_tab(ActiveTab::Files),
+                        2 => app.switch_tab(ActiveTab::Wireless),
+                        _ => app.open_settings(),
+                    }
+                }
+            }
         });
 }
 
@@ -721,7 +1607,7 @@ fn compute_grid_metrics(avail_w: f32) -> (usize, f32) {
 
 fn render_favorites_only_row(
     app: &mut ScrcpyDeskApp,
-    _ctx: &egui::Context,
+    ctx: &egui::Context,
     ui: &mut egui::Ui,
     p: &Palette,
     serial: &str,
@@ -729,6 +1615,10 @@ fn render_favorites_only_row(
     cell_w: f32,
 ) {
     let lang = app.config.language;
+    let stage_rect = ctx.screen_rect();
+    let icon_appearance = app.config.icon_appearance;
+    let reduce_transparency = app.config.reduce_transparency;
+    let jiggle = app.ios_jiggle_mode;
     let favs = app.config.pinned_tray_apps.clone();
     let mut launch_app: Option<(String, String)> = None;
     let mut open_ctx: Option<(Pos2, AndroidAppInfo)> = None;
@@ -743,14 +1633,20 @@ fn render_favorites_only_row(
             }
             let icon_tex = app.app_icons.get(&fav.package).cloned();
             let has_ov = app.config.app_overrides.contains_key(&fav.package);
-            let resp = draw_app_tile(
+            let resp = draw_ios_squircle_app_tile(
                 ui,
                 p,
+                stage_rect,
+                Some(&app.lg_cache),
+                icon_appearance,
+                reduce_transparency,
+                jiggle,
                 &fav.name,
                 &fav.package,
                 icon_tex.as_ref(),
                 cell_w,
                 has_ov,
+                false,
             );
             if resp.clicked() && is_online {
                 launch_app = Some((fav.package.clone(), fav.name.clone()));
@@ -855,6 +1751,10 @@ fn render_expanded_app_drawer(
     p: &Palette,
 ) {
     let lang = app.config.language;
+    let stage_rect = ctx.screen_rect();
+    let icon_appearance = app.config.icon_appearance;
+    let reduce_transparency = app.config.reduce_transparency;
+    let jiggle = app.ios_jiggle_mode;
     let selected = app.selected_device().cloned();
     let is_online = selected
         .as_ref()
@@ -1049,14 +1949,20 @@ fn render_expanded_app_drawer(
                                         let tex = app.app_icons.get(&fav.package).cloned();
                                         let has_ov =
                                             app.config.app_overrides.contains_key(&fav.package);
-                                        let resp = draw_app_tile(
+                                        let resp = draw_ios_squircle_app_tile(
                                             ui,
                                             p,
+                                            stage_rect,
+                                            Some(&app.lg_cache),
+                                            icon_appearance,
+                                            reduce_transparency,
+                                            jiggle,
                                             &fav.name,
                                             &fav.package,
                                             tex.as_ref(),
                                             cell_w,
                                             has_ov,
+                                            false,
                                         );
                                         if resp.clicked() && is_online {
                                             launch_app =
@@ -1107,14 +2013,20 @@ fn render_expanded_app_drawer(
                                     let tex = app.app_icons.get(&rec.package).cloned();
                                     let has_ov =
                                         app.config.app_overrides.contains_key(&rec.package);
-                                    let resp = draw_app_tile(
+                                    let resp = draw_ios_squircle_app_tile(
                                         ui,
                                         p,
+                                        stage_rect,
+                                        Some(&app.lg_cache),
+                                        icon_appearance,
+                                        reduce_transparency,
+                                        jiggle,
                                         &rec.name,
                                         &rec.package,
                                         tex.as_ref(),
                                         cell_w,
                                         has_ov,
+                                        false,
                                     );
                                     if resp.clicked() && is_online {
                                         launch_app = Some((rec.package.clone(), rec.name.clone()));
@@ -1184,14 +2096,20 @@ fn render_expanded_app_drawer(
                                     let tex = app.app_icons.get(&info.package).cloned();
                                     let has_ov =
                                         app.config.app_overrides.contains_key(&info.package);
-                                    let resp = draw_app_tile(
+                                    let resp = draw_ios_squircle_app_tile(
                                         ui,
                                         p,
+                                        stage_rect,
+                                        Some(&app.lg_cache),
+                                        icon_appearance,
+                                        reduce_transparency,
+                                        jiggle,
                                         &info.name,
                                         &info.package,
                                         tex.as_ref(),
                                         cell_w,
                                         has_ov,
+                                        false,
                                     );
 
                                     // Viewport-culled icon requests (only fetch icons currently on screen)
@@ -1298,19 +2216,26 @@ fn draw_compact_tool_pill(
     resp
 }
 
-fn draw_app_tile(
+#[allow(clippy::too_many_arguments)]
+fn draw_ios_squircle_app_tile(
     ui: &mut egui::Ui,
     p: &Palette,
+    stage_rect: Rect,
+    lg_cache: Option<&liquid_glass::LiquidGlassCache>,
+    appearance: IconAppearance,
+    reduce_transparency: bool,
+    jiggle: bool,
     name: &str,
     package: &str,
     tex: Option<&egui::TextureHandle>,
     width: f32,
     has_override: bool,
+    on_wallpaper: bool,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 74.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 76.0), Sense::click());
     if resp.hovered() {
-        let hover_bg = if p.is_dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+        let hover_bg = if p.is_dark || on_wallpaper {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
         } else {
             Color32::from_rgba_unmultiplied(15, 23, 42, 12)
         };
@@ -1319,11 +2244,15 @@ fn draw_app_tile(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    // Crisp single-line label with pixel-accurate ellipsis so every icon row aligns uniformly
+    let label_col = if on_wallpaper {
+        Color32::WHITE
+    } else {
+        p.text_primary
+    };
     let mut job = egui::text::LayoutJob::simple(
         name.to_string(),
         FontId::proportional(super::theme::type_scale::CAPTION),
-        p.text_primary,
+        label_col,
         (width - 6.0).max(50.0),
     );
     job.halign = egui::Align::Center;
@@ -1332,69 +2261,167 @@ fn draw_app_tile(
     job.wrap.overflow_character = Some('…');
     let galley = ui.painter().layout_job(job);
 
-    let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.top() + 26.0),
-        Vec2::splat(44.0),
-    );
-
-    // Subtle soft shadow underneath every icon so white icons pop cleanly on Light backgrounds
-    let shadow_col = if p.is_dark {
-        Color32::from_rgba_unmultiplied(0, 0, 0, 75)
+    let jiggle_dx = if jiggle {
+        let t = ui.ctx().input(|i| i.time) as f32;
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(32));
+        (t * 14.0 + package.len() as f32).sin() * 1.4
     } else {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 22)
+        0.0
     };
-    ui.painter().rect_filled(
-        icon_rect.translate(Vec2::new(0.0, 1.5)),
-        CornerRadius::same(13),
-        shadow_col,
+    let press_scale = if resp.is_pointer_button_down_on() { 0.92 } else { 1.0 };
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(rect.center().x + jiggle_dx, rect.top() + 27.0),
+        Vec2::splat(46.0 * press_scale),
     );
 
-    if let Some(t_handle) = tex {
-        ui.painter().rect_filled(
-            icon_rect,
-            CornerRadius::same(13),
-            if p.is_dark { p.surface_subtle } else { Color32::WHITE },
-        );
-        let inner = icon_rect.shrink(1.0);
-        // True GPU rounded-corner clipping so square PNG icons never bleed sharp corners!
-        egui::Image::from_texture((t_handle.id(), inner.size()))
-            .corner_radius(CornerRadius::same(12))
-            .paint_at(ui, inner);
-    } else {
-        let bg = app_fallback_color(package);
-        ui.painter().rect_filled(icon_rect, CornerRadius::same(13), bg);
-        let initial = name.chars().next().unwrap_or('A').to_string();
-        ui.painter().text(
-            icon_rect.center(),
-            Align2::CENTER_CENTER,
-            &initial,
-            FontId::proportional(17.0),
-            Color32::WHITE,
-        );
+    // Subtle elevation shadow under continuous superellipse n=4.75 icon
+    liquid_glass::draw_squircle_filled(
+        ui.painter(),
+        icon_rect.translate(Vec2::new(0.0, 2.0)),
+        Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 72 } else { 26 }),
+        4.75,
+    );
+
+    match appearance {
+        IconAppearance::Clear => {
+            liquid_glass::draw_glass_squircle(
+                ui.painter(),
+                stage_rect,
+                icon_rect,
+                4.75,
+                lg_cache,
+                p.is_dark,
+                true,
+                reduce_transparency,
+                None,
+            );
+            if let Some(t_handle) = tex {
+                let inner = icon_rect.shrink(5.0);
+                egui::Image::from_texture((t_handle.id(), inner.size()))
+                    .corner_radius(CornerRadius::same(10))
+                    .tint(Color32::from_rgba_unmultiplied(255, 255, 255, 225))
+                    .paint_at(ui, inner);
+            } else {
+                let initial = name.chars().next().unwrap_or('A').to_string();
+                ui.painter().text(
+                    icon_rect.center(),
+                    Align2::CENTER_CENTER,
+                    &initial,
+                    FontId::proportional(17.0),
+                    Color32::WHITE,
+                );
+            }
+        }
+        IconAppearance::Dark => {
+            liquid_glass::draw_squircle_filled(
+                ui.painter(),
+                icon_rect,
+                Color32::from_rgb(0x1C, 0x1C, 0x1E),
+                4.75,
+            );
+            if let Some(t_handle) = tex {
+                let inner = icon_rect.shrink(3.0);
+                egui::Image::from_texture((t_handle.id(), inner.size()))
+                    .corner_radius(CornerRadius::same(11))
+                    .paint_at(ui, inner);
+            } else {
+                let initial = name.chars().next().unwrap_or('A').to_string();
+                ui.painter().text(
+                    icon_rect.center(),
+                    Align2::CENTER_CENTER,
+                    &initial,
+                    FontId::proportional(17.0),
+                    app_fallback_color(package),
+                );
+            }
+            liquid_glass::draw_squircle_stroke(
+                ui.painter(),
+                icon_rect,
+                Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 36)),
+                4.75,
+            );
+        }
+        IconAppearance::Tinted => {
+            let tint = lg_cache
+                .map(|c| c.wallpaper_accent())
+                .unwrap_or(p.accent);
+            liquid_glass::draw_squircle_filled(ui.painter(), icon_rect, tint, 4.75);
+            if let Some(t_handle) = tex {
+                let inner = icon_rect.shrink(4.0);
+                egui::Image::from_texture((t_handle.id(), inner.size()))
+                    .corner_radius(CornerRadius::same(10))
+                    .tint(Color32::from_rgba_unmultiplied(255, 255, 255, 235))
+                    .paint_at(ui, inner);
+            } else {
+                let initial = name.chars().next().unwrap_or('A').to_string();
+                ui.painter().text(
+                    icon_rect.center(),
+                    Align2::CENTER_CENTER,
+                    &initial,
+                    FontId::proportional(17.0),
+                    Color32::WHITE,
+                );
+            }
+        }
+        IconAppearance::Default => {
+            if let Some(t_handle) = tex {
+                liquid_glass::draw_squircle_filled(
+                    ui.painter(),
+                    icon_rect,
+                    if p.is_dark { p.surface_subtle } else { Color32::WHITE },
+                    4.75,
+                );
+                let inner = icon_rect.shrink(1.5);
+                egui::Image::from_texture((t_handle.id(), inner.size()))
+                    .corner_radius(CornerRadius::same(12))
+                    .paint_at(ui, inner);
+            } else {
+                let bg = app_fallback_color(package);
+                liquid_glass::draw_squircle_filled(ui.painter(), icon_rect, bg, 4.75);
+                let initial = name.chars().next().unwrap_or('A').to_string();
+                ui.painter().text(
+                    icon_rect.center(),
+                    Align2::CENTER_CENTER,
+                    &initial,
+                    FontId::proportional(17.0),
+                    Color32::WHITE,
+                );
+            }
+            liquid_glass::draw_squircle_stroke(
+                ui.painter(),
+                icon_rect,
+                Stroke::new(
+                    0.8_f32,
+                    if p.is_dark {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 32)
+                    } else {
+                        Color32::from_rgba_unmultiplied(0, 0, 0, 20)
+                    },
+                ),
+                4.75,
+            );
+        }
     }
 
-    // Subtle 1px border around every icon
-    let icon_border = if p.is_dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 32)
-    } else {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 24)
-    };
-    ui.painter().rect_stroke(
-        icon_rect,
-        CornerRadius::same(13),
-        Stroke::new(1.0_f32, icon_border),
-        StrokeKind::Inside,
-    );
-
-    // Crisp subtle accent dot badge at top-right if app has custom display params
-    if has_override {
+    if jiggle {
+        let badge_pos = Pos2::new(icon_rect.left() + 4.0, icon_rect.top() + 4.0);
+        ui.painter().circle_filled(
+            badge_pos,
+            7.0,
+            Color32::from_rgba_unmultiplied(230, 232, 238, 225),
+        );
+        ui.painter().line_segment(
+            [badge_pos - Vec2::new(3.5, 0.0), badge_pos + Vec2::new(3.5, 0.0)],
+            Stroke::new(1.8_f32, Color32::from_rgb(0x22, 0x22, 0x26)),
+        );
+    } else if has_override {
         let badge_pos = Pos2::new(icon_rect.right() - 2.0, icon_rect.top() + 2.0);
         ui.painter().circle_filled(badge_pos, 4.5, p.surface);
         ui.painter().circle_filled(badge_pos, 3.0, p.accent);
     }
 
     ui.painter()
-        .galley(Pos2::new(rect.center().x, icon_rect.bottom() + 6.0), galley, p.text_primary);
+        .galley(Pos2::new(rect.center().x, icon_rect.bottom() + 6.0), galley, label_col);
 
     resp.on_hover_text(format!("{}\n{}", name, package))
 }
@@ -1440,7 +2467,7 @@ pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
             ui.painter().rect_filled(
                 screen,
                 CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 140 } else { 85 }),
+                Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_dark { 145 } else { 90 }),
             );
             if resp.clicked() {
                 cancel = true;
@@ -1455,22 +2482,37 @@ pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .frame(
             Frame::new()
-                .fill(p.surface)
-                .stroke(Stroke::new(1.0_f32, p.border))
-                .corner_radius(CornerRadius::same(28))
+                .fill(p.menu_bg())
+                .stroke(Stroke::new(0.8_f32, p.border))
+                .corner_radius(CornerRadius::same(24))
                 .shadow(p.toast_shadow)
                 .inner_margin(Margin::same(22)),
         )
-        .fixed_size(Vec2::new(360.0, 0.0))
+        .fixed_size(Vec2::new(368.0, 0.0))
         .show(ctx, |ui| {
-            ui.set_width(320.0);
+            ui.set_width(324.0);
             ui.label(
                 RichText::new(format!("{} · {}", name, t(lang, "专属画面参数", "Display Params")))
                     .size(super::theme::type_scale::TITLE_LG)
                     .strong()
                     .color(p.text_primary),
             );
-            ui.add_space(12.0);
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for (lbl, w, h, dpi) in [
+                    (t(lang, "竖屏 HD", "Phone"), 1080, 2400, 420),
+                    (t(lang, "超清 2K", "2K+"), 1440, 3120, 520),
+                    (t(lang, "横屏平板", "Tablet"), 1920, 1200, 320),
+                ] {
+                    if studio_button(ui, p, lbl, None, ButtonVariant::Secondary, true).clicked() {
+                        ov.width = w;
+                        ov.height = h;
+                        ov.dpi = dpi;
+                    }
+                }
+            });
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(
@@ -1508,7 +2550,18 @@ pub fn render_app_override_modal(app: &mut ScrcpyDeskApp, ctx: &egui::Context, p
                         .color(p.text_primary),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add(egui::DragValue::new(&mut ov.video_bit_rate_mbps).range(2..=64));
+                    ui.add(egui::DragValue::new(&mut ov.video_bit_rate_mbps).range(2..=100));
+                });
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(t(lang, "帧率上限 Max FPS (0=全局)", "Max FPS (0=global)"))
+                        .size(super::theme::type_scale::BODY)
+                        .color(p.text_primary),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(egui::DragValue::new(&mut ov.max_fps).range(0..=360).speed(5));
                 });
             });
             ui.add_space(10.0);

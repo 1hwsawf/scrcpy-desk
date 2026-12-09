@@ -231,7 +231,6 @@ pub struct ScrcpyDeskApp {
 
     // Live 10s screen preview state (with silent black-screen guard)
     pub preview_textures: HashMap<String, TextureHandle>,
-    pub wallpaper_texture: Option<TextureHandle>,
     pub last_preview_fetch: Instant,
     pub is_fetching_preview: bool,
 
@@ -272,8 +271,42 @@ pub struct ScrcpyDeskApp {
     pub fm_renaming: Option<(RemoteFileEntry, String)>,
     pub fm_thumbnails: HashMap<String, TextureHandle>,
     pub fm_thumb_requested: HashSet<String>,
-    thumb_queue: VecDeque<(String, String, u64)>,
+    thumb_queue: VecDeque<(String, String, u64, String)>,
     thumb_workers_active: usize,
+
+    // iOS 26 Liquid Glass Shell, Dynamic Island, Control Center, Lock Screen, Spotlight & App Switcher
+    pub lg_cache: ui::liquid_glass::LiquidGlassCache,
+    pub home_page: u8,
+    pub home_pager_spring: ui::spring::Spring,
+    pub di_expanded: bool,
+    pub di_scale_spring: ui::spring::Spring,
+    pub cc_open: bool,
+    pub cc_spring: ui::spring::Spring,
+    pub cc_detail_kind: Option<ui::ios_shell::CcDetailKind>,
+    pub cc_flashlight_on: bool,
+    pub cc_focus_dnd: bool,
+    pub lock_open: bool,
+    pub lock_spring: ui::spring::Spring,
+    pub spotlight_open: bool,
+    pub spotlight_spring: ui::spring::Spring,
+    pub spotlight_query: String,
+    pub spotlight_focus_req: bool,
+    pub switcher_open: bool,
+    pub switcher_spring: ui::spring::Spring,
+    pub ios_jiggle_mode: bool,
+    pub app_lib_folder: Option<String>,
+    pub remote_text_draft: String,
+    pub show_shortcuts_modal: bool,
+    pub confirm_reset_settings: bool,
+    pub volume_hud_until: Option<Instant>,
+    pub volume_hud_level: u8,
+    pub hardware_power_press_until: Option<Instant>,
+    pub hardware_vol_up_until: Option<Instant>,
+    pub hardware_vol_down_until: Option<Instant>,
+    pub media_playing: bool,
+    pub fm_tab: u8,
+    pub fm_type_filter: u8,
+    pub sync_icon_loads_this_frame: u8,
 
     // Phone Notification Bridge state
     pub seen_notifications: HashSet<String>,
@@ -366,6 +399,8 @@ impl ScrcpyDeskApp {
         let (tx, rx) = mpsc::channel();
         let (session_tx, session_rx) = mpsc::channel();
         let now = Instant::now();
+        let initial_notif_enabled = config.notifications_enabled;
+        let initial_media_volume = config.media_volume;
         let active_tab = initial_tab.unwrap_or(ActiveTab::Deck);
 
         let mut app = Self {
@@ -419,7 +454,6 @@ impl ScrcpyDeskApp {
             last_refresh: now - Duration::from_secs(600),
             auto_wifi_attempted: HashSet::new(),
             preview_textures: HashMap::new(),
-            wallpaper_texture: None,
             last_preview_fetch: now - Duration::from_secs(60),
             is_fetching_preview: false,
             live_fps: HashMap::new(),
@@ -451,6 +485,38 @@ impl ScrcpyDeskApp {
             fm_thumb_requested: HashSet::new(),
             thumb_queue: VecDeque::new(),
             thumb_workers_active: 0,
+            lg_cache: ui::liquid_glass::LiquidGlassCache::default(),
+            home_page: 1,
+            home_pager_spring: ui::spring::Spring::new(1.0, ui::spring::SpringPreset::Snappy),
+            di_expanded: false,
+            di_scale_spring: ui::spring::Spring::new(1.0, ui::spring::SpringPreset::Bouncy),
+            cc_open: false,
+            cc_spring: ui::spring::Spring::new(0.0, ui::spring::SpringPreset::Gentle),
+            cc_detail_kind: None,
+            cc_flashlight_on: false,
+            cc_focus_dnd: !initial_notif_enabled,
+            lock_open: false,
+            lock_spring: ui::spring::Spring::new(0.0, ui::spring::SpringPreset::Gentle),
+            spotlight_open: false,
+            spotlight_spring: ui::spring::Spring::new(0.0, ui::spring::SpringPreset::Snappy),
+            spotlight_query: String::new(),
+            spotlight_focus_req: false,
+            switcher_open: false,
+            switcher_spring: ui::spring::Spring::new(0.0, ui::spring::SpringPreset::Gentle),
+            ios_jiggle_mode: false,
+            app_lib_folder: None,
+            remote_text_draft: String::new(),
+            show_shortcuts_modal: false,
+            confirm_reset_settings: false,
+            volume_hud_until: None,
+            volume_hud_level: initial_media_volume,
+            hardware_power_press_until: None,
+            hardware_vol_up_until: None,
+            hardware_vol_down_until: None,
+            media_playing: false,
+            fm_tab: 1,
+            fm_type_filter: 0,
+            sync_icon_loads_this_frame: 0,
             seen_notifications: HashSet::new(),
             initialized_notif_baseline: HashSet::new(),
             last_notif_poll: now - Duration::from_secs(10),
@@ -910,23 +976,6 @@ impl ScrcpyDeskApp {
         self.devices.iter().any(|d| d.state == DeviceState::Online)
     }
 
-    pub fn ensure_wallpaper_texture(&mut self, ctx: &egui::Context) -> Option<&TextureHandle> {
-        if self.wallpaper_texture.is_none() {
-            const BYTES: &[u8] = include_bytes!("../assets/pixel_wallpaper.jpg");
-            if let Ok(img) = image::load_from_memory(BYTES) {
-                let rgba = img.to_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let color_img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                self.wallpaper_texture = Some(ctx.load_texture(
-                    "pixel_material_you_wallpaper",
-                    color_img,
-                    TextureOptions::LINEAR,
-                ));
-            }
-        }
-        self.wallpaper_texture.as_ref()
-    }
-
     pub fn selected_device(&self) -> Option<&DeviceInfo> {
         let sel = self.selected_serial.as_deref()?;
         self.devices.iter().find(|d| d.serial == sel)
@@ -1011,9 +1060,17 @@ impl ScrcpyDeskApp {
     }
 
     pub fn push_toast(&mut self, level: LogLevel, message: impl Into<String>, open_folder: Option<PathBuf>) {
+        let msg_str = message.into();
+        if let Some(last) = self.toasts.last_mut() {
+            if last.message == msg_str && last.created_at.elapsed() < Duration::from_secs_f32(1.5)
+            {
+                last.created_at = Instant::now();
+                return;
+            }
+        }
         self.toasts.push(Toast {
             level,
-            message: message.into(),
+            message: msg_str,
             created_at: Instant::now(),
             open_folder,
             launch_vd_app: None,
@@ -1021,6 +1078,206 @@ impl ScrcpyDeskApp {
         if self.toasts.len() > 4 {
             self.toasts.remove(0);
         }
+    }
+
+    pub fn set_home_page(&mut self, page: u8) {
+        let clamped = page.min(3);
+        self.home_page = clamped;
+        self.home_pager_spring.set_target(clamped as f32);
+    }
+
+    pub fn open_control_center(&mut self) {
+        self.close_all_context_menus();
+        self.device_dropdown_open = false;
+        self.cc_open = true;
+        self.cc_spring.set_target(1.0);
+    }
+
+    pub fn close_control_center(&mut self) {
+        self.cc_open = false;
+        self.cc_detail_kind = None;
+        self.cc_spring.set_target(0.0);
+    }
+
+    pub fn open_lock_screen(&mut self) {
+        self.close_all_context_menus();
+        self.close_control_center();
+        self.lock_open = true;
+        self.lock_spring.set_target(1.0);
+    }
+
+    pub fn unlock_lock_screen(&mut self) {
+        self.lock_open = false;
+        self.lock_spring.set_target(0.0);
+    }
+
+    pub fn open_spotlight(&mut self) {
+        self.close_all_context_menus();
+        self.spotlight_open = true;
+        self.spotlight_focus_req = true;
+        self.spotlight_spring.set_target(1.0);
+    }
+
+    pub fn close_spotlight(&mut self) {
+        self.spotlight_open = false;
+        self.spotlight_query.clear();
+        self.spotlight_spring.set_target(0.0);
+    }
+
+    pub fn toggle_switcher(&mut self) {
+        self.close_all_context_menus();
+        self.switcher_open = !self.switcher_open;
+        self.switcher_spring
+            .set_target(if self.switcher_open { 1.0 } else { 0.0 });
+    }
+
+    pub fn stop_all_sessions(&mut self) {
+        let serials: Vec<String> = self.devices.iter().map(|d| d.serial.clone()).collect();
+        for s in serials {
+            self.stop_mirror(&s);
+        }
+        self.demo_running.clear();
+        self.live_fps.clear();
+    }
+
+    pub fn take_screenshot_now(&mut self) {
+        if let Some(dev) = self
+            .selected_device()
+            .filter(|d| d.state == DeviceState::Online)
+            .cloned()
+        {
+            self.take_screenshot(&dev.serial);
+        } else {
+            let msg = crate::i18n::t(
+                self.config.language,
+                "请先连接在线安卓设备",
+                "Connect an online Android device first",
+            );
+            self.push_toast(LogLevel::Warn, msg, None);
+        }
+    }
+
+    pub fn push_remote_text(&mut self, text: String) {
+        let Some(dev) = self
+            .selected_device()
+            .filter(|d| d.state == DeviceState::Online)
+            .cloned()
+        else {
+            self.push_toast(
+                LogLevel::Warn,
+                crate::i18n::t(self.config.language, "没有在线设备可发送文本", "No online device"),
+                None,
+            );
+            return;
+        };
+        if self.demo_mode {
+            self.push_toast(LogLevel::Success, format!("已发送文本：{}", text), None);
+            return;
+        }
+        let adb_path = self.config.resolved_adb_path();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let msg = match adb::send_text_input(&adb_path, &dev.serial, &text) {
+                Ok(()) => BgMessage::ActionFinished {
+                    level: LogLevel::Success,
+                    source: "输入".into(),
+                    message: "文本已发送到手机焦点框".into(),
+                    refresh_devices: false,
+                    refresh_dir: false,
+                    open_folder: None,
+                    wireless_connected: None,
+                },
+                Err(e) => BgMessage::ActionFinished {
+                    level: LogLevel::Error,
+                    source: "输入".into(),
+                    message: e,
+                    refresh_devices: false,
+                    refresh_dir: false,
+                    open_folder: None,
+                    wireless_connected: None,
+                },
+            };
+            let _ = tx.send(msg);
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn send_media_action(&mut self, action: adb::MediaAction) {
+        let Some(dev) = self
+            .selected_device()
+            .filter(|d| d.state == DeviceState::Online)
+            .cloned()
+        else {
+            return;
+        };
+        if self.demo_mode {
+            return;
+        }
+        let adb_path = self.config.resolved_adb_path();
+        std::thread::spawn(move || {
+            let _ = adb::send_media_action(&adb_path, &dev.serial, action);
+        });
+    }
+
+    pub fn apply_device_brightness(&mut self, percent: u8) {
+        let pct = percent.clamp(20, 100);
+        self.config.screen_brightness = pct;
+        self.save_config();
+        if self.demo_mode {
+            return;
+        }
+        if let Some(dev) = self
+            .selected_device()
+            .filter(|d| d.state == DeviceState::Online)
+            .cloned()
+        {
+            let adb_path = self.config.resolved_adb_path();
+            std::thread::spawn(move || {
+                let _ = adb::set_device_brightness(&adb_path, &dev.serial, pct);
+            });
+        }
+    }
+
+    pub fn apply_device_volume(&mut self, percent: u8) {
+        let pct = percent.min(100);
+        self.config.media_volume = pct;
+        self.volume_hud_level = pct;
+        self.volume_hud_until = Some(Instant::now() + Duration::from_secs_f32(1.8));
+        self.save_config();
+        if self.demo_mode {
+            return;
+        }
+        if let Some(dev) = self
+            .selected_device()
+            .filter(|d| d.state == DeviceState::Online)
+            .cloned()
+        {
+            let adb_path = self.config.resolved_adb_path();
+            std::thread::spawn(move || {
+                let _ = adb::set_device_media_volume(&adb_path, &dev.serial, pct);
+            });
+        }
+    }
+
+    pub fn copy_to_clipboard(&mut self, ctx: &egui::Context, text: &str, toast_msg: &str) {
+        ctx.copy_text(text.to_string());
+        self.push_toast(LogLevel::Success, toast_msg, None);
+    }
+
+    pub fn reset_all_settings(&mut self) {
+        let lang = self.config.language;
+        let bounds = self.config.window_bounds;
+        self.config = AppConfig::default();
+        self.config.language = lang;
+        self.config.window_bounds = bounds;
+        self.cc_focus_dnd = !self.config.notifications_enabled;
+        self.save_config();
+        self.push_toast(
+            LogLevel::Info,
+            crate::i18n::t(lang, "已重置所有配置为默认值", "All settings reset to defaults"),
+            None,
+        );
     }
 
     pub fn push_notification_toast(
@@ -1055,24 +1312,36 @@ impl ScrcpyDeskApp {
         }
     }
 
-    /// Requests real app icon extraction & disk caching for a visible app (rate-limited queue).
+    /// Requests real app icon extraction & disk caching for a visible app (rate-limited queue + 6/frame disk budget).
     pub fn request_app_icon(&mut self, serial: &str, package: &str) {
-        if self.demo_mode
-            || self.app_icons.contains_key(package)
-            || !self.app_icon_requested.insert(package.to_string())
-        {
+        if self.demo_mode || self.app_icons.contains_key(package) {
             return;
         }
-        // Fast synchronous disk cache check first (microseconds!)
-        let cache_dir = paths::icon_cache_dir();
-        if let Some((w, h, rgba)) = adb::load_cached_icon_rgba(&cache_dir, package) {
-            let img = ColorImage::from_rgba_unmultiplied([w, h], &rgba);
-            let tex = self.ctx.load_texture(
-                format!("app_ic_{}", package),
-                img,
-                TextureOptions::LINEAR,
-            );
-            self.app_icons.insert(package.to_string(), tex);
+        // Throttle synchronous disk PNG decodes per frame so scrolling hundreds of apps stays at vsync
+        if self.sync_icon_loads_this_frame < 6 {
+            let cache_dir = paths::icon_cache_dir();
+            if adb::icon_cache_file(&cache_dir, package).is_file() {
+                self.sync_icon_loads_this_frame += 1;
+                if let Some((w, h, rgba)) = adb::load_cached_icon_rgba(&cache_dir, package) {
+                    if self.app_icons.len() > 200 {
+                        let first_key = self.app_icons.keys().next().cloned();
+                        if let Some(k) = first_key {
+                            self.app_icons.remove(&k);
+                        }
+                    }
+                    let img = ColorImage::from_rgba_unmultiplied([w, h], &rgba);
+                    let tex = self.ctx.load_texture(
+                        format!("app_ic_{}", package),
+                        img,
+                        TextureOptions::LINEAR,
+                    );
+                    self.app_icons.insert(package.to_string(), tex);
+                    self.app_icon_requested.insert(package.to_string());
+                    return;
+                }
+            }
+        }
+        if !self.app_icon_requested.insert(package.to_string()) {
             return;
         }
         self.icon_queue
@@ -1092,14 +1361,20 @@ impl ScrcpyDeskApp {
             let tx = self.tx.clone();
             let ctx = self.ctx.clone();
             std::thread::spawn(move || {
-                let result = adb::extract_and_cache_app_icon(&adb_path, &serial, &package, &cache_dir);
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    adb::extract_and_cache_app_icon(&adb_path, &serial, &package, &cache_dir)
+                }));
+                let result = match res {
+                    Ok(r) => r,
+                    Err(_) => Err("图标解析线程异常".to_string()),
+                };
                 let _ = tx.send(BgMessage::AppIconLoaded { package, result });
                 ctx.request_repaint();
             });
         }
     }
 
-    /// Requests a Windows-Explorer-style small image thumbnail for a File Manager entry.
+    /// Requests a compact image thumbnail keyed by path, size, and modified time.
     pub fn request_file_thumbnail(&mut self, serial: &str, entry: &RemoteFileEntry) {
         if self.demo_mode
             || entry.is_dir
@@ -1113,6 +1388,7 @@ impl ScrcpyDeskApp {
             serial.to_string(),
             entry.full_path.clone(),
             entry.size_bytes,
+            entry.modified.clone(),
         ));
         self.pump_thumb_queue();
     }
@@ -1120,7 +1396,8 @@ impl ScrcpyDeskApp {
     fn pump_thumb_queue(&mut self) {
         const MAX_THUMB_WORKERS: usize = 2;
         while self.thumb_workers_active < MAX_THUMB_WORKERS {
-            let Some((serial, remote_path, size_bytes)) = self.thumb_queue.pop_front() else {
+            let Some((serial, remote_path, size_bytes, modified)) = self.thumb_queue.pop_front()
+            else {
                 break;
             };
             self.thumb_workers_active += 1;
@@ -1129,13 +1406,20 @@ impl ScrcpyDeskApp {
             let tx = self.tx.clone();
             let ctx = self.ctx.clone();
             std::thread::spawn(move || {
-                let result = adb::fetch_remote_thumbnail(
-                    &adb_path,
-                    &serial,
-                    &remote_path,
-                    size_bytes,
-                    &cache_dir,
-                );
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    adb::fetch_remote_thumbnail_versioned(
+                        &adb_path,
+                        &serial,
+                        &remote_path,
+                        size_bytes,
+                        &modified,
+                        &cache_dir,
+                    )
+                }));
+                let result = match res {
+                    Ok(r) => r,
+                    Err(_) => Err("缩略图解析异常".to_string()),
+                };
                 let _ = tx.send(BgMessage::ThumbLoaded {
                     serial,
                     remote_path,
@@ -2142,11 +2426,62 @@ impl ScrcpyDeskApp {
     pub fn pick_and_push_file_to(&mut self, serial: &str, target_dir: &str) {
         let serial = serial.to_string();
         let dir = target_dir.to_string();
-        if let Some(path) = rfd::FileDialog::new()
-            .set_title("选择要上传到手机的文件")
-            .pick_file()
+        if let Some(paths) = rfd::FileDialog::new()
+            .set_title("选择要上传到手机的文件（支持多选）")
+            .pick_files()
         {
-            self.push_file_path_to(&serial, path, &dir);
+            if paths.len() == 1 {
+                if let Some(first) = paths.into_iter().next() {
+                    self.push_file_path_to(&serial, first, &dir);
+                }
+            } else if !paths.is_empty() {
+                if self.demo_mode {
+                    self.push_toast(
+                        LogLevel::Success,
+                        format!("已上传 {} 个文件 → {}", paths.len(), dir),
+                        None,
+                    );
+                    return;
+                }
+                let adb_path = self.config.resolved_adb_path();
+                let tx = self.tx.clone();
+                let ctx = self.ctx.clone();
+                let total = paths.len();
+                self.busy_label = Some(format!("正在上传 {} 个文件…", total));
+                std::thread::spawn(move || {
+                    let mut ok_count = 0usize;
+                    let mut last_err = String::new();
+                    for path in paths {
+                        match adb::push_file(&adb_path, &serial, &path, &dir) {
+                            Ok(_) => ok_count += 1,
+                            Err(e) => last_err = e,
+                        }
+                    }
+                    let msg = if ok_count == total {
+                        BgMessage::ActionFinished {
+                            level: LogLevel::Success,
+                            source: "传输".into(),
+                            message: format!("已批量上传 {} 个文件至 {}", ok_count, dir),
+                            refresh_devices: false,
+                            refresh_dir: true,
+                            open_folder: None,
+                            wireless_connected: None,
+                        }
+                    } else {
+                        BgMessage::ActionFinished {
+                            level: LogLevel::Warn,
+                            source: "传输".into(),
+                            message: format!("成功 {} / {}：{}", ok_count, total, last_err),
+                            refresh_devices: false,
+                            refresh_dir: true,
+                            open_folder: None,
+                            wireless_connected: None,
+                        }
+                    };
+                    let _ = tx.send(msg);
+                    ctx.request_repaint();
+                });
+            }
         }
     }
 
@@ -2516,6 +2851,12 @@ impl ScrcpyDeskApp {
                         self.send_key_action(&dev.serial, KeyAction::Sleep, "关闭屏幕");
                     }
                 }
+                TrayCommand::StopAll => {
+                    self.stop_all_sessions();
+                }
+                TrayCommand::TakeScreenshot => {
+                    self.take_screenshot_now();
+                }
                 TrayCommand::Quit => {
                     self.request_quit_now(ctx);
                 }
@@ -2682,6 +3023,11 @@ impl ScrcpyDeskApp {
                 BgMessage::AppIconLoaded { package, result } => {
                     self.icon_workers_active = self.icon_workers_active.saturating_sub(1);
                     if let Ok((w, h, rgba)) = result {
+                        if self.app_icons.len() > 200 {
+                            if let Some(evict) = self.app_icons.keys().next().cloned() {
+                                self.app_icons.remove(&evict);
+                            }
+                        }
                         let image = ColorImage::from_rgba_unmultiplied([w, h], &rgba);
                         let tex = self.ctx.load_texture(
                             format!("app_ic_{}", package),
@@ -2735,6 +3081,11 @@ impl ScrcpyDeskApp {
                     self.thumb_workers_active = self.thumb_workers_active.saturating_sub(1);
                     if self.selected_serial.as_deref() == Some(serial.as_str()) {
                         if let Ok((w, h, rgba)) = result {
+                            if self.fm_thumbnails.len() > 120 {
+                                if let Some(evict) = self.fm_thumbnails.keys().next().cloned() {
+                                    self.fm_thumbnails.remove(&evict);
+                                }
+                            }
                             let image = ColorImage::from_rgba_unmultiplied([w, h], &rgba);
                             let tex = self.ctx.load_texture(
                                 format!("fm_thumb_{}", remote_path),
@@ -3093,6 +3444,67 @@ impl ScrcpyDeskApp {
 
 impl eframe::App for ScrcpyDeskApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.sync_icon_loads_this_frame = 0;
+
+        // Track validated window geometry for next launch
+        ctx.input(|i| {
+            let vp = i.viewport();
+            if !vp.minimized.unwrap_or(false) && !self.window_hidden {
+                if let (Some(inner), Some(outer)) = (vp.inner_rect, vp.outer_rect) {
+                    if (380.0..=2600.0).contains(&inner.width())
+                        && (720.0..=1800.0).contains(&inner.height())
+                    {
+                        self.config.window_bounds = Some([
+                            inner.width().round(),
+                            inner.height().round(),
+                            outer.min.x.round(),
+                            outer.min.y.round(),
+                        ]);
+                    }
+                }
+            }
+        });
+
+        // Global Desktop & iOS 26 Keyboard Shortcuts
+        let wants_kb = ctx.wants_keyboard_input();
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::K)) {
+            if self.spotlight_open {
+                self.close_spotlight();
+            } else {
+                self.open_spotlight();
+            }
+        } else if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::L)) {
+            if self.lock_open {
+                self.unlock_lock_screen();
+            } else {
+                self.open_lock_screen();
+            }
+        } else if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Comma)) {
+            if self.settings_open {
+                self.close_settings();
+            } else {
+                self.open_settings();
+            }
+        } else if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Slash)) {
+            self.show_shortcuts_modal = !self.show_shortcuts_modal;
+        } else if !wants_kb && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Num1)) {
+            self.switch_tab(ActiveTab::Deck);
+        } else if !wants_kb && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Num2)) {
+            self.switch_tab(ActiveTab::Files);
+        } else if !wants_kb && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Num3)) {
+            self.switch_tab(ActiveTab::Wireless);
+        }
+
+        // Advance 4-substep harmonic spring physics for all iOS 26 shell transitions
+        let mut springs_active = false;
+        let step_dt = ctx.input(|i| i.stable_dt);
+        springs_active |= self.home_pager_spring.step(step_dt);
+        springs_active |= self.cc_spring.step(step_dt);
+        springs_active |= self.lock_spring.step(step_dt);
+        springs_active |= self.spotlight_spring.step(step_dt);
+        springs_active |= self.switcher_spring.step(step_dt);
+        springs_active |= self.di_scale_spring.step(step_dt);
+
         self.handle_close_request(ctx);
         self.advance_theme_reveal(ctx);
         self.drain_background_events();
@@ -3251,9 +3663,16 @@ impl eframe::App for ScrcpyDeskApp {
             && self.settings_entered_at.elapsed() < Duration::from_millis(420))
             || (self.settings_subpage.is_some()
                 && self.settings_subpage_entered_at.elapsed() < Duration::from_millis(420));
+        let now = Instant::now();
+        let hw_animating = self.volume_hud_until.is_some_and(|t| t > now)
+            || self.hardware_power_press_until.is_some_and(|t| t > now)
+            || self.hardware_vol_up_until.is_some_and(|t| t > now)
+            || self.hardware_vol_down_until.is_some_and(|t| t > now);
 
-        // Full native vsync refresh (120Hz/240Hz smooth!) ONLY during active UI animations/interactions
-        let in_anim = self.theme_reveal.is_some()
+        // Full native vsync refresh ONLY during active UI animations/interactions
+        let in_anim = springs_active
+            || hw_animating
+            || self.theme_reveal.is_some()
             || drawer_animating
             || self.drawer_dragging
             || settings_animating
@@ -3276,12 +3695,11 @@ impl eframe::App for ScrcpyDeskApp {
 
         let palette = ui::theme::apply_theme(ctx, self.config.theme);
         let desired_tb = if palette.is_dark {
-            (true, palette.canvas.r(), palette.canvas.g(), palette.canvas.b())
+            (true, 0x05, 0x0D, 0x20)
         } else if self.settings_open || self.active_tab != ActiveTab::Deck {
             (false, palette.canvas.r(), palette.canvas.g(), palette.canvas.b())
         } else {
-            // Top of the #EEF2F6 -> #E2E8F0 cool-slate light gradient
-            (false, 0xEE, 0xF2, 0xF6)
+            (false, 0xDC, 0xEB, 0xFF)
         };
         if !self.window_hidden
             && self.last_titlebar_style != Some(desired_tb)

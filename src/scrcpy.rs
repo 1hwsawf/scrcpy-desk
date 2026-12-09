@@ -129,6 +129,16 @@ pub struct ExitedSession {
     pub last_error: Option<String>,
 }
 
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct SessionSnapshot {
+    pub key: String,
+    pub serial: String,
+    pub label: String,
+    pub mode: LaunchMode,
+    pub package: Option<String>,
+}
+
 pub struct ScrcpyManager {
     sessions: HashMap<String, MirrorSession>,
 }
@@ -172,6 +182,22 @@ impl ScrcpyManager {
             .map(|(k, s)| (k.clone(), s.label.clone(), s.mode, s.package.clone()))
             .collect();
         out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    pub fn session_snapshots(&self) -> Vec<SessionSnapshot> {
+        let mut out: Vec<SessionSnapshot> = self
+            .sessions
+            .iter()
+            .map(|(k, s)| SessionSnapshot {
+                key: k.clone(),
+                serial: s.serial.clone(),
+                label: s.label.clone(),
+                mode: s.mode,
+                package: s.package.clone(),
+            })
+            .collect();
+        out.sort_by(|a, b| a.key.cmp(&b.key));
         out
     }
 
@@ -479,6 +505,9 @@ pub fn silence_android_media_fast(adb_path: &Path, serial: &str) {
                 return;
             }
         }
+        if guard.len() > 16 {
+            guard.retain(|_, ts| now.duration_since(*ts).as_secs() < 60);
+        }
         guard.insert(serial.to_string(), now);
     }
     let script = "\
@@ -587,7 +616,7 @@ fn handle_output_line(
         || trimmed.contains("failed")
     {
         if let Ok(mut guard) = err_slot.lock() {
-            *guard = Some(trimmed.to_string());
+            *guard = Some(trimmed.chars().take(240).collect());
         }
     }
     let _ = tx.send(ScrcpyEvent::LogLine {
@@ -717,14 +746,14 @@ mod conpty {
     impl Drop for ConPtyProcess {
         fn drop(&mut self) {
             unsafe {
-                if !self.process_handle.is_null() && self.process_handle != INVALID_HANDLE_VALUE {
-                    CloseHandle(self.process_handle);
-                }
                 if !self.input_write.is_null() && self.input_write != INVALID_HANDLE_VALUE {
                     CloseHandle(self.input_write);
                 }
                 if self.hpc != 0 {
                     ClosePseudoConsole(self.hpc);
+                }
+                if !self.process_handle.is_null() && self.process_handle != INVALID_HANDLE_VALUE {
+                    CloseHandle(self.process_handle);
                 }
             }
         }
@@ -1037,7 +1066,11 @@ pub fn parse_list_apps_output(output: &str) -> Vec<AndroidAppInfo> {
         };
         let pkg = rest[last_ws..].trim();
         let name = rest[..last_ws].trim();
-        if pkg.contains('.') && !name.is_empty() {
+        if pkg.contains('.')
+            && !pkg.contains('/')
+            && !pkg.chars().any(|c| c.is_control())
+            && !name.is_empty()
+        {
             apps.push(AndroidAppInfo {
                 name: name.to_string(),
                 package: pkg.to_string(),
@@ -1138,10 +1171,10 @@ pub fn build_scrcpy_args_with_lang(
             args.push(format!("--capture-orientation={}", camera.orientation));
         }
         if camera.fps > 0 {
-            args.push(format!("--camera-fps={}", camera.fps));
+            args.push(format!("--camera-fps={}", camera.fps.min(240)));
         }
         if camera.bit_rate_mbps > 0 {
-            args.push(format!("--video-bit-rate={}M", camera.bit_rate_mbps));
+            args.push(format!("--video-bit-rate={}M", camera.bit_rate_mbps.clamp(1, 100)));
         }
         if !options.video_codec.is_empty() && options.video_codec != "h264" {
             args.push(format!("--video-codec={}", options.video_codec));
@@ -1193,8 +1226,12 @@ pub fn build_scrcpy_args_with_lang(
     let eff_flex = app_override.map(|o| o.flex_display).unwrap_or(vd.flex_display);
     let eff_bitrate = app_override
         .map(|o| o.video_bit_rate_mbps)
-        .unwrap_or(options.video_bit_rate_mbps);
-    let eff_max_fps = app_override.map(|o| o.max_fps).unwrap_or(options.max_fps);
+        .unwrap_or(options.video_bit_rate_mbps)
+        .clamp(1, 100);
+    let eff_max_fps = app_override
+        .map(|o| o.max_fps)
+        .unwrap_or(options.max_fps)
+        .min(360);
     let eff_audio = !force_no_audio
         && app_override
             .map(|o| o.enable_audio)
@@ -1253,7 +1290,7 @@ pub fn build_scrcpy_args_with_lang(
         args.push("--no-video".to_string());
     } else {
         if mode == LaunchMode::Physical && options.max_size > 0 {
-            args.push(format!("--max-size={}", options.max_size));
+            args.push(format!("--max-size={}", options.max_size.min(4096)));
         }
         if eff_bitrate > 0 {
             args.push(format!("--video-bit-rate={}M", eff_bitrate));
@@ -1277,7 +1314,7 @@ pub fn build_scrcpy_args_with_lang(
             let buf_ms = options.network_buffer_ms.clamp(100, 1000);
             args.push(format!("--video-buffer={}", buf_ms));
         } else if options.video_buffer_ms > 0 {
-            args.push(format!("--video-buffer={}", options.video_buffer_ms));
+            args.push(format!("--video-buffer={}", options.video_buffer_ms.min(2000)));
         }
     }
 
@@ -1291,13 +1328,19 @@ pub fn build_scrcpy_args_with_lang(
             args.push(format!("--audio-codec={}", options.audio_codec));
         }
         if options.audio_bit_rate_kbps > 0 && options.audio_bit_rate_kbps != 128 {
-            args.push(format!("--audio-bit-rate={}K", options.audio_bit_rate_kbps));
+            args.push(format!(
+                "--audio-bit-rate={}K",
+                options.audio_bit_rate_kbps.clamp(32, 512)
+            ));
         }
         if options.network_buffer_enabled {
             let buf_ms = options.network_buffer_ms.clamp(100, 1000);
             args.push(format!("--audio-buffer={}", buf_ms));
         } else if options.audio_buffer_ms > 0 && options.audio_buffer_ms != 50 {
-            args.push(format!("--audio-buffer={}", options.audio_buffer_ms));
+            args.push(format!(
+                "--audio-buffer={}",
+                options.audio_buffer_ms.clamp(10, 2000)
+            ));
         }
     }
 
@@ -1566,5 +1609,35 @@ List of apps:
         );
         assert!(cam_custom.contains(&"My Studio Cam".to_string()));
         assert!(!cam_custom.contains(&"Pixel [后置摄像头]".to_string()));
+    }
+
+    #[test]
+    fn clamps_extreme_per_app_and_mirror_parameters() {
+        let mut opts = MirrorOptions::default();
+        opts.audio_bit_rate_kbps = 9999;
+        opts.video_buffer_ms = 50000;
+        let vd = VirtualDisplayOptions::default();
+        let cam = CameraOptions::default();
+        let ov = PerAppOverride {
+            video_bit_rate_mbps: 999,
+            max_fps: 999,
+            ..PerAppOverride::default()
+        };
+        let args = build_scrcpy_args_with_lang(
+            "DEV1",
+            "Phone",
+            LaunchMode::VirtualDisplay,
+            &opts,
+            &vd,
+            &cam,
+            Some(&ov),
+            Some(("com.example.game", "Game")),
+            false,
+            crate::i18n::Language::Zh,
+        );
+        assert!(args.contains(&"--video-bit-rate=100M".to_string()));
+        assert!(args.contains(&"--max-fps=360".to_string()));
+        assert!(args.contains(&"--audio-bit-rate=512K".to_string()));
+        assert!(args.contains(&"--video-buffer=2000".to_string()));
     }
 }

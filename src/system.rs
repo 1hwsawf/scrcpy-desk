@@ -335,21 +335,50 @@ pub fn restore_window_by_title(title: &str) {
     }
 }
 
-/// Opens a URL in the system default web browser.
+/// Returns true only for validated `http://` or `https://` web URLs.
+pub fn is_safe_http_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+/// Opens a URL in the system default web browser after verifying its scheme.
 pub fn open_url(url: &str) {
+    let trimmed = url.trim();
+    if !is_safe_http_url(trimmed) {
+        return;
+    }
     #[cfg(windows)]
     {
         let _ = make_silent_command(Path::new("rundll32.exe"))
-            .args(["url.dll,FileProtocolHandler", url])
+            .args(["url.dll,FileProtocolHandler", trimmed])
             .spawn();
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("open").arg(url).spawn();
+        let _ = std::process::Command::new("open").arg(trimmed).spawn();
     }
     #[cfg(all(not(windows), not(target_os = "macos")))]
     {
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+        let _ = std::process::Command::new("xdg-open").arg(trimmed).spawn();
+    }
+}
+
+#[cfg(test)]
+mod url_safety_tests {
+    use super::is_safe_http_url;
+
+    #[test]
+    fn url_scheme_guard_allows_http_https_and_rejects_others() {
+        assert!(is_safe_http_url("https://github.com/1hwsawf/scrcpy-desk"));
+        assert!(is_safe_http_url("  http://localhost:8080/health  "));
+        assert!(!is_safe_http_url("file:///C:/Windows/System32/cmd.exe"));
+        assert!(!is_safe_http_url("javascript:alert(1)"));
+        assert!(!is_safe_http_url("ms-msdt:/id"));
+        assert!(!is_safe_http_url("https://example.com\ncalc.exe"));
     }
 }
 

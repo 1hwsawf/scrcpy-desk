@@ -19,6 +19,8 @@ pub enum TrayCommand {
     OpenVdApp { package: String, name: String },
     WakeUp,
     Sleep,
+    StopAll,
+    TakeScreenshot,
     Quit,
 }
 
@@ -52,6 +54,8 @@ mod imp {
         OpenApp(String, String),
         WakeUp,
         Sleep,
+        StopAll,
+        TakeScreenshot,
         Quit,
     }
 
@@ -86,11 +90,7 @@ mod imp {
                 *g = actions_map;
             }
 
-            let tooltip = if lang.is_en() {
-                format!("Scrcpy Desk · {} (Left-click: Mirror / Right-click: Menu)", device_label)
-            } else {
-                format!("Scrcpy Desk · {}（左键实体主屏 / 右键系统菜单）", device_label)
-            };
+            let tooltip = format_tray_tooltip(device_label, lang);
 
             let tray = TrayRgbaIcon::from_rgba(rgba, width, height)
                 .ok()
@@ -119,20 +119,35 @@ mod imp {
                     loop {
                         let mut handled = false;
                         while let Ok(ev) = tray_rx.try_recv() {
-                            if let TrayIconEvent::Click {
-                                button: MouseButton::Left,
-                                button_state: MouseButtonState::Up,
-                                ..
-                            } = ev
-                            {
-                                dispatch_action(
-                                    &MenuAction::OpenPhysical,
-                                    &pending_q,
-                                    &snap_ref,
-                                    &hidden_ref,
-                                    &ctx,
-                                );
-                                handled = true;
+                            match ev {
+                                TrayIconEvent::DoubleClick {
+                                    button: MouseButton::Left,
+                                    ..
+                                } => {
+                                    dispatch_action(
+                                        &MenuAction::ShowWindow,
+                                        &pending_q,
+                                        &snap_ref,
+                                        &hidden_ref,
+                                        &ctx,
+                                    );
+                                    handled = true;
+                                }
+                                TrayIconEvent::Click {
+                                    button: MouseButton::Left,
+                                    button_state: MouseButtonState::Up,
+                                    ..
+                                } => {
+                                    dispatch_action(
+                                        &MenuAction::OpenPhysical,
+                                        &pending_q,
+                                        &snap_ref,
+                                        &hidden_ref,
+                                        &ctx,
+                                    );
+                                    handled = true;
+                                }
+                                _ => {}
                             }
                         }
                         while let Ok(ev) = menu_rx.try_recv() {
@@ -147,6 +162,10 @@ mod imp {
                                     }
                                     Some(MenuAction::WakeUp) => Some(MenuAction::WakeUp),
                                     Some(MenuAction::Sleep) => Some(MenuAction::Sleep),
+                                    Some(MenuAction::StopAll) => Some(MenuAction::StopAll),
+                                    Some(MenuAction::TakeScreenshot) => {
+                                        Some(MenuAction::TakeScreenshot)
+                                    }
                                     Some(MenuAction::Quit) => Some(MenuAction::Quit),
                                     None => None,
                                 });
@@ -197,11 +216,7 @@ mod imp {
             self.last_lang = lang;
 
             if let Some(tray) = &self.tray {
-                let tooltip = if lang.is_en() {
-                    format!("Scrcpy Desk · {} (Left-click: Mirror / Right-click: Menu)", device_label)
-                } else {
-                    format!("Scrcpy Desk · {}（左键实体主屏 / 右键系统菜单）", device_label)
-                };
+                let tooltip = format_tray_tooltip(device_label, lang);
                 let _ = tray.set_tooltip(Some(tooltip));
                 let (menu, actions_map) = build_native_menu(device_label, pinned_apps, lang);
                 if let Ok(mut g) = self.menu_actions.lock() {
@@ -219,6 +234,21 @@ mod imp {
                 }
             }
             out
+        }
+    }
+
+    fn format_tray_tooltip(device_label: &str, lang: crate::i18n::Language) -> String {
+        let ver = env!("CARGO_PKG_VERSION");
+        if lang.is_en() {
+            format!(
+                "Scrcpy Desk v{} · {} (Click: Mirror / Double-Click: Window / Right: Menu)",
+                ver, device_label
+            )
+        } else {
+            format!(
+                "Scrcpy Desk v{} · {}（单击实体主屏 / 双击主窗口 / 右键菜单）",
+                ver, device_label
+            )
         }
     }
 
@@ -270,6 +300,14 @@ mod imp {
         let sleep_item = MenuItem::new(t(lang, "关闭屏幕", "Turn Screen Off"), true, None);
         actions.insert(sleep_item.id().clone(), MenuAction::Sleep);
         let _ = menu.append(&sleep_item);
+
+        let shot_item = MenuItem::new(t(lang, "快速截图", "Quick Screenshot"), true, None);
+        actions.insert(shot_item.id().clone(), MenuAction::TakeScreenshot);
+        let _ = menu.append(&shot_item);
+
+        let stop_item = MenuItem::new(t(lang, "停止全部投屏", "Stop All Mirrors"), true, None);
+        actions.insert(stop_item.id().clone(), MenuAction::StopAll);
+        let _ = menu.append(&stop_item);
 
         let _ = menu.append(&PredefinedMenuItem::separator());
 
@@ -340,6 +378,31 @@ mod imp {
                 } else {
                     if let Ok(mut q) = pending.lock() {
                         q.push_back(TrayCommand::Sleep);
+                    }
+                    ctx.request_repaint();
+                }
+            }
+            MenuAction::StopAll => {
+                if let Ok(mut q) = pending.lock() {
+                    q.push_back(TrayCommand::StopAll);
+                }
+                ctx.request_repaint();
+            }
+            MenuAction::TakeScreenshot => {
+                if is_hidden {
+                    if let Ok(s) = snapshot.lock() {
+                        if let Some(serial) = s.serial.clone() {
+                            let adb_path = s.adb_path.clone();
+                            let cap_dir = s.config.resolved_capture_dir();
+                            let label = s.device_name.clone();
+                            std::thread::spawn(move || {
+                                let _ = adb::take_screenshot(&adb_path, &serial, &cap_dir, &label);
+                            });
+                        }
+                    }
+                } else {
+                    if let Ok(mut q) = pending.lock() {
+                        q.push_back(TrayCommand::TakeScreenshot);
                     }
                     ctx.request_repaint();
                 }
