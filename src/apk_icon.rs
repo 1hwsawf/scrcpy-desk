@@ -141,7 +141,7 @@ pub fn extract_and_cache_app_icon(
                                 score += 45;
                             }
                             if lower.contains("round") {
-                                score -= 12;
+                                score += 15;
                             }
                             if lower.contains("foreground") {
                                 score -= 5;
@@ -429,8 +429,10 @@ fn read_remote_zip_entry(
     apk_path: &str,
     entry: &RemoteZipEntry,
 ) -> Result<Vec<u8>, String> {
-    // Local file header is 30 bytes + name + extra (read a generous 256B margin + compressed size)
-    let read_len = 256 + entry.comp_size as usize + entry.name.len();
+    // Local file header is 30 bytes + name + extra (read a generous 1024B margin + compressed size)
+    let read_len = 1024usize
+        .saturating_add(entry.comp_size as usize)
+        .saturating_add(entry.name.len());
     let chunk = read_remote_range(
         adb_path,
         serial,
@@ -438,7 +440,41 @@ fn read_remote_zip_entry(
         entry.local_header_offset as u64,
         read_len,
     )?;
-    extract_entry_from_local_chunk(&chunk, entry.method, entry.comp_size as usize)
+    match extract_entry_from_local_chunk(&chunk, entry.method, entry.comp_size as usize) {
+        Ok(data) => Ok(data),
+        Err(err) => {
+            if chunk.len() >= 30
+                && chunk[0] == 0x50
+                && chunk[1] == 0x4b
+                && chunk[2] == 0x03
+                && chunk[3] == 0x04
+            {
+                let name_len = u16::from_le_bytes([chunk[26], chunk[27]]) as usize;
+                let extra_len = u16::from_le_bytes([chunk[28], chunk[29]]) as usize;
+                if let Some(exact_len) = 30usize
+                    .checked_add(name_len)
+                    .and_then(|v| v.checked_add(extra_len))
+                    .and_then(|v| v.checked_add(entry.comp_size as usize))
+                {
+                    if exact_len > chunk.len() && exact_len <= 16 * 1024 * 1024 {
+                        let retry_chunk = read_remote_range(
+                            adb_path,
+                            serial,
+                            apk_path,
+                            entry.local_header_offset as u64,
+                            exact_len,
+                        )?;
+                        return extract_entry_from_local_chunk(
+                            &retry_chunk,
+                            entry.method,
+                            entry.comp_size as usize,
+                        );
+                    }
+                }
+            }
+            Err(err)
+        }
+    }
 }
 
 pub fn find_zip_eocd(tail: &[u8]) -> Option<(u32, u32)> {
@@ -449,9 +485,14 @@ pub fn find_zip_eocd(tail: &[u8]) -> Option<(u32, u32)> {
     for i in (0..=tail.len() - 22).rev() {
         if tail[i] == 0x50 && tail[i + 1] == 0x4b && tail[i + 2] == 0x05 && tail[i + 3] == 0x06 {
             let comment_len = u16::from_le_bytes([tail[i + 20], tail[i + 21]]) as usize;
-            if i + 22 + comment_len <= tail.len() {
-                let cd_size = u32::from_le_bytes([tail[i + 12], tail[i + 13], tail[i + 14], tail[i + 15]]);
-                let cd_offset = u32::from_le_bytes([tail[i + 16], tail[i + 17], tail[i + 18], tail[i + 19]]);
+            if i.checked_add(22)
+                .and_then(|v| v.checked_add(comment_len))
+                .is_some_and(|end| end <= tail.len())
+            {
+                let cd_size =
+                    u32::from_le_bytes([tail[i + 12], tail[i + 13], tail[i + 14], tail[i + 15]]);
+                let cd_offset =
+                    u32::from_le_bytes([tail[i + 16], tail[i + 17], tail[i + 18], tail[i + 19]]);
                 return Some((cd_offset, cd_size));
             }
         }
@@ -462,22 +503,36 @@ pub fn find_zip_eocd(tail: &[u8]) -> Option<(u32, u32)> {
 pub fn parse_zip_central_directory(cd: &[u8]) -> Vec<RemoteZipEntry> {
     let mut entries = Vec::new();
     let mut pos = 0usize;
-    while pos + 46 <= cd.len() {
+    while pos.checked_add(46).is_some_and(|end| end <= cd.len()) {
         if !(cd[pos] == 0x50 && cd[pos + 1] == 0x4b && cd[pos + 2] == 0x01 && cd[pos + 3] == 0x02) {
             break;
         }
         let method = u16::from_le_bytes([cd[pos + 10], cd[pos + 11]]);
         let comp_size = u32::from_le_bytes([cd[pos + 20], cd[pos + 21], cd[pos + 22], cd[pos + 23]]);
-        let uncomp_size = u32::from_le_bytes([cd[pos + 24], cd[pos + 25], cd[pos + 26], cd[pos + 27]]);
+        let uncomp_size =
+            u32::from_le_bytes([cd[pos + 24], cd[pos + 25], cd[pos + 26], cd[pos + 27]]);
         let name_len = u16::from_le_bytes([cd[pos + 28], cd[pos + 29]]) as usize;
         let extra_len = u16::from_le_bytes([cd[pos + 30], cd[pos + 31]]) as usize;
         let comment_len = u16::from_le_bytes([cd[pos + 32], cd[pos + 33]]) as usize;
         let local_header_offset =
             u32::from_le_bytes([cd[pos + 42], cd[pos + 43], cd[pos + 44], cd[pos + 45]]);
 
-        let name_start = pos + 46;
-        let name_end = name_start + name_len;
+        let Some(name_start) = pos.checked_add(46) else {
+            break;
+        };
+        let Some(name_end) = name_start.checked_add(name_len) else {
+            break;
+        };
         if name_end > cd.len() {
+            break;
+        }
+        let Some(next_pos) = name_end
+            .checked_add(extra_len)
+            .and_then(|v| v.checked_add(comment_len))
+        else {
+            break;
+        };
+        if next_pos > cd.len() {
             break;
         }
         let name = String::from_utf8_lossy(&cd[name_start..name_end]).to_string();
@@ -488,7 +543,7 @@ pub fn parse_zip_central_directory(cd: &[u8]) -> Vec<RemoteZipEntry> {
             uncomp_size,
             local_header_offset,
         });
-        pos = name_end + extra_len + comment_len;
+        pos = next_pos;
     }
     entries
 }
@@ -505,8 +560,15 @@ pub fn extract_entry_from_local_chunk(
     }
     let name_len = u16::from_le_bytes([chunk[26], chunk[27]]) as usize;
     let extra_len = u16::from_le_bytes([chunk[28], chunk[29]]) as usize;
-    let data_start = 30 + name_len + extra_len;
-    let data_end = data_start + comp_size;
+    let Some(data_start) = 30usize
+        .checked_add(name_len)
+        .and_then(|v| v.checked_add(extra_len))
+    else {
+        return Err("ZIP 条目数据不完整".to_string());
+    };
+    let Some(data_end) = data_start.checked_add(comp_size) else {
+        return Err("ZIP 条目数据不完整".to_string());
+    };
     if data_end > chunk.len() {
         return Err("ZIP 条目数据不完整".to_string());
     }
@@ -536,14 +598,17 @@ pub fn parse_axml_icon_res_ids(axml: &[u8]) -> Vec<u32> {
     let mut res_id_map: Vec<u32> = Vec::new();
 
     let mut pos = 8usize;
-    while pos + 8 <= axml.len() {
+    while pos.checked_add(8).is_some_and(|e| e <= axml.len()) {
         let ctype = read_u16(axml, pos);
         let header_size = read_u16(axml, pos + 2) as usize;
         let chunk_size = read_u32(axml, pos + 4) as usize;
-        if chunk_size < 8 || pos + chunk_size > axml.len() {
+        let Some(chunk_end) = pos.checked_add(chunk_size) else {
+            break;
+        };
+        if chunk_size < 8 || header_size < 8 || chunk_end > axml.len() {
             break;
         }
-        let chunk = &axml[pos..pos + chunk_size];
+        let chunk = &axml[pos..chunk_end];
 
         match ctype {
             0x0001 => {
@@ -553,37 +618,46 @@ pub fn parse_axml_icon_res_ids(axml: &[u8]) -> Vec<u32> {
             0x0180 => {
                 // RES_XML_RESOURCE_MAP_TYPE
                 let mut off = header_size;
-                while off + 4 <= chunk.len() {
+                while off.checked_add(4).is_some_and(|e| e <= chunk.len()) {
                     res_id_map.push(read_u32(chunk, off));
                     off += 4;
                 }
             }
             0x0102 => {
                 // RES_XML_START_ELEMENT_TYPE
-                if chunk.len() >= header_size + 20 {
+                if header_size.checked_add(20).is_some_and(|need| chunk.len() >= need) {
                     let name_idx = read_u32(chunk, header_size + 4) as usize;
                     let attr_start = read_u16(chunk, header_size + 8) as usize;
                     let attr_size = read_u16(chunk, header_size + 10) as usize;
                     let attr_count = read_u16(chunk, header_size + 12) as usize;
                     let tag_name = string_pool.get(name_idx).map(|s| s.as_str()).unwrap_or("");
                     if tag_name == "application" && attr_size >= 20 {
-                        let base = header_size + attr_start;
-                        for i in 0..attr_count {
-                            let aoff = base + i * attr_size;
-                            if aoff + 20 > chunk.len() {
-                                break;
-                            }
-                            let attr_name_idx = read_u32(chunk, aoff + 4) as usize;
-                            let attr_res_id = res_id_map.get(attr_name_idx).copied().unwrap_or(0);
-                            let attr_name = string_pool.get(attr_name_idx).map(|s| s.as_str()).unwrap_or("");
-                            let val_type = chunk[aoff + 15];
-                            let val_data = read_u32(chunk, aoff + 16);
-                            // TYPE_REFERENCE = 0x01; 0x0101052c = roundIcon, 0x01010002 = icon
-                            if val_type == 0x01 && val_data != 0 {
-                                if attr_res_id == 0x0101_052c || attr_name == "roundIcon" {
-                                    ids.insert(0, val_data);
-                                } else if attr_res_id == 0x0101_0002 || attr_name == "icon" {
-                                    ids.push(val_data);
+                        if let Some(base) = header_size.checked_add(attr_start) {
+                            for i in 0..attr_count {
+                                let Some(aoff) =
+                                    i.checked_mul(attr_size).and_then(|d| base.checked_add(d))
+                                else {
+                                    break;
+                                };
+                                if aoff.checked_add(20).is_none_or(|end| end > chunk.len()) {
+                                    break;
+                                }
+                                let attr_name_idx = read_u32(chunk, aoff + 4) as usize;
+                                let attr_res_id =
+                                    res_id_map.get(attr_name_idx).copied().unwrap_or(0);
+                                let attr_name = string_pool
+                                    .get(attr_name_idx)
+                                    .map(|s| s.as_str())
+                                    .unwrap_or("");
+                                let val_type = chunk[aoff + 15];
+                                let val_data = read_u32(chunk, aoff + 16);
+                                // TYPE_REFERENCE = 0x01; 0x0101052c = roundIcon, 0x01010002 = icon
+                                if val_type == 0x01 && val_data != 0 {
+                                    if attr_res_id == 0x0101_052c || attr_name == "roundIcon" {
+                                        ids.insert(0, val_data);
+                                    } else if attr_res_id == 0x0101_0002 || attr_name == "icon" {
+                                        ids.push(val_data);
+                                    }
                                 }
                             }
                         }
@@ -593,7 +667,7 @@ pub fn parse_axml_icon_res_ids(axml: &[u8]) -> Vec<u32> {
             _ => {}
         }
 
-        pos += chunk_size;
+        pos = chunk_end;
     }
 
     ids
@@ -611,50 +685,62 @@ pub fn parse_adaptive_icon_drawable_ids(axml: &[u8]) -> Vec<u32> {
     let mut res_id_map: Vec<u32> = Vec::new();
 
     let mut pos = 8usize;
-    while pos + 8 <= axml.len() {
+    while pos.checked_add(8).is_some_and(|e| e <= axml.len()) {
         let ctype = read_u16(axml, pos);
         let header_size = read_u16(axml, pos + 2) as usize;
         let chunk_size = read_u32(axml, pos + 4) as usize;
-        if chunk_size < 8 || pos + chunk_size > axml.len() {
+        let Some(chunk_end) = pos.checked_add(chunk_size) else {
+            break;
+        };
+        if chunk_size < 8 || header_size < 8 || chunk_end > axml.len() {
             break;
         }
-        let chunk = &axml[pos..pos + chunk_size];
+        let chunk = &axml[pos..chunk_end];
         match ctype {
             0x0001 => string_pool = parse_res_string_pool(chunk),
             0x0180 => {
                 let mut off = header_size;
-                while off + 4 <= chunk.len() {
+                while off.checked_add(4).is_some_and(|e| e <= chunk.len()) {
                     res_id_map.push(read_u32(chunk, off));
                     off += 4;
                 }
             }
             0x0102 => {
-                if chunk.len() >= header_size + 20 {
+                if header_size.checked_add(20).is_some_and(|need| chunk.len() >= need) {
                     let name_idx = read_u32(chunk, header_size + 4) as usize;
                     let attr_start = read_u16(chunk, header_size + 8) as usize;
                     let attr_size = read_u16(chunk, header_size + 10) as usize;
                     let attr_count = read_u16(chunk, header_size + 12) as usize;
                     let tag_name = string_pool.get(name_idx).map(|s| s.as_str()).unwrap_or("");
                     if attr_size >= 20 {
-                        let base = header_size + attr_start;
-                        for i in 0..attr_count {
-                            let aoff = base + i * attr_size;
-                            if aoff + 20 > chunk.len() {
-                                break;
-                            }
-                            let attr_name_idx = read_u32(chunk, aoff + 4) as usize;
-                            let attr_res_id = res_id_map.get(attr_name_idx).copied().unwrap_or(0);
-                            let attr_name = string_pool.get(attr_name_idx).map(|s| s.as_str()).unwrap_or("");
-                            let val_type = chunk[aoff + 15];
-                            let val_data = read_u32(chunk, aoff + 16);
-                            if val_type == 0x01
-                                && val_data != 0
-                                && (attr_res_id == 0x0101_0199 || attr_name == "drawable")
-                            {
-                                if tag_name == "foreground" {
-                                    fg_ids.push(val_data);
-                                } else if tag_name != "monochrome" {
-                                    other_ids.push(val_data);
+                        if let Some(base) = header_size.checked_add(attr_start) {
+                            for i in 0..attr_count {
+                                let Some(aoff) =
+                                    i.checked_mul(attr_size).and_then(|d| base.checked_add(d))
+                                else {
+                                    break;
+                                };
+                                if aoff.checked_add(20).is_none_or(|end| end > chunk.len()) {
+                                    break;
+                                }
+                                let attr_name_idx = read_u32(chunk, aoff + 4) as usize;
+                                let attr_res_id =
+                                    res_id_map.get(attr_name_idx).copied().unwrap_or(0);
+                                let attr_name = string_pool
+                                    .get(attr_name_idx)
+                                    .map(|s| s.as_str())
+                                    .unwrap_or("");
+                                let val_type = chunk[aoff + 15];
+                                let val_data = read_u32(chunk, aoff + 16);
+                                if val_type == 0x01
+                                    && val_data != 0
+                                    && (attr_res_id == 0x0101_0199 || attr_name == "drawable")
+                                {
+                                    if tag_name == "foreground" {
+                                        fg_ids.push(val_data);
+                                    } else if tag_name != "monochrome" {
+                                        other_ids.push(val_data);
+                                    }
                                 }
                             }
                         }
@@ -663,7 +749,7 @@ pub fn parse_adaptive_icon_drawable_ids(axml: &[u8]) -> Vec<u32> {
             }
             _ => {}
         }
-        pos += chunk_size;
+        pos = chunk_end;
     }
     fg_ids.extend(other_ids);
     fg_ids
@@ -681,34 +767,43 @@ pub fn resolve_arsc_res_paths(arsc: &[u8], target_res_id: u32) -> Vec<String> {
 
     let mut global_strings: Vec<String> = Vec::new();
     let header_size = read_u16(arsc, 2) as usize;
+    if header_size < 12 {
+        return out;
+    }
     let mut pos = header_size;
 
-    while pos + 8 <= arsc.len() {
+    while pos.checked_add(8).is_some_and(|e| e <= arsc.len()) {
         let ctype = read_u16(arsc, pos);
         let ch_header = read_u16(arsc, pos + 2) as usize;
         let ch_size = read_u32(arsc, pos + 4) as usize;
-        if ch_size < 8 || pos + ch_size > arsc.len() {
+        let Some(chunk_end) = pos.checked_add(ch_size) else {
+            break;
+        };
+        if ch_size < 8 || ch_header < 8 || chunk_end > arsc.len() {
             break;
         }
-        let chunk = &arsc[pos..pos + ch_size];
+        let chunk = &arsc[pos..chunk_end];
 
         if ctype == 0x0001 {
             global_strings = parse_res_string_pool(chunk);
-        } else if ctype == 0x0200 && chunk.len() >= ch_header {
+        } else if ctype == 0x0200 && ch_header >= 12 && chunk.len() >= ch_header {
             // RES_TABLE_PACKAGE_TYPE
             let pkg_id = read_u32(chunk, 8);
             if pkg_id == target_pkg {
                 let mut sub = ch_header;
-                while sub + 8 <= chunk.len() {
+                while sub.checked_add(8).is_some_and(|e| e <= chunk.len()) {
                     let s_type = read_u16(chunk, sub);
                     let s_hdr = read_u16(chunk, sub + 2) as usize;
                     let s_size = read_u32(chunk, sub + 4) as usize;
-                    if s_size < 8 || sub + s_size > chunk.len() {
+                    let Some(s_end) = sub.checked_add(s_size) else {
+                        break;
+                    };
+                    if s_size < 8 || s_hdr < 8 || s_end > chunk.len() {
                         break;
                     }
                     // RES_TABLE_TYPE_TYPE = 0x0201
                     if s_type == 0x0201 && s_size >= s_hdr && s_hdr >= 20 {
-                        let t_chunk = &chunk[sub..sub + s_size];
+                        let t_chunk = &chunk[sub..s_end];
                         let type_id = t_chunk[8];
                         let flags = t_chunk[9];
                         let entry_count = read_u32(t_chunk, 12) as usize;
@@ -720,18 +815,34 @@ pub fn resolve_arsc_res_paths(arsc: &[u8], target_res_id: u32) -> Vec<String> {
                             let is_offset16 = (flags & 0x02) != 0;
                             let entry_rel_opt = if !is_sparse {
                                 if is_offset16 {
-                                    let off_pos = s_hdr + target_entry * 2;
-                                    if off_pos + 2 <= t_chunk.len() {
+                                    let off_pos = target_entry
+                                        .checked_mul(2)
+                                        .and_then(|d| s_hdr.checked_add(d));
+                                    if let Some(off_pos) = off_pos.filter(|p| {
+                                        p.checked_add(2).is_some_and(|end| end <= t_chunk.len())
+                                    }) {
                                         let v = read_u16(t_chunk, off_pos);
-                                        if v != 0xFFFF { Some((v as usize) * 4) } else { None }
+                                        if v != 0xFFFF {
+                                            Some((v as usize) * 4)
+                                        } else {
+                                            None
+                                        }
                                     } else {
                                         None
                                     }
                                 } else {
-                                    let off_pos = s_hdr + target_entry * 4;
-                                    if off_pos + 4 <= t_chunk.len() {
+                                    let off_pos = target_entry
+                                        .checked_mul(4)
+                                        .and_then(|d| s_hdr.checked_add(d));
+                                    if let Some(off_pos) = off_pos.filter(|p| {
+                                        p.checked_add(4).is_some_and(|end| end <= t_chunk.len())
+                                    }) {
                                         let v = read_u32(t_chunk, off_pos);
-                                        if v != 0xFFFF_FFFF { Some(v as usize) } else { None }
+                                        if v != 0xFFFF_FFFF {
+                                            Some(v as usize)
+                                        } else {
+                                            None
+                                        }
                                     } else {
                                         None
                                     }
@@ -741,21 +852,31 @@ pub fn resolve_arsc_res_paths(arsc: &[u8], target_res_id: u32) -> Vec<String> {
                             };
 
                             if let Some(rel) = entry_rel_opt {
-                                let e_pos = entries_start + rel;
-                                // ResTable_entry (8B) + Res_value (8B) for non-complex entries
-                                if e_pos + 16 <= t_chunk.len() {
-                                    let e_size = read_u16(t_chunk, e_pos) as usize;
-                                    let e_flags = read_u16(t_chunk, e_pos + 2);
-                                    let is_complex = (e_flags & 0x0001) != 0;
-                                    if !is_complex && e_pos + e_size + 8 <= t_chunk.len() {
-                                        let v_pos = e_pos + e_size;
-                                        let v_type = t_chunk[v_pos + 3];
-                                        let v_data = read_u32(t_chunk, v_pos + 4) as usize;
-                                        // TYPE_STRING = 0x03
-                                        if v_type == 0x03 {
-                                            if let Some(s) = global_strings.get(v_data) {
-                                                if !s.is_empty() && !out.contains(s) {
-                                                    out.push(s.clone());
+                                if let Some(e_pos) = entries_start.checked_add(rel) {
+                                    // ResTable_entry (8B) + Res_value (8B) for non-complex entries
+                                    if e_pos.checked_add(16).is_some_and(|end| end <= t_chunk.len())
+                                    {
+                                        let e_size = read_u16(t_chunk, e_pos) as usize;
+                                        let e_flags = read_u16(t_chunk, e_pos + 2);
+                                        let is_complex = (e_flags & 0x0001) != 0;
+                                        if !is_complex {
+                                            if let Some(v_pos) = e_pos.checked_add(e_size) {
+                                                if v_pos
+                                                    .checked_add(8)
+                                                    .is_some_and(|end| end <= t_chunk.len())
+                                                {
+                                                    let v_type = t_chunk[v_pos + 3];
+                                                    let v_data =
+                                                        read_u32(t_chunk, v_pos + 4) as usize;
+                                                    // TYPE_STRING = 0x03
+                                                    if v_type == 0x03 {
+                                                        if let Some(s) = global_strings.get(v_data)
+                                                        {
+                                                            if !s.is_empty() && !out.contains(s) {
+                                                                out.push(s.clone());
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -764,11 +885,11 @@ pub fn resolve_arsc_res_paths(arsc: &[u8], target_res_id: u32) -> Vec<String> {
                             }
                         }
                     }
-                    sub += s_size;
+                    sub = s_end;
                 }
             }
         }
-        pos += ch_size;
+        pos = chunk_end;
     }
 
     out
@@ -779,6 +900,9 @@ fn parse_res_string_pool(chunk: &[u8]) -> Vec<String> {
         return Vec::new();
     }
     let header_size = read_u16(chunk, 2) as usize;
+    if header_size < 28 {
+        return Vec::new();
+    }
     let string_count = read_u32(chunk, 8) as usize;
     let flags = read_u32(chunk, 16);
     let strings_start = read_u32(chunk, 20) as usize;
@@ -786,12 +910,17 @@ fn parse_res_string_pool(chunk: &[u8]) -> Vec<String> {
 
     let mut out = Vec::with_capacity(string_count.min(65536));
     for i in 0..string_count {
-        let idx_pos = header_size + i * 4;
-        if idx_pos + 4 > chunk.len() {
+        let Some(idx_pos) = i.checked_mul(4).and_then(|d| header_size.checked_add(d)) else {
+            break;
+        };
+        if idx_pos.checked_add(4).is_none_or(|end| end > chunk.len()) {
             break;
         }
         let rel = read_u32(chunk, idx_pos) as usize;
-        let s_pos = strings_start + rel;
+        let Some(s_pos) = strings_start.checked_add(rel) else {
+            out.push(String::new());
+            continue;
+        };
         if s_pos >= chunk.len() {
             out.push(String::new());
             continue;
@@ -803,11 +932,11 @@ fn parse_res_string_pool(chunk: &[u8]) -> Vec<String> {
                 out.push(String::new());
                 continue;
             }
-            if (chunk[p] & 0x80) != 0 {
-                p += 2;
+            p = if (chunk[p] & 0x80) != 0 {
+                p.saturating_add(2)
             } else {
-                p += 1;
-            }
+                p.saturating_add(1)
+            };
             if p >= chunk.len() {
                 out.push(String::new());
                 continue;
@@ -821,16 +950,22 @@ fn parse_res_string_pool(chunk: &[u8]) -> Vec<String> {
                 p += 1;
                 len
             };
-            let end = (p + byte_len).min(chunk.len());
+            if p >= chunk.len() {
+                out.push(String::new());
+                continue;
+            }
+            let end = p
+                .checked_add(byte_len)
+                .map_or(chunk.len(), |v| v.min(chunk.len()));
             out.push(String::from_utf8_lossy(&chunk[p..end]).to_string());
         } else {
             let mut p = s_pos;
-            if p + 2 > chunk.len() {
+            if p.checked_add(2).is_none_or(|e| e > chunk.len()) {
                 out.push(String::new());
                 continue;
             }
             let first = read_u16(chunk, p) as usize;
-            let char_len = if (first & 0x8000) != 0 && p + 4 <= chunk.len() {
+            let char_len = if (first & 0x8000) != 0 && p.checked_add(4).is_some_and(|e| e <= chunk.len()) {
                 let low = read_u16(chunk, p + 2) as usize;
                 p += 4;
                 ((first & 0x7FFF) << 16) | low
@@ -838,8 +973,15 @@ fn parse_res_string_pool(chunk: &[u8]) -> Vec<String> {
                 p += 2;
                 first
             };
-            let end = (p + char_len * 2).min(chunk.len());
-            let mut u16s = Vec::with_capacity(char_len);
+            if p >= chunk.len() {
+                out.push(String::new());
+                continue;
+            }
+            let end = char_len
+                .checked_mul(2)
+                .and_then(|bytes| p.checked_add(bytes))
+                .map_or(chunk.len(), |v| v.min(chunk.len()));
+            let mut u16s = Vec::with_capacity((end - p) / 2);
             let mut k = p;
             while k + 2 <= end {
                 u16s.push(read_u16(chunk, k));
@@ -863,107 +1005,10 @@ fn save_resized_icon(
     img: &image::DynamicImage,
     cache_path: &Path,
 ) -> Result<(usize, usize, Vec<u8>), String> {
-    let mut rgba = img.to_rgba8();
-    let (w, h) = (rgba.width(), rgba.height());
-
-    // Detect if this is an adaptive 108dp foreground layer or pre-masked circular icon
-    // by inspecting corner & border transparency.
-    if w >= 24 && h >= 24 {
-        let mut corner_trans = 0usize;
-        let corners = [
-            (2, 2),
-            (w - 3, 2),
-            (2, h - 3),
-            (w - 3, h - 3),
-            (w / 2, 1),
-            (w / 2, h - 2),
-            (1, h / 2),
-            (w - 2, h / 2),
-        ];
-        for (cx, cy) in corners {
-            if rgba.get_pixel(cx, cy)[3] < 24 {
-                corner_trans += 1;
-            }
-        }
-        // Check if outer 15% frame is mostly empty (classic 108dp Android adaptive foreground)
-        let inset_x = (w as f32 * 0.14).round() as u32;
-        let inset_y = (h as f32 * 0.14).round() as u32;
-        let mut outer_opaque = 0usize;
-        let mut outer_total = 0usize;
-        for y in (0..h).step_by(3) {
-            for x in (0..w).step_by(3) {
-                if x < inset_x || x >= w - inset_x || y < inset_y || y >= h - inset_y {
-                    outer_total += 1;
-                    if rgba.get_pixel(x, y)[3] > 32 {
-                        outer_opaque += 1;
-                    }
-                }
-            }
-        }
-        let is_adaptive_fg =
-            outer_total > 0 && (outer_opaque as f32 / outer_total as f32) < 0.08;
-
-        if is_adaptive_fg && w > inset_x * 2 + 8 && h > inset_y * 2 + 8 {
-            // Zoom cleanly into Android's 72dp adaptive safe viewport so icons don't look tiny or framed
-            let cropped = image::imageops::crop_imm(
-                &rgba,
-                inset_x,
-                inset_y,
-                w - inset_x * 2,
-                h - inset_y * 2,
-            )
-            .to_image();
-            rgba = cropped;
-        }
-
-        // Composite any remaining transparent corners over an opaque clean backdrop so iOS squircle clip has zero black corners
-        if corner_trans >= 3 || is_adaptive_fg {
-            // Sample average color near the opaque edge ring or fall back to crisp white
-            let mut r_sum = 0u64;
-            let mut g_sum = 0u64;
-            let mut b_sum = 0u64;
-            let mut n = 0u64;
-            let (nw, nh) = (rgba.width(), rgba.height());
-            for (sx, sy) in [
-                (nw / 2, nh / 5),
-                (nw / 2, nh * 4 / 5),
-                (nw / 5, nh / 2),
-                (nw * 4 / 5, nh / 2),
-            ] {
-                let px = rgba.get_pixel(sx.min(nw - 1), sy.min(nh - 1));
-                if px[3] > 200 {
-                    r_sum += px[0] as u64;
-                    g_sum += px[1] as u64;
-                    b_sum += px[2] as u64;
-                    n += 1;
-                }
-            }
-            let bg = if is_adaptive_fg || n == 0 {
-                [255u8, 255, 255]
-            } else {
-                [(r_sum / n) as u8, (g_sum / n) as u8, (b_sum / n) as u8]
-            };
-            for px in rgba.pixels_mut() {
-                let a = px[3] as f32 / 255.0;
-                if a < 0.99 {
-                    let inv = 1.0 - a;
-                    px[0] = (px[0] as f32 * a + bg[0] as f32 * inv).round() as u8;
-                    px[1] = (px[1] as f32 * a + bg[1] as f32 * inv).round() as u8;
-                    px[2] = (px[2] as f32 * a + bg[2] as f32 * inv).round() as u8;
-                    px[3] = 255;
-                }
-            }
-        }
-    }
-
-    let final_img = image::DynamicImage::ImageRgba8(rgba).resize_exact(
-        120,
-        120,
-        image::imageops::FilterType::Lanczos3,
-    );
-    let _ = final_img.save(cache_path);
-    let out = final_img.to_rgba8();
-    Ok((out.width() as usize, out.height() as usize, out.into_raw()))
+    let resized = img.resize_exact(88, 88, image::imageops::FilterType::Lanczos3);
+    let _ = resized.save(cache_path);
+    let rgba = resized.to_rgba8();
+    Ok((rgba.width() as usize, rgba.height() as usize, rgba.into_raw()))
 }
 
 fn run_adb_text(adb_path: &Path, args: &[&str]) -> Result<String, String> {
@@ -995,13 +1040,18 @@ pub fn rasterize_vector_axml(axml: &[u8], out_size: u32) -> Option<image::Dynami
         let ctype = read_u16(axml, pos);
         let header_size = read_u16(axml, pos + 2) as usize;
         let chunk_size = read_u32(axml, pos + 4) as usize;
-        if chunk_size < 8 || pos + chunk_size > axml.len() {
+        let Some(chunk_end) = pos.checked_add(chunk_size) else {
+            break;
+        };
+        if chunk_size < 8 || header_size < 8 || chunk_end > axml.len() {
             break;
         }
-        let chunk = &axml[pos..pos + chunk_size];
+        let chunk = &axml[pos..chunk_end];
         match ctype {
             0x0001 => string_pool = parse_res_string_pool(chunk),
-            0x0102 if chunk.len() >= header_size + 20 => {
+            0x0102
+                if header_size.checked_add(20).is_some_and(|need| chunk.len() >= need) =>
+            {
                 let name_idx = read_u32(chunk, header_size + 4) as usize;
                 let attr_start = read_u16(chunk, header_size + 8) as usize;
                 let attr_size = read_u16(chunk, header_size + 10) as usize;
@@ -1009,67 +1059,78 @@ pub fn rasterize_vector_axml(axml: &[u8], out_size: u32) -> Option<image::Dynami
                 let tag = string_pool.get(name_idx).map(|s| s.as_str()).unwrap_or("");
                 if tag == "vector" && attr_size >= 20 {
                     is_vector = true;
-                    let base = header_size + attr_start;
-                    for i in 0..attr_count {
-                        let aoff = base + i * attr_size;
-                        if aoff + 20 > chunk.len() {
-                            break;
-                        }
-                        let aname = string_pool
-                            .get(read_u32(chunk, aoff + 4) as usize)
-                            .map(|s| s.as_str())
-                            .unwrap_or("");
-                        let val_type = chunk[aoff + 15];
-                        let val_data = read_u32(chunk, aoff + 16);
-                        if val_type == 0x04 {
-                            let f = f32::from_bits(val_data);
-                            if f > 1.0 && f <= 2048.0 {
-                                if aname == "viewportWidth" {
-                                    vw = f;
-                                } else if aname == "viewportHeight" {
-                                    vh = f;
+                    if let Some(base) = header_size.checked_add(attr_start) {
+                        for i in 0..attr_count {
+                            let Some(aoff) =
+                                i.checked_mul(attr_size).and_then(|d| base.checked_add(d))
+                            else {
+                                break;
+                            };
+                            if aoff.checked_add(20).is_none_or(|end| end > chunk.len()) {
+                                break;
+                            }
+                            let aname = string_pool
+                                .get(read_u32(chunk, aoff + 4) as usize)
+                                .map(|s| s.as_str())
+                                .unwrap_or("");
+                            let val_type = chunk[aoff + 15];
+                            let val_data = read_u32(chunk, aoff + 16);
+                            if val_type == 0x04 {
+                                let f = f32::from_bits(val_data);
+                                if f > 1.0 && f <= 2048.0 {
+                                    if aname == "viewportWidth" {
+                                        vw = f;
+                                    } else if aname == "viewportHeight" {
+                                        vh = f;
+                                    }
                                 }
                             }
                         }
                     }
                 } else if tag == "path" && is_vector && attr_size >= 20 {
-                    let base = header_size + attr_start;
                     let mut path_data = String::new();
                     let mut color = [0x3B_u8, 0x82, 0xF6, 0xFF];
                     let mut has_color = false;
                     let mut alpha_mul = 1.0_f32;
-                    for i in 0..attr_count {
-                        let aoff = base + i * attr_size;
-                        if aoff + 20 > chunk.len() {
-                            break;
-                        }
-                        let aname = string_pool
-                            .get(read_u32(chunk, aoff + 4) as usize)
-                            .map(|s| s.as_str())
-                            .unwrap_or("");
-                        let raw_val_idx = read_u32(chunk, aoff + 8) as usize;
-                        let val_type = chunk[aoff + 15];
-                        let val_data = read_u32(chunk, aoff + 16);
-                        if aname == "pathData" {
-                            if let Some(s) = string_pool.get(raw_val_idx) {
-                                path_data = s.clone();
-                            } else if val_type == 0x03 {
-                                if let Some(s) = string_pool.get(val_data as usize) {
+                    if let Some(base) = header_size.checked_add(attr_start) {
+                        for i in 0..attr_count {
+                            let Some(aoff) =
+                                i.checked_mul(attr_size).and_then(|d| base.checked_add(d))
+                            else {
+                                break;
+                            };
+                            if aoff.checked_add(20).is_none_or(|end| end > chunk.len()) {
+                                break;
+                            }
+                            let aname = string_pool
+                                .get(read_u32(chunk, aoff + 4) as usize)
+                                .map(|s| s.as_str())
+                                .unwrap_or("");
+                            let raw_val_idx = read_u32(chunk, aoff + 8) as usize;
+                            let val_type = chunk[aoff + 15];
+                            let val_data = read_u32(chunk, aoff + 16);
+                            if aname == "pathData" {
+                                if let Some(s) = string_pool.get(raw_val_idx) {
                                     path_data = s.clone();
+                                } else if val_type == 0x03 {
+                                    if let Some(s) = string_pool.get(val_data as usize) {
+                                        path_data = s.clone();
+                                    }
                                 }
+                            } else if aname == "fillColor" {
+                                // TYPE_INT_COLOR_ARGB8 (0x1C), RGB8 (0x1D), ARGB4 (0x1E), RGB4 (0x1F)
+                                if (0x1C..=0x1F).contains(&val_type) {
+                                    let a = ((val_data >> 24) & 0xFF) as u8;
+                                    let r = ((val_data >> 16) & 0xFF) as u8;
+                                    let g = ((val_data >> 8) & 0xFF) as u8;
+                                    let b = (val_data & 0xFF) as u8;
+                                    color =
+                                        [r, g, b, if a == 0 && val_type == 0x1D { 255 } else { a }];
+                                    has_color = true;
+                                }
+                            } else if aname == "fillAlpha" && val_type == 0x04 {
+                                alpha_mul = f32::from_bits(val_data).clamp(0.0, 1.0);
                             }
-                        } else if aname == "fillColor" {
-                            // TYPE_INT_COLOR_ARGB8 (0x1C), RGB8 (0x1D), ARGB4 (0x1E), RGB4 (0x1F)
-                            if (0x1C..=0x1F).contains(&val_type) {
-                                let a = ((val_data >> 24) & 0xFF) as u8;
-                                let r = ((val_data >> 16) & 0xFF) as u8;
-                                let g = ((val_data >> 8) & 0xFF) as u8;
-                                let b = (val_data & 0xFF) as u8;
-                                color = [r, g, b, if a == 0 && val_type == 0x1D { 255 } else { a }];
-                                has_color = true;
-                            }
-                        } else if aname == "fillAlpha" && val_type == 0x04 {
-                            alpha_mul = f32::from_bits(val_data).clamp(0.0, 1.0);
                         }
                     }
                     if !path_data.is_empty() && has_color {
@@ -1423,5 +1484,44 @@ mod tests {
         let scaled = vec![vec![(8.0, 8.0), (56.0, 8.0), (56.0, 56.0), (8.0, 56.0)]];
         let painted = rasterize_polygons_evenodd(&mut buf, 64, &scaled, [0x22, 0x88, 0xEE, 0xFF]);
         assert!(painted > 1000);
+    }
+
+    #[test]
+    fn handles_malformed_zip_axml_and_arsc_without_panicking() {
+        // Overflowing central directory name_len / extra_len
+        let mut bad_cd = vec![0u8; 48];
+        bad_cd[0..4].copy_from_slice(&[0x50, 0x4b, 0x01, 0x02]);
+        bad_cd[28..30].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert!(parse_zip_central_directory(&bad_cd).is_empty());
+
+        // Overflowing local chunk comp_size
+        let mut bad_local = vec![0u8; 32];
+        bad_local[0..4].copy_from_slice(&[0x50, 0x4b, 0x03, 0x04]);
+        assert!(extract_entry_from_local_chunk(&bad_local, 0, usize::MAX).is_err());
+
+        // Malformed AXML with huge attr_start/header_size
+        let mut bad_axml = vec![0u8; 40];
+        bad_axml[0..2].copy_from_slice(&0x0003u16.to_le_bytes());
+        bad_axml[8..10].copy_from_slice(&0x0102u16.to_le_bytes());
+        bad_axml[10..12].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        bad_axml[12..16].copy_from_slice(&32u32.to_le_bytes());
+        assert!(parse_axml_icon_res_ids(&bad_axml).is_empty());
+        assert!(parse_adaptive_icon_drawable_ids(&bad_axml).is_empty());
+        assert!(rasterize_vector_axml(&bad_axml, 64).is_none());
+
+        // Malformed ARSC with invalid package header size and truncated string pool
+        let mut bad_arsc = vec![0u8; 40];
+        bad_arsc[0..2].copy_from_slice(&0x0002u16.to_le_bytes());
+        bad_arsc[2..4].copy_from_slice(&12u16.to_le_bytes());
+        bad_arsc[12..14].copy_from_slice(&0x0200u16.to_le_bytes());
+        bad_arsc[14..16].copy_from_slice(&4u16.to_le_bytes()); // < 12
+        bad_arsc[16..20].copy_from_slice(&16u32.to_le_bytes());
+        assert!(resolve_arsc_res_paths(&bad_arsc, 0x7f01_0000).is_empty());
+
+        let mut bad_pool = vec![0u8; 36];
+        bad_pool[2..4].copy_from_slice(&28u16.to_le_bytes());
+        bad_pool[8..12].copy_from_slice(&1u32.to_le_bytes());
+        bad_pool[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(parse_res_string_pool(&bad_pool), vec![String::new()]);
     }
 }

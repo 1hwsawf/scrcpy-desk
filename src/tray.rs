@@ -38,6 +38,7 @@ pub struct TrayRuntimeSnapshot {
 mod imp {
     use super::*;
     use crate::{adb, scrcpy, system};
+    use eframe::egui;
     use std::collections::HashMap;
     use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
     use tray_icon::{
@@ -73,7 +74,7 @@ mod imp {
             device_label: &str,
             pinned_apps: &[PinnedTrayApp],
             lang: crate::i18n::Language,
-            on_wake: Arc<dyn Fn() + Send + Sync>,
+            egui_ctx: egui::Context,
         ) -> Self {
             let pending = Arc::new(Mutex::new(VecDeque::new()));
             let menu_actions = Arc::new(Mutex::new(HashMap::new()));
@@ -86,9 +87,9 @@ mod imp {
             }
 
             let tooltip = if lang.is_en() {
-                format!("Scrcpy Desk v{} · {} (Left-click: Mirror / Right-click: Menu)", env!("CARGO_PKG_VERSION"), device_label)
+                format!("Scrcpy Desk · {} (Left-click: Mirror / Right-click: Menu)", device_label)
             } else {
-                format!("Scrcpy Desk v{} · {}（左键实体主屏 / 右键系统菜单）", env!("CARGO_PKG_VERSION"), device_label)
+                format!("Scrcpy Desk · {}（左键实体主屏 / 右键系统菜单）", device_label)
             };
 
             let tray = TrayRgbaIcon::from_rgba(rgba, width, height)
@@ -103,12 +104,14 @@ mod imp {
                         .ok()
                 });
 
+            // Dedicated background event pump: runs continuously even when the eframe window
+            // is minimized or hidden (Visible(false)), fixing tray unresponsiveness!
             {
                 let pending_q = Arc::clone(&pending);
                 let actions_ref = Arc::clone(&menu_actions);
                 let snap_ref = Arc::clone(&snapshot);
                 let hidden_ref = Arc::clone(&window_hidden);
-                let wake = Arc::clone(&on_wake);
+                let ctx = egui_ctx;
 
                 std::thread::spawn(move || {
                     let tray_rx = TrayIconEvent::receiver();
@@ -127,7 +130,7 @@ mod imp {
                                     &pending_q,
                                     &snap_ref,
                                     &hidden_ref,
-                                    &wake,
+                                    &ctx,
                                 );
                                 handled = true;
                             }
@@ -148,7 +151,7 @@ mod imp {
                                     None => None,
                                 });
                             if let Some(action) = act {
-                                dispatch_action(&action, &pending_q, &snap_ref, &hidden_ref, &wake);
+                                dispatch_action(&action, &pending_q, &snap_ref, &hidden_ref, &ctx);
                                 handled = true;
                             }
                         }
@@ -195,9 +198,9 @@ mod imp {
 
             if let Some(tray) = &self.tray {
                 let tooltip = if lang.is_en() {
-                    format!("Scrcpy Desk v{} · {} (Left-click: Mirror / Right-click: Menu)", env!("CARGO_PKG_VERSION"), device_label)
+                    format!("Scrcpy Desk · {} (Left-click: Mirror / Right-click: Menu)", device_label)
                 } else {
-                    format!("Scrcpy Desk v{} · {}（左键实体主屏 / 右键系统菜单）", env!("CARGO_PKG_VERSION"), device_label)
+                    format!("Scrcpy Desk · {}（左键实体主屏 / 右键系统菜单）", device_label)
                 };
                 let _ = tray.set_tooltip(Some(tooltip));
                 let (menu, actions_map) = build_native_menu(device_label, pinned_apps, lang);
@@ -282,7 +285,7 @@ mod imp {
         pending: &Arc<Mutex<VecDeque<TrayCommand>>>,
         snapshot: &Arc<Mutex<TrayRuntimeSnapshot>>,
         window_hidden: &Arc<AtomicBool>,
-        on_wake: &Arc<dyn Fn() + Send + Sync>,
+        ctx: &egui::Context,
     ) {
         let is_hidden = window_hidden.load(Ordering::Relaxed);
         match action {
@@ -292,14 +295,14 @@ mod imp {
                 if let Ok(mut q) = pending.lock() {
                     q.push_back(TrayCommand::ShowWindow);
                 }
-                (on_wake)();
+                ctx.request_repaint();
             }
             MenuAction::Quit => {
                 if let Ok(mut q) = pending.lock() {
                     q.push_back(TrayCommand::Quit);
                 }
                 system::restore_window_by_title("Scrcpy Desk");
-                (on_wake)();
+                ctx.request_repaint();
                 if is_hidden {
                     std::thread::spawn(|| {
                         std::thread::sleep(std::time::Duration::from_millis(350));
@@ -321,7 +324,7 @@ mod imp {
                     if let Ok(mut q) = pending.lock() {
                         q.push_back(TrayCommand::WakeUp);
                     }
-                    (on_wake)();
+                    ctx.request_repaint();
                 }
             }
             MenuAction::Sleep => {
@@ -338,7 +341,7 @@ mod imp {
                     if let Ok(mut q) = pending.lock() {
                         q.push_back(TrayCommand::Sleep);
                     }
-                    (on_wake)();
+                    ctx.request_repaint();
                 }
             }
             MenuAction::OpenPhysical => {
@@ -348,7 +351,7 @@ mod imp {
                     if let Ok(mut q) = pending.lock() {
                         q.push_back(TrayCommand::OpenPhysicalMirror);
                     }
-                    (on_wake)();
+                    ctx.request_repaint();
                 }
             }
             MenuAction::OpenApp(pkg, name) => {
@@ -365,14 +368,14 @@ mod imp {
                             name: name.clone(),
                         });
                     }
-                    (on_wake)();
+                    ctx.request_repaint();
                 }
             }
         }
     }
 
     /// Launches scrcpy directly when the main GUI window is hidden in the system tray,
-    /// so tray clicks work instantaneously even while hidden.
+    /// so tray clicks work instantaneously without requiring eframe's update loop to tick.
     fn spawn_detached_from_tray(
         snapshot: &Arc<Mutex<TrayRuntimeSnapshot>>,
         mode: LaunchMode,
@@ -400,23 +403,28 @@ mod imp {
                 false,
                 s.config.language,
             );
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX);
+            }
             let mut cmd = adb::make_silent_command(&s.scrcpy_path);
-            cmd.args(&args);
+            cmd.args(&args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
             if s.adb_path.is_file() {
                 cmd.env("ADB", &s.adb_path);
             }
             if let Some(parent) = s.scrcpy_path.parent() {
                 if parent.is_dir() {
                     cmd.current_dir(parent);
-                    let cur_path = std::env::var_os("PATH").unwrap_or_default();
-                    let mut paths = vec![parent.to_path_buf()];
-                    paths.extend(std::env::split_paths(&cur_path));
-                    if let Ok(joined) = std::env::join_paths(paths) {
-                        cmd.env("PATH", joined);
-                    }
                     let server = parent.join("scrcpy-server");
                     if server.is_file() {
                         cmd.env("SCRCPY_SERVER_PATH", &server);
+                    }
+                    if let Ok(existing_path) = std::env::var("PATH") {
+                        cmd.env("PATH", format!("{};{}", parent.display(), existing_path));
+                    } else {
+                        cmd.env("PATH", parent);
                     }
                 }
             }
@@ -428,12 +436,11 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
-    use std::sync::Arc;
+    use eframe::egui;
 
     pub struct TrayController;
 
     impl TrayController {
-        #[allow(dead_code)]
         pub fn new(
             _rgba: Vec<u8>,
             _width: u32,
@@ -441,15 +448,13 @@ mod imp {
             _device_label: &str,
             _pinned_apps: &[PinnedTrayApp],
             _lang: crate::i18n::Language,
-            _on_wake: Arc<dyn Fn() + Send + Sync>,
+            _egui_ctx: egui::Context,
         ) -> Self {
             Self
         }
 
-        #[allow(dead_code)]
         pub fn set_window_hidden(&self, _hidden: bool) {}
 
-        #[allow(dead_code)]
         pub fn sync_state(
             &mut self,
             _device_label: &str,
@@ -458,12 +463,10 @@ mod imp {
         ) {
         }
 
-        #[allow(dead_code)]
         pub fn poll_commands(&self) -> Vec<TrayCommand> {
             Vec::new()
         }
     }
 }
 
-#[allow(unused_imports)]
 pub use imp::TrayController;

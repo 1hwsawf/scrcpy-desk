@@ -61,7 +61,6 @@ pub struct VirtualDisplayOptions {
     /// Print & display real-time FPS (`--print-fps`), default TRUE.
     pub show_live_fps: bool,
     pub keep_active: bool,
-    pub silence_on_vd_close: bool,
     pub start_app: String,
 }
 
@@ -77,7 +76,6 @@ impl Default for VirtualDisplayOptions {
             no_system_decorations: true,
             show_live_fps: true,
             keep_active: true,
-            silence_on_vd_close: true,
             start_app: String::new(),
         }
     }
@@ -308,25 +306,15 @@ pub struct WirelessHistoryEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
-    pub config_version: u32,
     pub language: Language,
     pub theme: ThemeMode,
-    pub wallpaper: String,
-    pub reduce_transparency: bool,
-    #[serde(default)]
-    pub clear_icons: bool,
-    #[serde(default)]
-    pub window_always_on_top: bool,
-    pub window_bounds: Option<[i32; 4]>,
     pub launch_mode: LaunchMode,
     pub close_action: CloseAction,
     pub mirror: MirrorOptions,
     pub virtual_display: VirtualDisplayOptions,
     pub camera: CameraOptions,
     pub fm_grid_view: bool,
-    pub show_hidden_files: bool,
     pub auto_wifi_on_usb: bool,
-    pub auto_reconnect_wireless: bool,
     pub custom_scrcpy_path: String,
     pub custom_adb_path: String,
     pub capture_dir: String,
@@ -346,23 +334,15 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            config_version: 2,
             language: Language::Zh,
             theme: ThemeMode::Light,
-            wallpaper: "wp-aurora".to_string(),
-            reduce_transparency: false,
-            clear_icons: false,
-            window_always_on_top: false,
-            window_bounds: None,
             launch_mode: LaunchMode::VirtualDisplay,
             close_action: CloseAction::Ask,
             mirror: MirrorOptions::default(),
             virtual_display: VirtualDisplayOptions::default(),
             camera: CameraOptions::default(),
             fm_grid_view: false,
-            show_hidden_files: false,
             auto_wifi_on_usb: true,
-            auto_reconnect_wireless: true,
             custom_scrcpy_path: String::new(),
             custom_adb_path: String::new(),
             capture_dir: paths::default_capture_dir().to_string_lossy().to_string(),
@@ -418,25 +398,20 @@ impl AppConfig {
     }
 
     pub fn load_from(path: &PathBuf) -> Self {
-        let raw = std::fs::read_to_string(path).ok();
-        let has_version = raw
-            .as_deref()
-            .is_some_and(|s| s.contains("\"config_version\""));
-        let mut cfg: Self = match raw {
-            Some(content) => serde_json::from_str(&content).unwrap_or_default(),
-            None => Self::default(),
+        let mut cfg: Self = match std::fs::read_to_string(path) {
+            Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
+            Err(_) => Self::default(),
         };
-        // One-time migration for legacy v0.1.x configs (never silently overwrites user's manual resolution afterwards!)
-        if !has_version || cfg.config_version < 2 {
-            if cfg.virtual_display.default_width == 460
-                && cfg.virtual_display.default_height == 960
-                && cfg.virtual_display.default_dpi == 190
-            {
-                cfg.virtual_display.default_width = 1240;
-                cfg.virtual_display.default_height = 2400;
-                cfg.virtual_display.default_dpi = 420;
-            }
-            cfg.config_version = 2;
+        if (cfg.virtual_display.default_width == 460
+            && cfg.virtual_display.default_height == 960
+            && cfg.virtual_display.default_dpi == 190)
+            || (cfg.virtual_display.default_width == 1080
+                && cfg.virtual_display.default_height == 2400
+                && cfg.virtual_display.default_dpi == 420)
+        {
+            cfg.virtual_display.default_width = 1240;
+            cfg.virtual_display.default_height = 2400;
+            cfg.virtual_display.default_dpi = 420;
         }
         cfg.mirror.network_buffer_ms = cfg.mirror.network_buffer_ms.clamp(100, 1000);
         cfg
@@ -456,13 +431,6 @@ impl AppConfig {
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("序列化配置失败: {}", e))?;
-        let tmp_path = path.with_extension("json.tmp");
-        if std::fs::write(&tmp_path, &json).is_ok() {
-            if std::fs::rename(&tmp_path, path).is_ok() {
-                return Ok(());
-            }
-            let _ = std::fs::remove_file(&tmp_path);
-        }
         std::fs::write(path, json).map_err(|e| format!("写入配置失败: {}", e))
     }
 
@@ -619,15 +587,5 @@ mod tests {
         cfg.record_search_term("微信");
         assert_eq!(cfg.recent_apps[0].package, "tv.danmaku.bili");
         assert_eq!(cfg.search_history[0], "微信");
-    }
-
-    #[test]
-    fn backwards_compatible_config_loads_clear_icons_default() {
-        let mut val = serde_json::to_value(AppConfig::default()).unwrap();
-        if let Some(obj) = val.as_object_mut() {
-            obj.remove("clear_icons");
-        }
-        let parsed: AppConfig = serde_json::from_value(val).unwrap();
-        assert!(!parsed.clear_icons);
     }
 }

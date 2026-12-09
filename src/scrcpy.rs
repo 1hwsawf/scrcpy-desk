@@ -14,7 +14,7 @@ use crate::config::{
 use crate::paths;
 use crate::system;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AndroidAppInfo {
     pub name: String,
     pub package: String,
@@ -86,6 +86,20 @@ pub struct MirrorSession {
     pub icon_handles: Arc<Mutex<Option<(usize, usize)>>>,
     pub closing_gracefully: Arc<AtomicBool>,
     proc: ProcessHandle,
+}
+
+impl MirrorSession {
+    pub fn kill_now(&mut self) {
+        self.closing_gracefully.store(true, Ordering::Relaxed);
+        match &mut self.proc {
+            ProcessHandle::Std(c) => {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            #[cfg(windows)]
+            ProcessHandle::ConPty(p) => p.kill_and_wait(),
+        }
+    }
 }
 
 impl Drop for MirrorSession {
@@ -181,18 +195,6 @@ impl ScrcpyManager {
         self.sessions.contains_key(key)
     }
 
-    pub fn focus_session_by_key(&self, key: &str) -> bool {
-        self.sessions
-            .get(key)
-            .is_some_and(|s| system::focus_process_window(s.proc.pid()))
-    }
-
-    pub fn is_mode_running_for(&self, serial: &str, mode: LaunchMode) -> bool {
-        self.sessions
-            .values()
-            .any(|s| s.serial == serial && s.mode == mode)
-    }
-
     /// Inserts a session that was spawned off the UI thread via `spawn_session_blocking`.
     pub fn insert_session(&mut self, key: String, session: MirrorSession) {
         self.sessions.insert(key, session);
@@ -216,27 +218,23 @@ impl ScrcpyManager {
         (taken, had_audio)
     }
 
-    /// Detaches only sessions matching `mode` for `serial` (e.g., stopping Physical mirror never kills Virtual Displays!).
-    pub fn take_sessions_for_mode(
-        &mut self,
-        serial: &str,
-        mode: LaunchMode,
-    ) -> (Vec<MirrorSession>, bool) {
+    /// Detaches all VirtualDisplay sessions for `serial` so they can be closed together off the UI thread.
+    pub fn take_vd_sessions_for(&mut self, serial: &str) -> (Vec<MirrorSession>, bool) {
         let matching: Vec<String> = self
             .sessions
             .iter()
-            .filter(|(_, s)| s.serial == serial && s.mode == mode)
+            .filter(|(_, s)| s.serial == serial && s.mode == LaunchMode::VirtualDisplay)
             .map(|(k, _)| k.clone())
             .collect();
-        let mut had_audio = false;
+        let mut any_had_audio = false;
         let mut taken = Vec::with_capacity(matching.len());
         for key in matching {
             if let Some(session) = self.sessions.remove(&key) {
-                had_audio |= session.has_audio;
+                any_had_audio |= session.has_audio;
                 taken.push(session);
             }
         }
-        let pause_media = had_audio && !self.has_audio_session_for(serial);
+        let pause_media = any_had_audio && !self.has_audio_session_for(serial);
         (taken, pause_media)
     }
 
@@ -293,6 +291,7 @@ impl Drop for ScrcpyManager {
 }
 
 /// Audit #3: Spawns a scrcpy session completely off the UI thread (including `ensure_screen_awake`).
+#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_session_blocking(
     scrcpy_path: &Path,
@@ -306,7 +305,6 @@ pub fn spawn_session_blocking(
     app_override: Option<&PerAppOverride>,
     start_app_override: Option<(&str, &str)>,
     has_existing_audio: bool,
-    record_path: Option<&Path>,
     event_tx: Sender<ScrcpyEvent>,
 ) -> Result<PreparedSession, String> {
     spawn_session_blocking_with_lang(
@@ -321,12 +319,12 @@ pub fn spawn_session_blocking(
         app_override,
         start_app_override,
         has_existing_audio,
-        record_path,
         event_tx,
         crate::i18n::Language::Zh,
     )
 }
 
+/// Spawns a scrcpy session off the UI thread with explicit UI language localization.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_session_blocking_with_lang(
     scrcpy_path: &Path,
@@ -340,15 +338,10 @@ pub fn spawn_session_blocking_with_lang(
     app_override: Option<&PerAppOverride>,
     start_app_override: Option<(&str, &str)>,
     has_existing_audio: bool,
-    record_path: Option<&Path>,
     event_tx: Sender<ScrcpyEvent>,
     lang: crate::i18n::Language,
 ) -> Result<PreparedSession, String> {
-    let session_key = if record_path.is_some() {
-        format!("{}::record", serial)
-    } else {
-        ScrcpyManager::compute_session_key(serial, mode, start_app_override)
-    };
+    let session_key = ScrcpyManager::compute_session_key(serial, mode, start_app_override);
 
     // Prevent black screen when phone screen is off before starting Physical or Virtual Display!
     if mode != LaunchMode::Camera && !serial.is_empty() {
@@ -364,19 +357,17 @@ pub fn spawn_session_blocking_with_lang(
     let audio_suppressed = mode != LaunchMode::Camera && wants_audio && has_existing_audio;
     let effective_has_audio = wants_audio && !audio_suppressed;
 
-    let label = if record_path.is_some() {
-        crate::i18n::t(lang, "屏幕录制", "Screen Record").to_string()
-    } else if let Some((_, app_name)) = start_app_override {
+    let label = if let Some((_, app_name)) = start_app_override {
         app_name.to_string()
     } else {
         match mode {
-            LaunchMode::Physical => crate::i18n::t(lang, "主屏", "Physical").to_string(),
+            LaunchMode::Physical => crate::i18n::t(lang, "主屏", "Screen").to_string(),
             LaunchMode::VirtualDisplay => crate::i18n::t(lang, "虚拟屏", "Virtual").to_string(),
             LaunchMode::Camera => crate::i18n::t(lang, "摄像头", "Camera").to_string(),
         }
     };
 
-    let mut args = build_scrcpy_args_with_lang(
+    let args = build_scrcpy_args_with_lang(
         serial,
         device_name,
         mode,
@@ -388,12 +379,6 @@ pub fn spawn_session_blocking_with_lang(
         audio_suppressed,
         lang,
     );
-    if let Some(rec) = record_path {
-        if let Some(parent) = rec.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        args.push(format!("--record={}", rec.display()));
-    }
     let cmd_preview = format_args_line(scrcpy_path, &args);
     let last_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
@@ -484,35 +469,45 @@ pub fn silence_android_media_fast(adb_path: &Path, serial: &str) {
     if serial.is_empty() {
         return;
     }
+    static LAST_SILENCE: std::sync::OnceLock<Mutex<HashMap<String, Instant>>> =
+        std::sync::OnceLock::new();
+    let map = LAST_SILENCE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+        let now = Instant::now();
+        if let Some(prev) = guard.get(serial) {
+            if now.duration_since(*prev) < std::time::Duration::from_millis(900) {
+                return;
+            }
+        }
+        guard.insert(serial.to_string(), now);
+    }
     let script = "\
 input keyevent 127 >/dev/null 2>&1; \
 (cmd media_session dispatch pause || media dispatch pause) >/dev/null 2>&1; \
 V=$( (cmd media_session volume --stream 3 --get 2>/dev/null || media volume --stream 3 --get 2>/dev/null) | sed -n 's/.*volume is \\([0-9][0-9]*\\).*/\\1/p' | head -n 1 ); \
 if [ -n \"$V\" ] && [ \"$V\" -gt 0 ] 2>/dev/null; then \
   (cmd media_session volume --stream 3 --set 0 || media volume --stream 3 --set 0) >/dev/null 2>&1; \
-  (sleep 1; (cmd media_session volume --stream 3 --set \"$V\" || media volume --stream 3 --set \"$V\") >/dev/null 2>&1) >/dev/null 2>&1 & \
+  (sleep 1; (cmd media_session volume --stream 3 --set \"$V\" || media volume --stream 3 --set \"$V\") >/dev/null 2>&1) </dev/null >/dev/null 2>&1 & \
 fi";
     let _ = make_silent_command(adb_path)
         .args(["-s", serial, "shell", script])
         .output();
 }
 
-/// Gracefully stops detached scrcpy sessions off the UI thread (with configurable VD speaker anti-leak guard).
+/// Gracefully stops detached scrcpy sessions off the UI thread with zero speaker sound burst.
 pub fn close_sessions_blocking(
     adb_path: &Path,
     serial: &str,
     mut sessions: Vec<MirrorSession>,
     pause_media: bool,
-    silence_vd: bool,
 ) {
     for s in &sessions {
         s.closing_gracefully.store(true, Ordering::Relaxed);
     }
-    let has_vd_or_audio = silence_vd
-        && (pause_media
-            || sessions
-                .iter()
-                .any(|s| s.has_audio || s.mode == LaunchMode::VirtualDisplay));
+    let has_vd_or_audio = pause_media
+        || sessions
+            .iter()
+            .any(|s| s.has_audio || s.mode == LaunchMode::VirtualDisplay);
     if has_vd_or_audio && !serial.is_empty() {
         silence_android_media_fast(adb_path, serial);
         // Let pause + mute settle while scrcpy STILL owns the Android audio capture sink
@@ -521,88 +516,6 @@ pub fn close_sessions_blocking(
     for s in &mut sessions {
         s.proc.close_gracefully_then_kill();
     }
-}
-
-/// Detected Android camera specification from `scrcpy --list-cameras`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct DetectedCamera {
-    pub id: String,
-    pub facing: String,
-    pub sizes: Vec<String>,
-    pub fps: Vec<u32>,
-}
-
-/// Queries connected Android 12+ phone cameras via `scrcpy -s <serial> --list-cameras`.
-pub fn list_cameras(
-    scrcpy_path: &Path,
-    adb_path: &Path,
-    serial: &str,
-) -> Result<Vec<DetectedCamera>, String> {
-    let output = prepare_scrcpy_command(scrcpy_path, adb_path)
-        .args(["--serial", serial, "--list-cameras"])
-        .output()
-        .map_err(|e| format!("无法探测摄像头: {}", e))?;
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(parse_list_cameras(&combined))
-}
-
-pub fn parse_list_cameras(output: &str) -> Vec<DetectedCamera> {
-    let mut cams = Vec::new();
-    for line in output.lines() {
-        let trimmed = line.trim();
-        if !trimmed.contains("--camera-id=") {
-            continue;
-        }
-        let id = trimmed
-            .split("--camera-id=")
-            .nth(1)
-            .and_then(|s| s.split_whitespace().next())
-            .unwrap_or("")
-            .to_string();
-        if id.is_empty() {
-            continue;
-        }
-        let facing = if trimmed.contains("facing=front") {
-            "front"
-        } else if trimmed.contains("facing=external") {
-            "external"
-        } else {
-            "back"
-        }
-        .to_string();
-        let mut sizes = Vec::new();
-        if let Some(rest) = trimmed.split("size=").nth(1) {
-            if let Some(sz) = rest
-                .split(|c: char| c == ',' || c == ')' || c.is_whitespace())
-                .next()
-            {
-                if sz.contains('x') {
-                    sizes.push(sz.to_string());
-                }
-            }
-        }
-        let mut fps = Vec::new();
-        if let Some(rest) = trimmed.split("fps=[").nth(1) {
-            if let Some(inside) = rest.split(']').next() {
-                for tok in inside.split(',') {
-                    if let Ok(v) = tok.trim().parse::<u32>() {
-                        fps.push(v);
-                    }
-                }
-            }
-        }
-        cams.push(DetectedCamera {
-            id,
-            facing,
-            sizes,
-            fps,
-        });
-    }
-    cams
 }
 
 fn spawn_standard_piped(
@@ -1062,6 +975,8 @@ fn prepare_scrcpy_command(scrcpy_path: &Path, adb_path: &Path) -> std::process::
             if let Ok(existing_path) = std::env::var("PATH") {
                 let sep = if cfg!(windows) { ";" } else { ":" };
                 cmd.env("PATH", format!("{}{}{}", parent.display(), sep, existing_path));
+            } else {
+                cmd.env("PATH", parent);
             }
         }
     }
@@ -1186,6 +1101,7 @@ pub fn build_scrcpy_args(
     )
 }
 
+/// Builds verified scrcpy v5.0.1 CLI arguments with localized window titles.
 #[allow(clippy::too_many_arguments)]
 pub fn build_scrcpy_args_with_lang(
     serial: &str,
@@ -1259,18 +1175,16 @@ pub fn build_scrcpy_args_with_lang(
         if options.disable_screensaver || options.prevent_pc_sleep {
             args.push("--disable-screensaver".to_string());
         }
-        if !device_name.is_empty() || !options.custom_window_title.trim().is_empty() {
+        let cam_title = if !options.custom_window_title.trim().is_empty() {
+            options.custom_window_title.trim().to_string()
+        } else if !device_name.is_empty() {
+            format!("{} [{}]", device_name, camera.facing_label_i18n(lang))
+        } else {
+            String::new()
+        };
+        if !cam_title.is_empty() {
             args.push("--window-title".to_string());
-            let title = if !options.custom_window_title.trim().is_empty() {
-                options.custom_window_title.trim().to_string()
-            } else {
-                format!(
-                    "{} [{}]",
-                    device_name,
-                    camera.facing_label_i18n(lang)
-                )
-            };
-            args.push(title);
+            args.push(cam_title);
         }
         return args;
     }
@@ -1604,29 +1518,12 @@ List of apps:
     }
 
     #[test]
-    fn camera_custom_title_and_english_vd_title_work() {
+    fn supports_localized_titles_and_camera_custom_title() {
         let mut opts = MirrorOptions::default();
-        opts.custom_window_title = "My Studio Cam".to_string();
         let vd = VirtualDisplayOptions::default();
         let cam = CameraOptions::default();
 
-        let cam_args = build_scrcpy_args_with_lang(
-            "DEV1",
-            "Pixel",
-            LaunchMode::Camera,
-            &opts,
-            &vd,
-            &cam,
-            None,
-            None,
-            false,
-            crate::i18n::Language::En,
-        );
-        let idx = cam_args.iter().position(|a| a == "--window-title").unwrap();
-        assert_eq!(cam_args[idx + 1], "My Studio Cam");
-
-        opts.custom_window_title.clear();
-        let vd_args = build_scrcpy_args_with_lang(
+        let vd_en = build_scrcpy_args_with_lang(
             "DEV1",
             "Pixel",
             LaunchMode::VirtualDisplay,
@@ -1638,7 +1535,36 @@ List of apps:
             false,
             crate::i18n::Language::En,
         );
-        let vd_idx = vd_args.iter().position(|a| a == "--window-title").unwrap();
-        assert_eq!(vd_args[vd_idx + 1], "Pixel [Virtual Display]");
+        assert!(vd_en.contains(&"Pixel [Virtual Display]".to_string()));
+
+        let cam_en = build_scrcpy_args_with_lang(
+            "DEV1",
+            "Pixel",
+            LaunchMode::Camera,
+            &opts,
+            &vd,
+            &cam,
+            None,
+            None,
+            false,
+            crate::i18n::Language::En,
+        );
+        assert!(cam_en.contains(&"Pixel [Back Camera]".to_string()));
+
+        opts.custom_window_title = "My Studio Cam".to_string();
+        let cam_custom = build_scrcpy_args_with_lang(
+            "DEV1",
+            "Pixel",
+            LaunchMode::Camera,
+            &opts,
+            &vd,
+            &cam,
+            None,
+            None,
+            false,
+            crate::i18n::Language::Zh,
+        );
+        assert!(cam_custom.contains(&"My Studio Cam".to_string()));
+        assert!(!cam_custom.contains(&"Pixel [后置摄像头]".to_string()));
     }
 }

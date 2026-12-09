@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.0.6)'
+        description: 'Release tag (e.g. v0.2.1)'
         required: true
-        default: 'v0.0.6'
+        default: 'v0.2.1'
 
 permissions:
   contents: write
@@ -55,11 +55,11 @@ jobs:
           $zipSizeMB = [math]::Round((Get-Item "dist\scrcpy-runtime.zip").Length / 1MB, 2)
           Write-Host "Minimal runtime zip size: $zipSizeMB MB"
 
-      - name: Run Rust workspace unit tests
-        run: cargo test --workspace --release --target x86_64-pc-windows-msvc
+      - name: Run Rust unit tests
+        run: cargo test --release --target x86_64-pc-windows-msvc
 
       - name: Build single-EXE Windows 64-bit release binary (with embedded minimal scrcpy)
-        run: cargo build --release -p scrcpy-desk --target x86_64-pc-windows-msvc --features embed-scrcpy
+        run: cargo build --release --target x86_64-pc-windows-msvc --features embed-scrcpy
 
       - name: Package single-EXE release & checksums
         shell: pwsh
@@ -86,21 +86,18 @@ jobs:
           draft: false
           prerelease: false
           body: |
-            ## Scrcpy Desk ${{ env.RELEASE_TAG }} — iOS 26 液态玻璃 56 项 1:1 对齐 & 56 项全栈工程优化版
+            ## Scrcpy Desk ${{ env.RELEASE_TAG }} — Windows 64-bit 单文件版
 
-            基于 **Rust 后端** + **Windows 原生 Edge WebView2 (`tao` + `wry`)** 驱动 1:1 iOS 26 Liquid Glass 悬浮钛金属手机界面，内置精简版 `scrcpy v5.0.1` + `adb`，单文件 EXE 开箱即用。
+            纯 Rust 原生打造的极简 Android 投屏、虚拟显示器、摄像头与文件管理桌面工具（单 EXE 开箱即用，无 WebView2、无 AI、无自动化、无付费项）。
 
-            ### ${{ env.RELEASE_TAG }} 核心亮点
-            - **56 项对照 `ios.html` 1:1 视觉与物理交互对齐**：
-              - 新增 **Clear Glass（透明玻璃图标）** 模式及持久化配置、`ios26-nav-pill` / `ios26-seg-track` / `ios26-floating-tabbar` 液态胶囊与 `.lg-glass` 指针实时反光追踪，对齐顶部拖拽区、`REC` 状态栏胶囊与灵动岛 `sd-di-live` 实时光晕。
-              - 升级 4 子步 RK4 物理弹簧引擎，完善 Spotlight / 控制中心 / 通知中心 / 关闭弹窗四层互斥与统一 `Esc` 栈；主屏/Dock 同步 Android 真实未读角标；App Switcher 显示真实虚拟屏缩略卡并支持长按移除；控制中心媒体键与通知中心相机快捷直连真机硬件。
-              - 锁屏 Today Peek 与负一屏电池/设备卡片全面接入真实设备统计与多语言动态渲染。
-            - **56 项全栈安全与稳定性优化**（详见仓库 `AUDIT_v0.3.4_DIFFS_AND_OPTIMIZATIONS.md`）：
-              - **Rust 后端**：加固 `rename_remote_path` 与 `escape_adb_input_text`、符号链接媒体/文档识别与通知 `HH:MM` 本地时间格式；修复 mDNS 扫码配对并发竞态、`SendText` 乐观成功提示、物理音频非阻塞重启调度与 `capture_dir` 路径解析一致性；增强多语言窗口标题、托盘拉起 `PATH`、PowerShell Toast 注入防护及多屏最小化坐标保护。
-              - **前端交互**：消除预览图断连残留与冗余重绘；修复文件管理器 `DOC` 正则死分支、深层目录左滑返回、网格视图多选与右键菜单、面包屑右滚、`Ctrl+A` 可见项限定及剪贴板安全降级。
+            ### ${{ env.RELEASE_TAG }} 原生架构回归与稳定性修复
+            - **UI 与交互修复**：修复顶部设备栏切换弹窗区域判定误差、应用列表双击重复拉起、弹窗遮罩层级（Z-Order）与 `Esc` 拦截顺序、设置子页退场动画期误触、「全部关闭」虚拟屏多窗口防漏音竞争及多处双语本地化缺失。
+            - **文件极客修复与体验提升**：修复列表滚动条拖拽与框选冲突、切换目录未重置搜索过滤、深层面包屑自动右滚、单文件/软链接目录识别与多选批量下载（单次选目录）/批量删除；新增危险根目录删除与重命名防护、本地打开文件名净化。
+            - **投屏、托盘与无线配对加固**：新增异步会话启动防抖锁与多语言窗口标题；修复防漏音静音冷却期与非阻塞后台恢复、快捷方式启动管道断连风险、托盘与 URI 启动 `PATH`/前台焦点、无线扫码精确 IP 匹配与空端口兜底，以及内置运行库完整解压校验。
+            - **底层解析与系统安全**：加固 Windows 通知 XML 换行/引号转义、快捷方式参数引号转义、`explorer.exe` 直接打开含特殊字符文件及 APK 图标 ZIP/ARSC 边界保护；托盘最小化期间暂停后台截图与标题栏同步。
 
             ### 快速使用
-            直接下载下方 `ScrcpyDesk-${{ env.RELEASE_TAG }}-win64.exe` 双击运行即可（Windows 10/11 已内置 WebView2 运行时）。
+            直接下载下方 `ScrcpyDesk-${{ env.RELEASE_TAG }}-win64.exe` 双击运行即可（已内置精简版 `scrcpy v5.0.1` + `adb`）。
           files: |
             ${{ env.EXE_PATH }}
             dist/SHA256SUMS.txt

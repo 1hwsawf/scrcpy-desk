@@ -91,55 +91,6 @@ pub fn close_process_window_gracefully(pid: u32) -> bool {
     }
 }
 
-/// Restores and brings an already-running scrcpy process's visible window to the foreground.
-pub fn focus_process_window(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            BringWindowToTop, EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-            SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
-        };
-
-        struct FocusState {
-            target_pid: u32,
-            focused: bool,
-        }
-
-        unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
-            let state = &mut *(lparam as *mut FocusState);
-            let mut win_pid: u32 = 0;
-            GetWindowThreadProcessId(hwnd, &mut win_pid);
-            if win_pid == state.target_pid && IsWindowVisible(hwnd) != 0 {
-                if IsIconic(hwnd) != 0 {
-                    ShowWindow(hwnd, SW_RESTORE);
-                } else {
-                    ShowWindow(hwnd, SW_SHOW);
-                }
-                BringWindowToTop(hwnd);
-                SetForegroundWindow(hwnd);
-                state.focused = true;
-                return 0;
-            }
-            1
-        }
-
-        let mut state = FocusState {
-            target_pid: pid,
-            focused: false,
-        };
-        unsafe {
-            EnumWindows(Some(enum_proc), &mut state as *mut FocusState as LPARAM);
-        }
-        state.focused
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = pid;
-        false
-    }
-}
-
 /// Applies an app's RGBA icon to the visible top-level Win32 window belonging to `pid`
 /// (both titlebar `ICON_SMALL` and taskbar/Alt-Tab `ICON_BIG`), replacing scrcpy's default icon.
 /// Returns `(small_hicon, big_hicon)` as raw `usize` handles to be freed on session exit.
@@ -364,14 +315,16 @@ pub fn restore_window_by_title(title: &str) {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+            FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
         };
         let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         unsafe {
             let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
             if !hwnd.is_null() {
                 ShowWindow(hwnd, SW_SHOW);
-                ShowWindow(hwnd, SW_RESTORE);
+                if IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_RESTORE);
+                }
                 SetForegroundWindow(hwnd);
             }
         }
@@ -398,6 +351,40 @@ pub fn open_url(url: &str) {
     {
         let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
+}
+
+/// Quotes a single Windows command-line argument following CommandLineToArgvW rules.
+#[allow(dead_code)]
+pub fn quote_windows_shortcut_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.chars().any(|c| c == ' ' || c == '\t' || c == '"') {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut bs = 0usize;
+    for c in arg.chars() {
+        match c {
+            '\\' => bs += 1,
+            '"' => {
+                for _ in 0..(bs * 2 + 1) {
+                    out.push('\\');
+                }
+                out.push('"');
+                bs = 0;
+            }
+            _ => {
+                for _ in 0..bs {
+                    out.push('\\');
+                }
+                bs = 0;
+                out.push(c);
+            }
+        }
+    }
+    for _ in 0..(bs * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
 }
 
 /// Creates a Windows desktop shortcut (`.lnk`) that directly launches the app via scrcpy.
@@ -443,13 +430,7 @@ pub fn create_desktop_shortcut(
         full_args.extend(args.iter().cloned());
         let joined_args = full_args
             .iter()
-            .map(|a| {
-                if a.contains(' ') {
-                    format!("\"{}\"", a.replace('"', "\\\""))
-                } else {
-                    a.clone()
-                }
-            })
+            .map(|a| quote_windows_shortcut_arg(a))
             .collect::<Vec<_>>()
             .join(" ")
             .replace('\'', "''");
@@ -514,6 +495,63 @@ pub fn register_uri_protocol() {
     }
 }
 
+#[allow(dead_code)]
+fn sanitize_and_escape_toast_xml(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c == '\r' || c == '\n' || c.is_control() {
+            out.push(' ');
+        } else {
+            match c {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '"' => out.push_str("&quot;"),
+                '\'' => out.push_str("&apos;"),
+                _ => out.push(c),
+            }
+        }
+    }
+    out
+}
+
+/// Builds sanitized Windows Toast XML safe for embedding inside PowerShell `@' ... '@` here-strings.
+#[allow(dead_code)]
+pub fn build_toast_xml(
+    app_name: &str,
+    title: &str,
+    body: &str,
+    serial: &str,
+    package: &str,
+) -> String {
+    let launch_uri = format!(
+        "scrcpydesk://vd?serial={}&pkg={}",
+        url_encode(serial),
+        url_encode(package)
+    );
+    let head = if title.is_empty() {
+        app_name.to_string()
+    } else {
+        format!("{} · {}", app_name, title)
+    };
+    let text_body = if body.is_empty() {
+        "点击此通知在虚拟显示器中打开应用".to_string()
+    } else {
+        format!("{}（点击打开虚拟屏）", body)
+    };
+
+    format!(
+        "<toast activationType=\"protocol\" launch=\"{uri}\">\
+         <visual><binding template=\"ToastGeneric\">\
+         <text>{head}</text>\
+         <text>{body}</text>\
+         </binding></visual></toast>",
+        uri = sanitize_and_escape_toast_xml(&launch_uri),
+        head = sanitize_and_escape_toast_xml(&head),
+        body = sanitize_and_escape_toast_xml(&text_body),
+    )
+}
+
 /// Shows a clickable native Windows 10/11 Toast notification that opens the notifying app in a
 /// Virtual Display when clicked (`scrcpydesk://vd?serial=...&pkg=...`).
 pub fn show_clickable_windows_notification(
@@ -525,42 +563,7 @@ pub fn show_clickable_windows_notification(
 ) {
     #[cfg(windows)]
     {
-        let launch_uri = format!(
-            "scrcpydesk://vd?serial={}&pkg={}",
-            url_encode(serial),
-            url_encode(package)
-        );
-        let xml_escape = |s: &str| {
-            s.replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-                .replace('"', "&quot;")
-                .replace('\'', "&apos;")
-        };
-        let clean_inline = |s: &str| -> String {
-            s.replace(['\r', '\n'], " ").trim().to_string()
-        };
-        let head = if title.is_empty() {
-            clean_inline(app_name)
-        } else {
-            format!("{} · {}", clean_inline(app_name), clean_inline(title))
-        };
-        let text_body = if body.is_empty() {
-            "点击此通知在虚拟显示器中打开应用".to_string()
-        } else {
-            format!("{}（点击打开虚拟屏）", clean_inline(body))
-        };
-
-        let xml = format!(
-            "<toast activationType=\"protocol\" launch=\"{uri}\">\
-             <visual><binding template=\"ToastGeneric\">\
-             <text>{head}</text>\
-             <text>{body}</text>\
-             </binding></visual></toast>",
-            uri = xml_escape(&launch_uri),
-            head = xml_escape(&head),
-            body = xml_escape(&text_body),
-        );
+        let xml = build_toast_xml(app_name, title, body, serial, package);
 
         let ps = format!(
             "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
@@ -654,5 +657,33 @@ mod tests {
         let (s, p) = parse_launch_uri(&uri).unwrap();
         assert_eq!(s, serial);
         assert_eq!(p, pkg);
+    }
+
+    #[test]
+    fn toast_xml_strips_newlines_and_escapes_quotes() {
+        let xml = build_toast_xml(
+            "App'Name",
+            "Hello\n'@World",
+            "Line1\r\n<tag>&\"quote\"",
+            "SER1",
+            "com.example.app",
+        );
+        assert!(!xml.contains('\n'));
+        assert!(!xml.contains('\r'));
+        assert!(!xml.contains("'@"));
+        assert!(xml.contains("&apos;"));
+        assert!(xml.contains("&lt;tag&gt;&amp;&quot;quote&quot;"));
+    }
+
+    #[test]
+    fn quotes_windows_shortcut_args_safely() {
+        assert_eq!(quote_windows_shortcut_arg("--serial"), "--serial");
+        assert_eq!(quote_windows_shortcut_arg(""), "\"\"");
+        assert_eq!(quote_windows_shortcut_arg("hello world"), "\"hello world\"");
+        assert_eq!(quote_windows_shortcut_arg("a\"b\\"), "\"a\\\"b\\\\\"");
+        assert_eq!(
+            quote_windows_shortcut_arg("C:\\Program Files\\scrcpy\\"),
+            "\"C:\\Program Files\\scrcpy\\\\\""
+        );
     }
 }

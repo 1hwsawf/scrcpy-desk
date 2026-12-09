@@ -2,18 +2,20 @@
 
 mod adb;
 mod apk_icon;
-mod backend;
+mod app;
 mod config;
 mod i18n;
 mod paths;
 mod scrcpy;
 mod system;
 mod tray;
-mod webview_host;
+mod ui;
 
-use config::{AppConfig, LaunchMode};
+use app::{ActiveTab, ScrcpyDeskApp};
+use config::{AppConfig, LaunchMode, ThemeMode};
+use eframe::egui;
 
-fn main() {
+fn main() -> eframe::Result<()> {
     // Extract embedded minimal scrcpy v5.0.1 runtime on first launch (single-EXE release builds)
     let _ = paths::ensure_embedded_runtime();
 
@@ -24,7 +26,7 @@ fn main() {
     if let Some(pos) = args.iter().position(|a| a == "--launch-uri") {
         if let Some(uri) = args.get(pos + 1) {
             handle_launch_uri_and_exit(uri);
-            return;
+            return Ok(());
         }
     }
 
@@ -33,30 +35,95 @@ fn main() {
     if let Some(pos) = args.iter().position(|a| a == "--launch-scrcpy") {
         let scrcpy_args = &args[pos + 1..];
         handle_launch_scrcpy_and_exit(scrcpy_args);
-        return;
+        return Ok(());
     }
 
     let demo_mode = args.iter().any(|a| a == "--demo");
+    let start_drawer = args.iter().any(|a| a == "--drawer");
+    let start_settings = args.iter().any(|a| a == "--tab-prefs" || a == "--settings");
 
-    // Prevent duplicate Scrcpy Desk instances on Windows; focus existing window instead
+    // Audit #6: Prevent duplicate Scrcpy Desk instances on Windows; focus existing window instead!
     #[cfg(windows)]
     let _single_instance_guard = if !demo_mode {
         match acquire_single_instance_lock() {
             Some(guard) => Some(guard),
             None => {
                 system::restore_window_by_title("Scrcpy Desk");
-                return;
+                return Ok(());
             }
         }
     } else {
         None
     };
 
-    let _ = demo_mode;
+    let initial_theme = if args.iter().any(|a| a == "--dark") {
+        Some(ThemeMode::Dark)
+    } else if args.iter().any(|a| a == "--light") {
+        Some(ThemeMode::Light)
+    } else {
+        None
+    };
+    let initial_tab = if args.iter().any(|a| a == "--tab-files" || a == "--files") {
+        Some(ActiveTab::Files)
+    } else if args.iter().any(|a| a == "--tab-wireless") {
+        Some(ActiveTab::Wireless)
+    } else {
+        None
+    };
+    let initial_mode = if args.iter().any(|a| a == "--cam") {
+        Some(LaunchMode::Camera)
+    } else if args.iter().any(|a| a == "--vd") {
+        Some(LaunchMode::VirtualDisplay)
+    } else if args.iter().any(|a| a == "--phys") {
+        Some(LaunchMode::Physical)
+    } else {
+        None
+    };
+
     let (icon_rgba, icon_size) = build_icon_rgba();
-    if let Err(err) = webview_host::run_webview_app(icon_rgba, icon_size) {
-        show_shortcut_error_dialog(&err);
-    }
+    let window_icon = egui::IconData {
+        rgba: icon_rgba.clone(),
+        width: icon_size,
+        height: icon_size,
+    };
+
+    // Phone-proportioned portrait window (420 x 880, ~1:2.1) with safe minimum bounds
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("Scrcpy Desk")
+        .with_inner_size([420.0, 880.0])
+        .with_min_inner_size([380.0, 720.0])
+        .with_icon(window_icon);
+
+    let native_options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Scrcpy Desk",
+        native_options,
+        Box::new(move |cc| {
+            let mut app = ScrcpyDeskApp::new(
+                cc,
+                icon_rgba,
+                icon_size,
+                demo_mode,
+                initial_theme,
+                initial_tab,
+                initial_mode,
+            );
+            if start_drawer {
+                app.app_drawer_open = true;
+                app.app_drawer_anim = 1.0;
+            }
+            if start_settings {
+                app.settings_open = true;
+                app.settings_open_linear = 1.0;
+                app.settings_anim = 1.0;
+            }
+            Ok(Box::new(app))
+        }),
+    )
 }
 
 #[cfg(windows)]
@@ -118,7 +185,7 @@ fn handle_launch_uri_and_exit(uri: &str) {
         .map(|p| p.name.clone())
         .unwrap_or_else(|| pkg.rsplit('.').next().unwrap_or(&pkg).to_string());
 
-    let scrcpy_args = scrcpy::build_scrcpy_args(
+    let scrcpy_args = scrcpy::build_scrcpy_args_with_lang(
         &serial,
         &dev_name,
         LaunchMode::VirtualDisplay,
@@ -128,10 +195,19 @@ fn handle_launch_uri_and_exit(uri: &str) {
         app_ov,
         Some((&pkg, &app_name)),
         false,
+        cfg.language,
     );
 
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX);
+    }
+
     let mut cmd = adb::make_silent_command(&scrcpy_path);
-    cmd.args(&scrcpy_args);
+    cmd.args(&scrcpy_args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     if adb_path.is_file() {
         cmd.env("ADB", &adb_path);
     }
@@ -145,6 +221,8 @@ fn handle_launch_uri_and_exit(uri: &str) {
             if let Ok(existing_path) = std::env::var("PATH") {
                 let sep = if cfg!(windows) { ";" } else { ":" };
                 cmd.env("PATH", format!("{}{}{}", parent.display(), sep, existing_path));
+            } else {
+                cmd.env("PATH", parent);
             }
         }
     }
@@ -158,6 +236,7 @@ fn handle_launch_scrcpy_and_exit(scrcpy_args: &[String]) {
     let scrcpy_path = cfg.resolved_scrcpy_path();
     let adb_path = cfg.resolved_adb_path();
 
+    // Wake phone screen if `--serial <s...>` is passed
     if let Some(pos) = scrcpy_args.iter().position(|a| a == "--serial") {
         if let Some(serial) = scrcpy_args.get(pos + 1) {
             adb::ensure_screen_awake(&adb_path, serial);
@@ -166,13 +245,20 @@ fn handle_launch_scrcpy_and_exit(scrcpy_args: &[String]) {
 
     #[cfg(windows)]
     unsafe {
+        // ASFW_ANY (-1 as u32): allow the spawned scrcpy SDL window to come directly to the foreground
         windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX);
     }
 
+    let log_path = std::env::temp_dir().join(format!("scrcpy_desk_launch_{}.log", std::process::id()));
+    let stderr_stdio = std::fs::File::create(&log_path)
+        .map(std::process::Stdio::from)
+        .unwrap_or_else(|_| std::process::Stdio::null());
+
     let mut cmd = adb::make_silent_command(&scrcpy_path);
-    cmd.args(scrcpy_args);
-    cmd.stdout(std::process::Stdio::null());
-    cmd.stderr(std::process::Stdio::piped());
+    cmd.args(scrcpy_args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(stderr_stdio);
     if adb_path.is_file() {
         cmd.env("ADB", &adb_path);
     }
@@ -186,22 +272,21 @@ fn handle_launch_scrcpy_and_exit(scrcpy_args: &[String]) {
             if let Ok(existing_path) = std::env::var("PATH") {
                 let sep = if cfg!(windows) { ";" } else { ":" };
                 cmd.env("PATH", format!("{}{}{}", parent.display(), sep, existing_path));
+            } else {
+                cmd.env("PATH", parent);
             }
         }
     }
 
     match cmd.spawn() {
         Ok(mut child) => {
+            // Monitor briefly (2.2s) for immediate startup failure (e.g. device offline / disconnected)
             let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2200);
             while std::time::Instant::now() < deadline {
                 match child.try_wait() {
                     Ok(Some(status)) => {
                         if !status.success() {
-                            let mut err_buf = String::new();
-                            if let Some(mut se) = child.stderr.take() {
-                                use std::io::Read;
-                                let _ = se.read_to_string(&mut err_buf);
-                            }
+                            let err_buf = std::fs::read_to_string(&log_path).unwrap_or_default();
                             let detail = err_buf
                                 .lines()
                                 .rev()
@@ -212,6 +297,7 @@ fn handle_launch_scrcpy_and_exit(scrcpy_args: &[String]) {
                                 detail.trim()
                             ));
                         }
+                        let _ = std::fs::remove_file(&log_path);
                         return;
                     }
                     Ok(None) => std::thread::sleep(std::time::Duration::from_millis(80)),
@@ -220,6 +306,7 @@ fn handle_launch_scrcpy_and_exit(scrcpy_args: &[String]) {
             }
         }
         Err(e) => {
+            let _ = std::fs::remove_file(&log_path);
             show_shortcut_error_dialog(&format!("无法启动 scrcpy：{}", e));
         }
     }
@@ -228,7 +315,7 @@ fn handle_launch_scrcpy_and_exit(scrcpy_args: &[String]) {
 fn show_shortcut_error_dialog(message: &str) {
     #[cfg(windows)]
     unsafe {
-        let title: Vec<u16> = "Scrcpy Desk"
+        let title: Vec<u16> = "Scrcpy Desk 快捷方式启动失败"
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
@@ -243,7 +330,7 @@ fn show_shortcut_error_dialog(message: &str) {
     }
     #[cfg(not(windows))]
     {
-        eprintln!("Scrcpy Desk: {}", message);
+        eprintln!("Scrcpy Desk shortcut error: {}", message);
     }
 }
 

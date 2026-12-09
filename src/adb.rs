@@ -7,7 +7,7 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceState {
     Online,
     Unauthorized,
@@ -26,7 +26,7 @@ impl DeviceState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionKind {
     Usb,
     Wifi,
@@ -41,7 +41,7 @@ impl ConnectionKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
     pub serial: String,
     pub state: DeviceState,
@@ -74,7 +74,7 @@ impl DeviceInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteFileEntry {
     pub name: String,
     pub full_path: String,
@@ -83,7 +83,7 @@ pub struct RemoteFileEntry {
     pub modified: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhoneNotification {
     pub key: String,
     pub package: String,
@@ -100,16 +100,6 @@ pub enum KeyAction {
     Power,
     Home,
     Back,
-    Recents,
-    VolumeUp,
-    VolumeDown,
-    Mute,
-    MediaPlayPause,
-    MediaNext,
-    MediaPrev,
-    ExpandNotif,
-    CollapseNotif,
-    Rotate,
 }
 
 pub fn make_silent_command(program: &Path) -> Command {
@@ -416,7 +406,7 @@ pub fn normalize_address(raw: &str) -> Result<String, String> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MdnsService {
     pub instance: String,
     pub service_type: String,
@@ -555,7 +545,15 @@ pub fn install_apk(adb_path: &Path, serial: &str, apk_path: &Path) -> Result<Str
 /// Installs an APK file already located on the Android device (e.g. `/sdcard/Download/app.apk`).
 /// Copies to `/data/local/tmp` first to avoid Android 11+ SELinux denials on `/sdcard`.
 pub fn install_remote_apk(adb_path: &Path, serial: &str, remote_path: &str) -> Result<String, String> {
-    let tmp = "/data/local/tmp/_scrcpy_desk_install.apk";
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = format!(
+        "/data/local/tmp/_scrcpy_desk_install_{}_{}.apk",
+        std::process::id(),
+        nanos
+    );
     let cmd = format!(
         "cp {} {} && pm install -r {}; RC=$?; rm -f {}; exit $RC",
         shell_quote(remote_path),
@@ -629,43 +627,62 @@ pub(crate) fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-pub fn is_protected_remote_path(remote_path: &str) -> bool {
-    let norm = normalize_remote_path(remote_path);
-    matches!(
-        norm.as_str(),
-        "/" | "/sdcard" | "/storage" | "/storage/emulated" | "/storage/emulated/0" | "/system" | "/data" | "/vendor" | "/proc" | "/dev"
-    )
-}
-
 pub fn list_remote_dir(
     adb_path: &Path,
     serial: &str,
     remote_dir: &str,
 ) -> Result<Vec<RemoteFileEntry>, String> {
     let norm = normalize_remote_path(remote_dir);
-    let cmd = format!("ls -la -- {}", shell_quote(&norm));
+    let ls_target = if norm == "/" {
+        "/".to_string()
+    } else {
+        format!("{}/", norm)
+    };
+    let cmd = format!("ls -la {}", shell_quote(&ls_target));
     let raw = run_adb_text(adb_path, &["-s", serial, "shell", &cmd])?;
     Ok(parse_ls_output(&raw, &norm))
 }
 
 pub fn make_remote_dir(adb_path: &Path, serial: &str, remote_dir: &str) -> Result<String, String> {
-    let norm = normalize_remote_path(remote_dir);
-    if norm.contains('\0') || norm.contains('\n') || norm.contains('\r') {
-        return Err("目录路径包含非法控制字符".to_string());
-    }
-    let cmd = format!("mkdir -p -- {}", shell_quote(&norm));
+    let cmd = format!("mkdir -p {}", shell_quote(remote_dir));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
 }
 
+fn has_control_chars(s: &str) -> bool {
+    s.chars().any(|c| c.is_control())
+}
+
+fn is_protected_remote_path(path: &str) -> bool {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let clean = trimmed.trim_end_matches('/');
+    let norm = if clean.is_empty() && trimmed.starts_with('/') {
+        "/"
+    } else {
+        clean
+    };
+    matches!(
+        norm,
+        "/" | "/sdcard"
+            | "/storage"
+            | "/storage/emulated"
+            | "/storage/emulated/0"
+            | "/data"
+            | "/system"
+            | "/vendor"
+            | "/proc"
+            | "/dev"
+    )
+}
+
 pub fn delete_remote_path(adb_path: &Path, serial: &str, remote_path: &str) -> Result<String, String> {
-    let norm = normalize_remote_path(remote_path);
-    if is_protected_remote_path(&norm) {
-        return Err(format!("安全保护：禁止删除系统或存储根目录 ({})", norm));
+    let trimmed = remote_path.trim();
+    if trimmed.is_empty() || has_control_chars(trimmed) || is_protected_remote_path(trimmed) {
+        return Err("拒绝删除受保护目录或非法路径".to_string());
     }
-    if norm.contains('\0') || norm.contains('\n') || norm.contains('\r') {
-        return Err("路径包含非法控制字符".to_string());
-    }
-    let cmd = format!("rm -rf -- {}", shell_quote(&norm));
+    let cmd = format!("rm -rf {}", shell_quote(trimmed));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
 }
 
@@ -675,28 +692,27 @@ pub fn rename_remote_path(
     old_path: &str,
     new_path: &str,
 ) -> Result<String, String> {
-    let norm_old = normalize_remote_path(old_path);
-    let norm_new = normalize_remote_path(new_path);
-    if norm_old.contains('\0') || norm_old.contains('\n') || norm_old.contains('\r') {
-        return Err("原路径包含非法控制字符".to_string());
-    }
-    if is_protected_remote_path(&norm_old) || is_protected_remote_path(&norm_new) {
-        return Err("安全保护：禁止重命名系统或存储根目录".to_string());
-    }
-    let new_leaf = norm_new.rsplit('/').next().unwrap_or("").trim();
-    if new_leaf.is_empty()
-        || new_leaf.len() > 255
-        || new_leaf == "."
-        || new_leaf == ".."
-        || new_leaf.contains('\\')
-        || new_leaf.chars().any(|c| c.is_control())
+    let old_trim = old_path.trim();
+    let new_trim = new_path.trim();
+    let old_clean = old_trim.trim_end_matches('/');
+    let new_clean = new_trim.trim_end_matches('/');
+    if old_clean.is_empty()
+        || new_clean.is_empty()
+        || has_control_chars(old_clean)
+        || has_control_chars(new_clean)
+        || is_protected_remote_path(old_clean)
+        || is_protected_remote_path(new_clean)
     {
-        return Err("无效的新文件名".to_string());
+        return Err("拒绝操作受保护目录或非法路径".to_string());
     }
-    if norm_old == norm_new {
+    if old_clean == new_clean {
         return Ok(String::new());
     }
-    let cmd = format!("mv -- {} {}", shell_quote(&norm_old), shell_quote(&norm_new));
+    let new_leaf = new_clean.rsplit('/').next().unwrap_or("").trim();
+    if new_leaf.is_empty() || new_leaf == "." || new_leaf == ".." || new_leaf.contains('\\') {
+        return Err("无效的新文件名".to_string());
+    }
+    let cmd = format!("mv {} {}", shell_quote(old_clean), shell_quote(new_clean));
     run_adb_text(adb_path, &["-s", serial, "shell", &cmd])
 }
 
@@ -843,7 +859,6 @@ pub fn parse_ls_output(output: &str, base_dir: &str) -> Vec<RemoteFileEntry> {
         if !matches!(first, 'd' | '-' | 'l') {
             continue;
         }
-        let mut is_dir = first == 'd' || first == 'l';
 
         // Standard toybox `ls -la`: perms links owner group size YYYY-MM-DD HH:MM name...
         let mut parts = line.split_whitespace();
@@ -876,28 +891,17 @@ pub fn parse_ls_output(output: &str, base_dir: &str) -> Vec<RemoteFileEntry> {
             continue;
         };
         let raw_name = after_ts.trim();
-        let name = if first == 'l' {
-            let (link_name, target) = raw_name
-                .split_once(" -> ")
-                .map(|(l, t)| (l.trim(), t.trim()))
-                .unwrap_or((raw_name, ""));
-            if !target.ends_with('/') {
-                let check = target.rsplit('/').next().unwrap_or(link_name).to_ascii_lowercase();
-                if matches!(
-                    check.rsplit('.').next(),
-                    Some(
-                        "jpg" | "jpeg" | "png" | "webp" | "gif" | "heic" | "mp4" | "mov" | "mkv"
-                        | "mp3" | "wav" | "flac" | "m4a" | "aac" | "apk" | "zip" | "7z" | "rar"
-                        | "pdf" | "txt" | "md" | "log" | "json" | "xml" | "csv" | "doc" | "docx"
-                        | "xls" | "xlsx" | "ppt" | "pptx"
-                    )
-                ) {
-                    is_dir = false;
-                }
+        let (name, is_dir) = if first == 'l' {
+            if let Some((link_name, link_target)) = raw_name.split_once(" -> ") {
+                let ln = link_name.trim();
+                let lt = link_target.trim();
+                let looks_like_file = has_known_file_extension(ln) || has_known_file_extension(lt);
+                (ln, !looks_like_file)
+            } else {
+                (raw_name, !has_known_file_extension(raw_name))
             }
-            link_name
         } else {
-            raw_name
+            (raw_name, first == 'd')
         };
 
         if name.is_empty() || name == "." || name == ".." {
@@ -926,6 +930,53 @@ pub fn parse_ls_output(output: &str, base_dir: &str) -> Vec<RemoteFileEntry> {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     entries
+}
+
+fn has_known_file_extension(name_or_path: &str) -> bool {
+    let lower = name_or_path.trim().to_ascii_lowercase();
+    let leaf = lower.rsplit('/').next().unwrap_or(&lower);
+    let Some((_, ext)) = leaf.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        ext,
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "gif"
+            | "bmp"
+            | "heic"
+            | "mp4"
+            | "mkv"
+            | "mov"
+            | "avi"
+            | "mp3"
+            | "flac"
+            | "wav"
+            | "m4a"
+            | "ogg"
+            | "apk"
+            | "xapk"
+            | "zip"
+            | "rar"
+            | "7z"
+            | "tar"
+            | "gz"
+            | "pdf"
+            | "doc"
+            | "docx"
+            | "xls"
+            | "xlsx"
+            | "ppt"
+            | "pptx"
+            | "txt"
+            | "md"
+            | "json"
+            | "xml"
+            | "csv"
+            | "log"
+    )
 }
 
 /// Polls active user notifications from the Android device via `dumpsys notification --noredact`.
@@ -1011,7 +1062,7 @@ pub fn parse_notifications_output(output: &str) -> Vec<PhoneNotification> {
             if line.contains("FLAG_ONGOING_EVENT") || line.contains("FLAG_FOREGROUND_SERVICE") {
                 is_ongoing = true;
             } else if let Some(rest) = line.strip_prefix("postTime=") {
-                cur_time = format_notification_post_time(rest.split_whitespace().next().unwrap_or(""));
+                cur_time = rest.split_whitespace().next().unwrap_or("").to_string();
             } else if line.contains("android.title=") {
                 if let Some(val) = extract_notification_extra(line, "android.title=") {
                     cur_title = val;
@@ -1035,23 +1086,6 @@ pub fn parse_notifications_output(output: &str) -> Vec<PhoneNotification> {
     );
 
     list
-}
-
-fn format_notification_post_time(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if let Ok(num) = trimmed.parse::<i64>() {
-        let ms = if num > 1_000_000_000_000 {
-            num
-        } else if num > 1_000_000_000 {
-            num * 1000
-        } else {
-            return trimmed.to_string();
-        };
-        if let Some(dt) = chrono::DateTime::from_timestamp_millis(ms) {
-            return dt.with_timezone(&chrono::Local).format("%H:%M").to_string();
-        }
-    }
-    trimmed.to_string()
 }
 
 fn extract_notification_extra(line: &str, marker: &str) -> Option<String> {
@@ -1079,79 +1113,14 @@ fn extract_notification_extra(line: &str, marker: &str) -> Option<String> {
 }
 
 pub fn send_key_action(adb_path: &Path, serial: &str, action: KeyAction) -> Result<(), String> {
-    if action == KeyAction::Rotate {
-        let cur = run_adb_text(
-            adb_path,
-            &["-s", serial, "shell", "settings", "get", "system", "user_rotation"],
-        )
-        .unwrap_or_default();
-        let next = match cur.trim() {
-            "0" => "1",
-            "1" => "2",
-            "2" => "3",
-            _ => "0",
-        };
-        let _ = run_adb_text(
-            adb_path,
-            &["-s", serial, "shell", "settings", "put", "system", "accelerometer_rotation", "0"],
-        );
-        return run_adb_text(
-            adb_path,
-            &["-s", serial, "shell", "settings", "put", "system", "user_rotation", next],
-        )
-        .map(|_| ());
-    }
-    if action == KeyAction::ExpandNotif {
-        return run_adb_text(adb_path, &["-s", serial, "shell", "cmd", "statusbar", "expand-notifications"]).map(|_| ());
-    }
-    if action == KeyAction::CollapseNotif {
-        return run_adb_text(adb_path, &["-s", serial, "shell", "cmd", "statusbar", "collapse"]).map(|_| ());
-    }
     let code = match action {
         KeyAction::WakeUp => "224",
         KeyAction::Sleep => "223",
         KeyAction::Power => "26",
         KeyAction::Home => "3",
         KeyAction::Back => "4",
-        KeyAction::Recents => "187",
-        KeyAction::VolumeUp => "24",
-        KeyAction::VolumeDown => "25",
-        KeyAction::Mute => "164",
-        KeyAction::MediaPlayPause => "85",
-        KeyAction::MediaNext => "87",
-        KeyAction::MediaPrev => "88",
-        KeyAction::ExpandNotif | KeyAction::CollapseNotif | KeyAction::Rotate => unreachable!(),
     };
     run_adb_text(adb_path, &["-s", serial, "shell", "input", "keyevent", code]).map(|_| ())
-}
-
-fn escape_adb_input_text(trimmed: &str) -> String {
-    // Escape shell metacharacters and encode spaces as %s for Android `input text`
-    let mut escaped = String::with_capacity(trimmed.len() + 16);
-    for ch in trimmed.chars().take(512) {
-        match ch {
-            ' ' => escaped.push_str("%s"),
-            '\\' | '"' | '\'' | '&' | ';' | '(' | ')' | '|' | '<' | '>' | '$' | '`' | '*' | '?' | '[' | ']' | '{' | '}' | '#' | '~' | '!' => {
-                escaped.push('\\');
-                escaped.push(ch);
-            }
-            '\n' | '\r' => escaped.push_str("%s"),
-            _ => escaped.push(ch),
-        }
-    }
-    escaped
-}
-
-pub fn send_text_input(adb_path: &Path, serial: &str, text: &str) -> Result<(), String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err("输入内容为空".to_string());
-    }
-    if !trimmed.is_ascii() {
-        return Err("ADB input text 仅支持 ASCII 字符（中文请直接在投屏窗口粘贴）".to_string());
-    }
-    let escaped = escape_adb_input_text(trimmed);
-    run_adb_text(adb_path, &["-s", serial, "shell", "input", "text", &escaped]).map(|_| ())
 }
 
 pub fn restart_server(adb_path: &Path) -> Result<String, String> {
@@ -1205,63 +1174,6 @@ pub fn format_file_size(bytes: u64) -> String {
     } else {
         format!("{} B", bytes)
     }
-}
-
-/// Sets Android screen brightness (0..=100% mapped to 0..=255) for Control Center vertical slider.
-pub fn set_screen_brightness(adb_path: &Path, serial: &str, percent: u8) -> Result<(), String> {
-    let val = ((percent.min(100) as f32 / 100.0) * 255.0).round() as u32;
-    let _ = run_adb_text(
-        adb_path,
-        &["-s", serial, "shell", "settings", "put", "system", "screen_brightness_mode", "0"],
-    );
-    run_adb_text(
-        adb_path,
-        &[
-            "-s",
-            serial,
-            "shell",
-            "settings",
-            "put",
-            "system",
-            "screen_brightness",
-            &val.to_string(),
-        ],
-    )
-    .map(|_| ())
-}
-
-/// Sets Android media volume (0..=100% mapped to 0..=15) for Control Center vertical slider.
-pub fn set_media_volume(adb_path: &Path, serial: &str, percent: u8) -> Result<(), String> {
-    let step = ((percent.min(100) as f32 / 100.0) * 15.0).round() as u32;
-    let step_s = step.to_string();
-    let res = run_adb_text(
-        adb_path,
-        &[
-            "-s",
-            serial,
-            "shell",
-            "cmd",
-            "media_session",
-            "volume",
-            "--stream",
-            "3",
-            "--set",
-            &step_s,
-        ],
-    );
-    if res.is_ok() {
-        return Ok(());
-    }
-    run_adb_text(
-        adb_path,
-        &["-s", serial, "shell", "media", "volume", "--stream", "3", "--set", &step_s],
-    )
-    .map(|_| ())
-}
-
-/// Reboots the connected Android device (Control Center power menu).
-pub fn reboot_device(adb_path: &Path, serial: &str) -> Result<(), String> {
-    run_adb_text(adb_path, &["-s", serial, "reboot"]).map(|_| ())
 }
 
 #[cfg(test)]
@@ -1358,21 +1270,37 @@ adb-a237edab-XekPXb\t_adb-tls-connect._tcp\t192.168.1.108:41283
     }
 
     #[test]
-    fn parses_symlinks_and_formats_notification_time_and_escapes_braces() {
+    fn distinguishes_symlink_files_from_symlink_dirs() {
         let ls = "\
-lrwxrwxrwx 1 root root 21 2026-12-02 10:20 sdcard -> /storage/emulated/0
-lrwxrwxrwx 1 root root 30 2026-12-02 10:21 cover_link -> /sdcard/Download/cover.jpg
+lrwxrwxrwx 1 root root 18 2026-12-02 10:00 sdcard -> /storage/emulated/0
+lrwxrwxrwx 1 root root 25 2026-12-02 10:01 latest_app.apk -> /sdcard/Download/v2.apk
+lrwxrwxrwx 1 root root 24 2026-12-02 10:02 cover -> /sdcard/Pictures/cover.png
 ";
         let entries = parse_ls_output(ls, "/");
+        assert_eq!(entries.len(), 3);
         let sdcard = entries.iter().find(|e| e.name == "sdcard").unwrap();
-        let cover = entries.iter().find(|e| e.name == "cover_link").unwrap();
+        let apk = entries.iter().find(|e| e.name == "latest_app.apk").unwrap();
+        let img = entries.iter().find(|e| e.name == "cover").unwrap();
         assert!(sdcard.is_dir);
-        assert!(!cover.is_dir);
+        assert!(!apk.is_dir);
+        assert!(!img.is_dir);
+    }
 
-        assert_eq!(format_notification_post_time("1733140000123").len(), 5);
-        assert!(format_notification_post_time("1733140000123").contains(':'));
-        assert_eq!(escape_adb_input_text("a {b} c"), "a%s\\{b\\}%sc");
-        assert!(rename_remote_path(Path::new("adb"), "S1", "/sdcard", "/sdcard/x").is_err());
-        assert!(rename_remote_path(Path::new("adb"), "S1", "/sdcard/a.txt", "/sdcard").is_err());
+    #[test]
+    fn rejects_protected_roots_on_delete_and_rename() {
+        let adb = Path::new("adb");
+        assert!(delete_remote_path(adb, "DEV", "/").is_err());
+        assert!(delete_remote_path(adb, "DEV", "/sdcard/").is_err());
+        assert!(delete_remote_path(adb, "DEV", "/storage/emulated/0").is_err());
+        assert!(delete_remote_path(adb, "DEV", "/sdcard/a\nb").is_err());
+
+        assert!(rename_remote_path(adb, "DEV", "/sdcard", "/sdcard/foo").is_err());
+        assert!(rename_remote_path(adb, "DEV", "/sdcard/a", "/storage/emulated/0").is_err());
+        assert!(rename_remote_path(adb, "DEV", "/sdcard/a", "/sdcard/..").is_err());
+        assert!(rename_remote_path(adb, "DEV", "/sdcard/a\0b", "/sdcard/c").is_err());
+        assert_eq!(
+            rename_remote_path(adb, "DEV", "/sdcard/Download/a", "/sdcard/Download/a/"),
+            Ok(String::new())
+        );
     }
 }

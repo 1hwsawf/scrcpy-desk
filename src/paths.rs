@@ -105,12 +105,15 @@ pub fn ensure_embedded_runtime() -> Result<Option<PathBuf>, String> {
     {
         let dir = embedded_runtime_dir();
         let sentinel = dir.join(SCRCPY_BIN_NAME);
+        let adb_bin = dir.join(ADB_BIN_NAME);
         let server = dir.join("scrcpy-server");
-        if sentinel.is_file() && server.is_file() {
+        let ready_flag = dir.join(".runtime_ready");
+        if sentinel.is_file() && adb_bin.is_file() && server.is_file() && ready_flag.is_file() {
             return Ok(Some(dir));
         }
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("无法创建内置运行库目录: {}", e))?;
+        let _ = std::fs::remove_file(&ready_flag);
         let cursor = std::io::Cursor::new(EMBEDDED_SCRCPY_ZIP);
         let mut archive = zip::ZipArchive::new(cursor)
             .map_err(|e| format!("无法读取内置运行库压缩包: {}", e))?;
@@ -134,6 +137,7 @@ pub fn ensure_embedded_runtime() -> Result<Option<PathBuf>, String> {
                     .map_err(|e| format!("解压运行库文件失败 ({}): {}", out_path.display(), e))?;
             }
         }
+        let _ = std::fs::write(&ready_flag, EMBEDDED_RUNTIME_VERSION.as_bytes());
         Ok(Some(dir))
     }
     #[cfg(not(feature = "embed-scrcpy"))]
@@ -216,9 +220,7 @@ pub fn open_folder_in_explorer(dir: &Path) -> Result<(), String> {
 /// Opens a local file (e.g., downloaded screenshot) with the OS default viewer.
 pub fn open_file_in_os(path: &Path) -> Result<(), String> {
     #[cfg(windows)]
-    let res = crate::adb::make_silent_command(Path::new("cmd"))
-        .args(["/C", "start", "", &path.to_string_lossy()])
-        .spawn();
+    let res = Command::new("explorer.exe").arg(path).spawn();
 
     #[cfg(target_os = "macos")]
     let res = Command::new("open").arg(path).spawn();
