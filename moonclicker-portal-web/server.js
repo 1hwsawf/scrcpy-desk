@@ -82,10 +82,14 @@ function adminRequired(req, res, next) {
   next();
 }
 
-function absoluteUrl(req, target) {
+function urlRoot(req) {
   const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
   const host = req.headers['x-forwarded-host'] || req.get('host') || 'localhost';
-  return `${proto}://${host}${target}`;
+  return `${proto}://${host}/`;
+}
+
+function absoluteUrl(req, target) {
+  return `${urlRoot(req)}${target.replace(/^\//, '')}`;
 }
 
 function safeName(text) {
@@ -157,8 +161,9 @@ app.get('/', (req, res) => {
     scripts: db.scripts.length,
     extensions: db.extensions.length,
     messages: db.guestbook.length,
+    guestbook: db.guestbook.length,
   };
-  send(req, res, 'index', { latestApk, recentScripts, stats });
+  send(req, res, 'index', { latestApk, recentScripts, stats, urlRoot: urlRoot(req) });
 });
 
 app.get('/download/latest', (req, res) => {

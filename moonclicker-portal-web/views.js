@@ -43,37 +43,66 @@ function layout({ title, active, me, flashes, content }) {
     .map((f) => `<div class="flash flash-${esc(f.cat)}">${esc(f.message)}</div>`)
     .join('');
 
-  const userArea = me
+  const isAdmin = Boolean(me && me.role === 'admin');
+
+  const authArea = me
     ? `<span class="badge">${esc(me.username)}</span>
           <form class="inline-form" method="post" action="/logout">
             <button class="link-btn" type="submit">退出</button>
           </form>`
-    : `<a class="btn btn-sm" href="/login">登录 / 注册</a>`;
+    : `<a class="btn btn-sm" href="/login">登录</a>`;
+
+  const cmdkAdminItem = isAdmin
+    ? `<a class="cmdk-item" href="/admin"><span>管理后台（上传 APK / 扩展）</span><span class="muted">/admin</span></a>`
+    : `<a class="cmdk-item" href="/login"><span>登录 / 注册账号</span><span class="muted">/login</span></a>`;
 
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${esc(title)}</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('autolua-theme');
+        if (saved === 'light' || saved === 'dark') {
+          document.documentElement.setAttribute('data-theme', saved);
+        } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+          document.documentElement.setAttribute('data-theme', 'light');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <style>${styles}</style>
 </head>
 <body>
   <header class="nav">
     <div class="container nav-inner">
-      <a class="brand" href="/">
-        <span class="brand-icon">A</span>
-        <span>AutoLua</span>
-      </a>
-      <nav class="nav-links">
-        ${navLink('/', '介绍', active, 'index')}
-        ${navLink('/scripts', '脚本', active, 'scripts')}
-        ${navLink('/extensions', '扩展资源', active, 'extensions')}
-        ${navLink('/guestbook', '留言板', active, 'guestbook')}
-        ${me && me.role === 'admin' ? navLink('/admin', '后台', active, 'admin') : ''}
-      </nav>
-      <div class="nav-auth">
-        ${userArea}
+      <div class="nav-left">
+        <a class="brand" href="/">
+          <span class="brand-mark">A</span>
+          <span>AutoLua</span>
+        </a>
+        <nav class="nav-links">
+          ${navLink('/', '文档与介绍', active, 'index')}
+          ${navLink('/scripts', '脚本广场', active, 'scripts')}
+          ${navLink('/extensions', '扩展资源', active, 'extensions')}
+          ${navLink('/guestbook', '留言板', active, 'guestbook')}
+          ${isAdmin ? navLink('/admin', '管理后台', active, 'admin') : ''}
+        </nav>
+      </div>
+      <div class="nav-right">
+        <button type="button" class="search-trigger" id="openCmdk" aria-label="快速搜索">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <span class="search-label">搜索脚本...</span>
+          <span class="kbd">Ctrl K</span>
+        </button>
+        <button type="button" class="icon-btn" id="themeToggle" title="切换明暗主题" aria-label="切换明暗主题">
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+        ${authArea}
       </div>
     </div>
   </header>
@@ -84,134 +113,278 @@ function layout({ title, active, me, flashes, content }) {
   </main>
 
   <footer class="footer">
-    <div class="container row">
-      <span>AutoLua · MoonClicker Android Lua 自动化平台</span>
-      <span class="mono">API: /api/v1/latest-apk · /api/v1/scripts · /api/v1/extensions</span>
+    <div class="container row" style="align-items:center;">
+      <div style="display:flex; align-items:center; gap:9px;">
+        <span class="brand-mark" style="width:20px; height:20px; font-size:11px; border-radius:5px;">A</span>
+        <span>AutoLua · MoonClicker Android Lua 自动化平台</span>
+      </div>
+      <div class="footer-links">
+        <a href="/">文档</a>
+        <a href="/scripts">脚本</a>
+        <a href="/extensions">扩展</a>
+        <a href="/guestbook">留言板</a>
+        <a href="/api/v1/latest-apk" target="_blank" rel="noopener">API</a>
+      </div>
     </div>
   </footer>
+
+  <div class="cmdk-backdrop" id="cmdkModal" role="dialog" aria-modal="true" aria-label="快速搜索与跳转">
+    <div class="cmdk-dialog">
+      <form class="cmdk-head" method="get" action="/scripts">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--fd-muted); flex-shrink:0;"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="text" name="q" id="cmdkInput" placeholder="输入关键词回车搜索脚本，或点击下方快捷入口..." autocomplete="off">
+        <span class="kbd">ESC</span>
+      </form>
+      <div class="cmdk-list">
+        <a class="cmdk-item" href="/"><span>文档与软件介绍</span><span class="muted">/</span></a>
+        <a class="cmdk-item" href="/scripts"><span>脚本广场（浏览 / 发布 .zip）</span><span class="muted">/scripts</span></a>
+        <a class="cmdk-item" href="/extensions"><span>扩展资源与软件拉取接口</span><span class="muted">/extensions</span></a>
+        <a class="cmdk-item" href="/guestbook"><span>匿名留言板</span><span class="muted">/guestbook</span></a>
+        ${cmdkAdminItem}
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var toggle = document.getElementById('themeToggle');
+      if (toggle) {
+        toggle.addEventListener('click', function () {
+          var cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+          var next = cur === 'dark' ? 'light' : 'dark';
+          document.documentElement.setAttribute('data-theme', next);
+          try { localStorage.setItem('autolua-theme', next); } catch (e) {}
+        });
+      }
+
+      var modal = document.getElementById('cmdkModal');
+      var openBtn = document.getElementById('openCmdk');
+      var input = document.getElementById('cmdkInput');
+      function openModal() {
+        if (!modal) return;
+        modal.classList.add('open');
+        if (input) setTimeout(function () { input.focus(); }, 20);
+      }
+      function closeModal() {
+        if (modal) modal.classList.remove('open');
+      }
+      if (openBtn) openBtn.addEventListener('click', openModal);
+      if (modal) {
+        modal.addEventListener('click', function (e) {
+          if (e.target === modal) closeModal();
+        });
+      }
+      document.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          modal && modal.classList.contains('open') ? closeModal() : openModal();
+        } else if (e.key === 'Escape') {
+          closeModal();
+        }
+      });
+
+      document.querySelectorAll('[data-copy]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var text = btn.getAttribute('data-copy');
+          if (!text) return;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () {
+              var old = btn.textContent;
+              btn.textContent = '已复制';
+              setTimeout(function () { btn.textContent = old; }, 1400);
+            });
+          }
+        });
+      });
+    })();
+  </script>
 </body>
 </html>`;
 }
 
-function indexPage({ me, flashes, latestApk, recentScripts, stats }) {
-  const heroPill = latestApk
-    ? `<span>v${esc(latestApk.version)} · ${esc(latestApk.abi)} · SHA-256: ${esc(latestApk.sha256.slice(0, 16))}...</span>`
-    : `<span>MoonClicker Android Lua 引擎 · 就绪</span>`;
+function indexPage({ me, flashes, latestApk, recentScripts, stats, urlRoot }) {
+  const isAdmin = Boolean(me && me.role === 'admin');
+  const base = esc(urlRoot);
 
   const heroActions = latestApk
-    ? `<a class="btn btn-primary" href="/download/latest">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        下载最新版 v${esc(latestApk.version)}
+    ? `<a class="btn btn-primary" href="/download/apk/${esc(latestApk.id)}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        下载 v${esc(latestApk.version)} (${esc(latestApk.abi)})
       </a>`
-    : `<a class="btn btn-primary" href="/admin">前往后台上传首个 APK</a>`;
+    : `<a class="btn btn-primary" href="${isAdmin ? '/admin' : '/login'}">
+        前往后台上传首个 APK
+      </a>`;
 
-  const heroMeta = latestApk
-    ? `<p class="muted" style="margin-top:16px;">
-      ${esc(latestApk.buildType)} · ${esc(fmtSize(latestApk.sizeBytes))} · 累计下载 ${esc(latestApk.downloads)} 次
-      ${latestApk.changelog ? ` · ${esc(latestApk.changelog)}` : ''}
-    </p>`
-    : `<p class="muted" style="margin-top:16px;">支持 Android 无障碍 / Shizuku / Root · 支持 arm64-v8a 原生加速</p>`;
+  const latestPill = latestApk ? `v${esc(latestApk.version)}` : '待发布';
 
-  const content = `<section class="hero">
-  <div class="hero-pill">
-    <span class="hero-dot"></span>
-    ${heroPill}
+  const latestApkCard = latestApk
+    ? `<section style="margin-top:32px;">
+  <div class="card">
+    <div class="row" style="align-items:center;">
+      <div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <h3 style="margin:0;">最新版本 · v${esc(latestApk.version)}</h3>
+          <span class="badge badge-accent">${esc(latestApk.abi)}</span>
+          <span class="badge">${esc(fmtSize(latestApk.sizeBytes))}</span>
+        </div>
+        ${latestApk.changelog ? `<p class="muted" style="margin:8px 0 0; white-space:pre-wrap;">${esc(latestApk.changelog)}</p>` : ''}
+        <div class="meta">
+          <span>发布时间：${esc(fmtTime(latestApk.createdAt))}</span>
+          <span>下载次数：${esc(latestApk.downloads)}</span>
+        </div>
+        <div class="muted mono" style="margin-top:6px;">SHA-256: ${esc(latestApk.sha256)}</div>
+      </div>
+      <a class="btn btn-primary" href="/download/apk/${esc(latestApk.id)}">立即下载 APK</a>
+    </div>
   </div>
+</section>`
+    : '';
 
-  <h1 class="hero-title">AutoLua</h1>
-  <p class="hero-lead">
-    轻量、高性能的 Android Lua 自动化与图色脚本引擎。原生 C++ 图色识别、多通道拟人触控、定时启停闭环、自动落盘日志与 Workbench MCP 远程调试一体打通。
+  const copyEndpoints = [
+    `GET ${urlRoot}api/v1/latest-apk`,
+    `GET ${urlRoot}api/v1/scripts`,
+    `GET ${urlRoot}api/v1/extensions`,
+  ].map(esc).join('&#10;');
+
+  const content = `<section class="fd-hero">
+  <div class="fd-hero-logo">A</div>
+  <h1 class="fd-hero-title">AutoLua</h1>
+  <p class="fd-hero-lead">
+    面向 Android 的轻量级 Lua 自动化与图色脚本引擎 — 支持无障碍、Shizuku 与 Root 多通道执行，内置多尺度找图、定时启停闭环与 MCP 远程调试。
   </p>
 
   <div class="actions actions-center">
     ${heroActions}
     <a class="btn" href="/scripts">浏览脚本广场</a>
-    <a class="btn" href="/guestbook">匿名留言</a>
+    <a class="btn" href="/extensions">扩展资源</a>
   </div>
 
-  ${heroMeta}
+  <div class="cmd-bar">
+    <span class="cmd-prefix">$</span>
+    <span class="cmd-text">curl -sL ${base}api/v1/latest-apk</span>
+    <button type="button" class="copy-btn" data-copy="curl -sL ${base}api/v1/latest-apk">复制</button>
+  </div>
+
+  <div class="stat-pills">
+    <span class="stat-pill">
+      <span class="stat-dot"></span>
+      <span>最新 APK</span>
+      <strong>${latestPill}</strong>
+    </span>
+    <span class="stat-pill">
+      <span>历史版本</span>
+      <strong>${esc(stats.apks)}</strong>
+    </span>
+    <span class="stat-pill">
+      <span>已发布脚本</span>
+      <strong>${esc(stats.scripts)}</strong>
+    </span>
+    <span class="stat-pill">
+      <span>扩展资源</span>
+      <strong>${esc(stats.extensions)}</strong>
+    </span>
+    <span class="stat-pill">
+      <span>留言反馈</span>
+      <strong>${esc(stats.guestbook)}</strong>
+    </span>
+  </div>
 </section>
 
-<section style="margin-top:8px;">
-  <div class="grid">
+<section>
+  <div class="section-head">
+    <h2>一站式 Android 自动化运行与分发能力</h2>
+    <p>从底层原生图色识别到云端脚本与扩展同步，为脚本作者与终端设备提供完整闭环。</p>
+  </div>
+
+  <div class="grid-3">
     <div class="card card-hover">
-      <div class="muted">APK 发布版本</div>
-      <div class="stat-num">${esc(stats.apks)}</div>
-      <div class="muted">arm64 原生优化包</div>
+      <div class="fd-icon-box">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      </div>
+      <h3>原生图色与多尺度找图</h3>
+      <p class="muted" style="margin:0;">基于 Native C++ / OpenCV 的区域找图、多分辨率自适应匹配与十六进制多点找色，帧缓冲复用降低 GC 与 OOM。</p>
     </div>
+
     <div class="card card-hover">
-      <div class="muted">社区共享脚本</div>
-      <div class="stat-num">${esc(stats.scripts)}</div>
-      <div class="muted">一键导入 .zip 脚本</div>
+      <div class="fd-icon-box">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+      </div>
+      <h3>多通道注入与拟人化触控</h3>
+      <p class="muted" style="margin:0;">支持无障碍服务、Shizuku 与常驻 Root Shell 通道；内置贝塞尔曲线滑动、随机偏移点击与中文/Emoji 文本输入。</p>
     </div>
+
     <div class="card card-hover">
-      <div class="muted">扩展资源组件</div>
-      <div class="stat-num">${esc(stats.extensions)}</div>
-      <div class="muted">支持 App 自动拉取</div>
+      <div class="fd-icon-box">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      </div>
+      <h3>定时启停与安全护栏</h3>
+      <p class="muted" style="margin:0;">完整支持 5 段 Cron 定时启动、定时停止、最长运行时长自动停止与重启自恢复；内置电量温度保护与音量下键急停。</p>
     </div>
+
     <div class="card card-hover">
-      <div class="muted">留言与反馈</div>
-      <div class="stat-num">${esc(stats.messages)}</div>
-      <div class="muted">免登录匿名提交</div>
+      <div class="fd-icon-box">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+      </div>
+      <h3>持久化日志与 MCP 调试</h3>
+      <p class="muted" style="margin:0;">运行日志与调度事件自动落盘并滚动裁剪；内置 Workbench MCP 接口，支持读取脚本资源、查日志与 REPL 实时调试。</p>
+    </div>
+
+    <div class="card card-hover">
+      <div class="fd-icon-box">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+      </div>
+      <h3>脚本广场与扩展直拉</h3>
+      <p class="muted" style="margin:0;">支持注册发布 <code>.zip</code> 脚本包，并提供带 SHA-256 校验的扩展文件目录，Android 客户端可直接按固定路径拉取所需依赖。</p>
+    </div>
+
+    <div class="card card-hover">
+      <div class="fd-icon-box">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+      </div>
+      <h3>自托管后台与 API 上传</h3>
+      <p class="muted" style="margin:0;">单进程 Node.js 部署 + 内置数据存储无外部依赖；既可在浏览器后台直接上传更新 APK 与扩展，也支持 API Token 自动化发布。</p>
     </div>
   </div>
 </section>
 
-<h2>核心能力</h2>
-<div class="grid-2">
-  <div class="card card-hover">
-    <div class="feature-head">
-      <span class="icon-well ic-cyan">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-      </span>
-      <h3 style="margin:0;">原生图色与多尺度引擎</h3>
-    </div>
-    <p class="muted" style="margin:0;">基于 C++ / OpenCV 的区域找图、多分辨率自适应匹配（<code>vision.find_image_multi_scale</code>）与十六进制多点找色（<code>color.*</code>），内置帧缓冲池降低 GC 与 OOM 风险。</p>
+<section>
+  <div class="section-head">
+    <h2>快速开始与客户端对接</h2>
+    <p>三步完成安装与配置，客户端可直接通过公开 JSON 接口检查更新或拉取扩展包。</p>
   </div>
 
-  <div class="card card-hover">
-    <div class="feature-head">
-      <span class="icon-well ic-violet">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/></svg>
-      </span>
-      <h3 style="margin:0;">多通道注入与拟人触控</h3>
+  <div class="grid-2">
+    <div class="card">
+      <h3>快速上手步骤</h3>
+      <ol style="margin:12px 0 0; padding-left:20px; color:var(--fd-muted); font-size:13.5px; line-height:1.9;">
+        <li>下载并安装最新 <strong style="color:var(--fd-fg);">arm64-v8a Release APK</strong>，按需开启无障碍或 Shizuku 权限。</li>
+        <li>在 <a href="/scripts" style="color:var(--fd-accent); text-decoration:underline;">脚本广场</a> 下载 <code>.zip</code> 脚本包并导入 AutoLua，或登录账号发布自己的脚本。</li>
+        <li>客户端如需模型、词库或动态库，直接请求 <a href="/extensions" style="color:var(--fd-accent); text-decoration:underline;">扩展资源</a> 固定地址并校验 SHA-256。</li>
+        <li>有任何建议或问题，可在 <a href="/guestbook" style="color:var(--fd-accent); text-decoration:underline;">留言板</a> 匿名提交反馈。</li>
+      </ol>
     </div>
-    <p class="muted" style="margin:0;">兼容无障碍、Shizuku 与常驻 Root Shell 通道；内置贝塞尔曲线滑动与随机偏移点击（<code>input.human_tap</code> / <code>input.human_swipe</code>），以及中文与 Emoji 输入（<code>input.type</code>）。</p>
-  </div>
 
-  <div class="card card-hover">
-    <div class="feature-head">
-      <span class="icon-well ic-emerald">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
-      </span>
-      <h3 style="margin:0;">定时启停与安全护栏</h3>
+    <div class="card">
+      <h3>客户端拉取 API</h3>
+      <p class="muted" style="margin:4px 0 0;">所有下载与清单接口均返回标准 JSON，无需鉴权即可在软件内直接集成：</p>
+      <div class="code-card">
+        <div class="code-card-head">
+          <span>HTTP · Endpoints</span>
+          <button type="button" class="copy-btn" data-copy="${copyEndpoints}">复制</button>
+        </div>
+        <pre>GET ${base}api/v1/latest-apk
+GET ${base}api/v1/scripts
+GET ${base}api/v1/extensions
+GET ${base}api/v1/extensions/&lt;slug&gt;/download</pre>
+      </div>
     </div>
-    <p class="muted" style="margin:0;">完整支持 5 段 Cron 定时启动、定时停止、最长运行时长自动停止与重启自恢复；配备低电量/高温保护与音量下键一键急停。</p>
   </div>
+</section>
 
-  <div class="card card-hover">
-    <div class="feature-head">
-      <span class="icon-well ic-indigo">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
-      </span>
-      <h3 style="margin:0;">持久化日志与 MCP 远程联调</h3>
-    </div>
-    <p class="muted" style="margin:0;">脚本运行日志自动落盘与滚动裁剪，支持跨重启回溯；内置 Workbench MCP 接口，支持读取脚本模板图片、管理定时规则、调整变量并在 REPL 实时验证。</p>
-  </div>
-</div>
-
-<h2>快速上手</h2>
-<div class="card">
-  <ol style="margin:0; padding-left:20px; color:var(--text-soft); font-size:14px;">
-    <li style="margin-bottom:6px;">下载安装最新 <code>arm64-v8a</code> Release 版 APK，按引导授权 Shizuku、Root 或无障碍服务。</li>
-    <li style="margin-bottom:6px;">在「扩展资源」页下载或通过 <code>/api/v1/extensions</code> 让软件自动拉取 OCR / 引擎依赖文件。</li>
-    <li style="margin-bottom:6px;">前往「脚本」下载 <code>.zip</code> 脚本直接导入运行，登录后也可上传分享自己的脚本。</li>
-    <li>遇到适配问题或建议，随时在「留言板」免登录匿名反馈。</li>
-  </ol>
-</div>`;
+${latestApkCard}`;
 
   return layout({
-    title: 'AutoLua — 暗黑极客风 Android Lua 自动化平台',
+    title: 'AutoLua — 面向 Android 的 Lua 自动化与脚本平台',
     active: 'index',
     me,
     flashes,
