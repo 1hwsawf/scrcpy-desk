@@ -21,7 +21,6 @@ app.disable('x-powered-by');
 app.set('trust proxy', true);
 
 app.use(express.urlencoded({ extended: false }));
-app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 app.use(
   session({
     name: 'mc_sid',
