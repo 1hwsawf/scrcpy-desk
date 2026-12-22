@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block title %}AutoLua — 面向 Android 的极简 Lua 自动化平台{% endblock %}
+{% block content %}
+
+<section class="hero">
+  <h1 class="hero-title" translate="no">AutoLua</h1>
+  <p class="hero-lead">
+    面向 Android 的轻量级 Lua 自动化与图色脚本引擎。支持无障碍、Shizuku 与 Root 多通道执行，内置多尺度找图、定时启停闭环与 MCP 远程调试。
+  </p>
+
+  <div class="actions actions-center">
+    {% if latest_apk %}
+      <a class="btn btn-primary" href="{{ url_for('download_apk', apk_id=latest_apk.id) }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        下载 <span translate="no">v{{ latest_apk.version }}</span>（<span translate="no">{{ latest_apk.abi }}</span>）
+      </a>
+    {% else %}
+      <a class="btn btn-primary" href="{{ url_for('admin', tab='apks') if me and me.role == 'admin' else url_for('login') }}">
+        上传首个 APK
+      </a>
+    {% endif %}
+    <a class="btn" href="{{ url_for('releases') }}">历史版本与日志</a>
+    <a class="btn" href="{{ url_for('scripts') }}">浏览脚本广场</a>
+    <a class="btn" href="{{ url_for('extensions') }}">查看扩展资源</a>
+  </div>
+
+  <div class="cmd-pill">
+    <span class="cmd-pill-text" translate="no">curl -sL {{ request.url_root }}api/v1/latest-apk</span>
+    <button type="button" class="btn btn-sm" data-copy="curl -sL {{ request.url_root }}api/v1/latest-apk">复制命令</button>
+  </div>
+
+  <div class="stat-row">
+    <a class="stat-pill" href="{{ url_for('releases') }}">最新版本 <strong translate="no">{% if latest_apk %}v{{ latest_apk.version }}{% else %}待发布{% endif %}</strong></a>
+    <a class="stat-pill" href="{{ url_for('releases') }}">APK 存档 <strong data-num="{{ stats.apks }}">{{ stats.apks }}</strong></a>
+    <a class="stat-pill" href="{{ url_for('scripts') }}">已发布脚本 <strong data-num="{{ stats.scripts }}">{{ stats.scripts }}</strong></a>
+    <a class="stat-pill" href="{{ url_for('extensions') }}">扩展资源 <strong data-num="{{ stats.extensions }}">{{ stats.extensions }}</strong></a>
+    <a class="stat-pill" href="{{ url_for('guestbook') }}">留言反馈 <strong data-num="{{ stats.guestbook }}">{{ stats.guestbook }}</strong></a>
+  </div>
+</section>
+
+<section aria-labelledby="features-heading">
+  <h2 id="features-heading">核心能力</h2>
+  <div class="grid-3">
+    <article class="card card-hover">
+      <h3>原生图色与多尺度找图</h3>
+      <p class="muted" style="margin:0;">基于 Native C++ / OpenCV 的区域找图、多分辨率自适应匹配与多点找色，帧缓冲复用有效降低 GC 与内存波动。</p>
+    </article>
+
+    <article class="card card-hover">
+      <h3>多通道拟人化触控</h3>
+      <p class="muted" style="margin:0;">支持无障碍服务、Shizuku 与常驻 Root Shell 通道；内置贝塞尔滑动、随机偏移点击与中文/Emoji 文本输入。</p>
+    </article>
+
+    <article class="card card-hover">
+      <h3>定时启停与安全护栏</h3>
+      <p class="muted" style="margin:0;">支持 5 段 Cron 定时启动、定时停止、最长运行时长保护与重启自恢复；配备电量温度保护与音量下键急停。</p>
+    </article>
+
+    <article class="card card-hover">
+      <h3>持久化日志与 MCP 调试</h3>
+      <p class="muted" style="margin:0;">运行日志与调度事件自动落盘并滚动裁剪；内置 Workbench MCP 接口，支持读取资源、查日志与 REPL 实时调试。</p>
+    </article>
+
+    <article class="card card-hover">
+      <h3>脚本广场与扩展直拉</h3>
+      <p class="muted" style="margin:0;">注册账号即可发布、更新或删除自己的 `.zip` 脚本；扩展资源提供固定下载路径与 SHA-256 校验供客户端直接拉取。</p>
+    </article>
+
+    <article class="card card-hover">
+      <h3>自托管后台与 API 闭环</h3>
+      <p class="muted" style="margin:0;">单容器 Docker 部署与 SQLite 存储；既支持浏览器后台一键更新版本，也支持通过 API 令牌完成自动化上传与清理。</p>
+    </article>
+  </div>
+</section>
+
+<section aria-labelledby="quickstart-heading">
+  <h2 id="quickstart-heading">使用说明与客户端接口</h2>
+  <div class="grid-2">
+    <div class="card">
+      <h3>快速上手</h3>
+      <ol style="margin:10px 0 0; padding-left:20px; color:var(--muted); font-size:13.5px; line-height:1.85;">
+        <li>在 <a href="{{ url_for('releases') }}" style="text-decoration:underline; color:var(--fg);">版本中心</a> 下载对应架构（arm64-v8a / x86_64 等）的 Release APK，按需开启无障碍或 Shizuku 权限。</li>
+        <li>在 <a href="{{ url_for('scripts') }}" style="text-decoration:underline; color:var(--fg);">脚本广场</a> 获取或发布 `.zip` 脚本包，随时可更新版本或删除。</li>
+        <li>软件内部直接请求 <a href="{{ url_for('extensions') }}" style="text-decoration:underline; color:var(--fg);">扩展资源</a> 接口即可拉取词库、模型或依赖文件。</li>
+        <li>欢迎在 <a href="{{ url_for('guestbook') }}" style="text-decoration:underline; color:var(--fg);">留言板</a> 匿名反馈问题或提交功能建议。</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h3>客户端拉取 API</h3>
+      <p class="muted" style="margin:4px 0 0;">以下公开接口均返回标准 JSON，无需登录即可在客户端集成：</p>
+      <div class="code-card">
+        <div class="code-card-head">
+          <span translate="no">HTTP · JSON</span>
+          <button type="button" class="btn btn-sm" data-copy="GET {{ request.url_root }}api/v1/latest-apk&#10;GET {{ request.url_root }}api/v1/apks&#10;GET {{ request.url_root }}api/v1/scripts&#10;GET {{ request.url_root }}api/v1/extensions">复制接口</button>
+        </div>
+        <pre translate="no">GET {{ request.url_root }}api/v1/latest-apk
+GET {{ request.url_root }}api/v1/apks
+GET {{ request.url_root }}api/v1/scripts
+GET {{ request.url_root }}api/v1/scripts/&lt;id&gt;/inspect
+GET {{ request.url_root }}api/v1/extensions
+GET {{ request.url_root }}api/v1/extensions/&lt;slug&gt;
+GET {{ request.url_root }}api/v1/extensions/&lt;slug&gt;/download
+GET {{ request.url_root }}api/v1/search?q=&lt;keyword&gt;</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+{% if latest_apk %}
+<section aria-labelledby="latest-apk-heading" style="margin-top:28px;">
+  <div class="card">
+    <div class="row" style="align-items:center;">
+      <div class="grow">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <h3 id="latest-apk-heading" style="margin:0;">当前最新版本 · <span translate="no">v{{ latest_apk.version }}</span></h3>
+          <span class="badge badge-accent" translate="no">{{ latest_apk.abi }}</span>
+          <span class="badge tabular">{{ latest_apk.size_bytes | fmt_size }}</span>
+        </div>
+        {% if latest_apk.changelog %}
+          <p class="muted" style="margin:8px 0 0; white-space:pre-wrap;">{{ latest_apk.changelog }}</p>
+        {% endif %}
+        <div class="meta">
+          <span>发布时间：<time data-ts="{{ latest_apk.created_at }}">{{ latest_apk.created_at | fmt_time }}</time></span>
+          <span>下载次数：<span data-num="{{ latest_apk.downloads }}">{{ latest_apk.downloads }}</span></span>
+        </div>
+        <div class="muted mono" style="margin-top:6px;" translate="no">SHA-256: {{ latest_apk.sha256 }}</div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn btn-sm" data-copy="{{ latest_apk.sha256 }}">复制 SHA-256</button>
+        <a class="btn btn-sm" href="{{ url_for('releases') }}">全部版本</a>
+        <a class="btn btn-primary" href="{{ url_for('download_apk', apk_id=latest_apk.id) }}">立即下载 APK</a>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+
+<section aria-labelledby="recent-scripts-heading" style="margin-top:32px;">
+  <div class="row" style="align-items:center; margin-bottom:14px;">
+    <h2 id="recent-scripts-heading" style="margin:0;">最新社区脚本</h2>
+    <a class="btn btn-sm" href="{{ url_for('scripts') }}">浏览全部脚本</a>
+  </div>
+  {% if recent_scripts %}
+  <div class="grid-3">
+    {% for s in recent_scripts %}
+    <article class="card card-hover" style="display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <h3 style="margin:0; font-size:15px; overflow-wrap:anywhere;">{{ s.name }}</h3>
+        <span class="badge badge-accent" translate="no">v{{ s.version }}</span>
+        <span class="badge">{{ s.category }}</span>
+      </div>
+      <p class="muted" style="margin:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:2.9em;">
+        {{ s.description or '标准 AutoLua .zip 脚本包，支持在线预览包内结构与源码。' }}
+      </p>
+      <div class="meta" style="margin-top:auto; padding-top:4px;">
+        <span translate="no">{{ s.author_name }}</span>
+        <span>{{ s.size_bytes | fmt_size }}</span>
+        <span>下载 <span data-num="{{ s.downloads }}">{{ s.downloads }}</span></span>
+      </div>
+      <div class="actions" style="padding-top:8px; border-top:1px solid var(--border);">
+        <a class="btn btn-sm grow" href="{{ url_for('scripts', inspect=s.id) }}">预览内容</a>
+        <a class="btn btn-sm btn-primary" href="{{ url_for('download_script', script_id=s.id) }}">下载</a>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <p>脚本广场还没有公开的 <code>.zip</code> 脚本包，欢迎登录后发布首个社区脚本。</p>
+    <a class="btn btn-sm btn-primary" href="{{ url_for('scripts') }}">前往脚本广场</a>
+  </div>
+  {% endif %}
+</section>
+
+{% endblock %}

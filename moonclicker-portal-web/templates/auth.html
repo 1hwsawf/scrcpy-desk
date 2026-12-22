@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == 'register' %}创建账号{% else %}账号登录{% endif %} — AutoLua{% endblock %}
+{% block content %}
+
+<div class="card" style="max-width:420px; margin:28px auto;">
+  <h1 style="font-size:24px;">{% if mode == 'register' %}创建账号{% else %}账号登录{% endif %}</h1>
+  <p class="muted" style="margin-top:0;">
+    {% if mode == 'register' %}
+      注册后即可在脚本广场发布与管理自己的脚本；系统首个注册账号将自动设为管理员。
+    {% else %}
+      登录以管理已发布的脚本、修改密码或进入管理后台。
+    {% endif %}
+  </p>
+
+  <form method="post" action="{{ url_for('register' if mode == 'register' else 'login', next=request.args.get('next')) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="field">
+      <label for="authUser">用户名</label>
+      <input type="text" id="authUser" name="username" value="{{ username or '' }}" required minlength="3" maxlength="24"
+             spellcheck="false" autocomplete="username" placeholder="3~24 位字母、数字、下划线或中文…">
+    </div>
+
+    <div class="field">
+      <label for="authPass">密码</label>
+      <input type="password" id="authPass" name="password" required minlength="6"
+             autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}" placeholder="至少 6 位字符…">
+    </div>
+
+    {% if mode == 'register' %}
+    <div class="field">
+      <label for="authPassConfirm">确认密码</label>
+      <input type="password" id="authPassConfirm" name="confirm_password" required minlength="6"
+             autocomplete="new-password" placeholder="再次输入密码…">
+    </div>
+    {% endif %}
+
+    <div style="margin-top:18px;">
+      <button class="btn btn-primary" type="submit" style="width:100%;" data-loading="{% if mode == 'register' %}注册中…{% else %}登录中…{% endif %}">
+        {% if mode == 'register' %}创建账号{% else %}登录{% endif %}
+      </button>
+    </div>
+  </form>
+
+  <p class="muted" style="text-align:center; margin:16px 0 0;">
+    {% if mode == 'register' %}
+      已有账号？<a href="{{ url_for('login') }}" style="text-decoration:underline; color:var(--fg);">前往登录</a>
+    {% else %}
+      还没有账号？<a href="{{ url_for('register') }}" style="text-decoration:underline; color:var(--fg);">创建新账号</a>
+    {% endif %}
+  </p>
+</div>
+
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} {{ title }} — AutoLua{% endblock %}
+{% block content %}
+
+<div class="card" style="max-width:480px; margin:48px auto; text-align:center;">
+  <div class="badge tabular" style="margin-bottom:12px;">HTTP {{ code }}</div>
+  <h1 style="font-size:26px;">{{ title }}</h1>
+  <p class="muted" style="margin:0 0 22px;">{{ detail }}</p>
+  <div class="actions actions-center">
+    <a class="btn btn-primary" href="{{ url_for('index') }}">返回首页</a>
+    <a class="btn" href="javascript:history.back()">返回上一页</a>
+  </div>
+</div>
+
+{% endblock %}

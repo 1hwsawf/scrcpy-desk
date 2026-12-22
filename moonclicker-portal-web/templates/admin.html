@@ -1,0 +1,396 @@
+{% extends "base.html" %}
+{% block title %}管理后台 — AutoLua{% endblock %}
+{% block content %}
+
+<h1>管理后台</h1>
+<p class="muted" style="margin-top:0;">集中管理 APK 版本发布与回滚、客户端扩展文件、脚本审核、留言板、API 上传令牌与注册用户。</p>
+
+<nav class="tabs" aria-label="后台功能切换">
+  <a class="tab" href="{{ url_for('admin', tab='apks') }}" {% if active_tab == 'apks' %}aria-current="page"{% endif %}>APK 版本 <span class="badge tabular">{{ apks | length }}</span></a>
+  <a class="tab" href="{{ url_for('admin', tab='extensions') }}" {% if active_tab == 'extensions' %}aria-current="page"{% endif %}>扩展资源 <span class="badge tabular">{{ extensions | length }}</span></a>
+  <a class="tab" href="{{ url_for('admin', tab='scripts') }}" {% if active_tab == 'scripts' %}aria-current="page"{% endif %}>脚本管理 <span class="badge tabular">{{ scripts | length }}</span></a>
+  <a class="tab" href="{{ url_for('admin', tab='guestbook') }}" {% if active_tab == 'guestbook' %}aria-current="page"{% endif %}>留言审核 <span class="badge tabular">{{ messages | length }}</span></a>
+  <a class="tab" href="{{ url_for('admin', tab='tokens') }}" {% if active_tab == 'tokens' %}aria-current="page"{% endif %}>API 令牌 <span class="badge tabular">{{ tokens | length }}</span></a>
+  <a class="tab" href="{{ url_for('admin', tab='users') }}" {% if active_tab == 'users' %}aria-current="page"{% endif %}>用户管理 <span class="badge tabular">{{ users | length }}</span></a>
+</nav>
+
+{% if active_tab == 'apks' %}
+<section class="card" aria-labelledby="upload-apk-h">
+  <h2 id="upload-apk-h" style="margin-top:0; font-size:17px;">上传新版本 APK</h2>
+  <form method="post" action="{{ url_for('admin_upload_apk') }}" enctype="multipart/form-data" data-warn-unsaved>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid-3">
+      <div class="field" style="margin-top:0;">
+        <label for="apkVer">版本号</label>
+        <input type="text" id="apkVer" name="version" required maxlength="32" spellcheck="false" autocomplete="off" placeholder="例如：1.1.38…">
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="apkAbi">架构 ABI</label>
+        <select id="apkAbi" name="abi">
+          <option value="arm64-v8a">arm64-v8a（推荐）</option>
+          <option value="universal">universal</option>
+          <option value="x86_64">x86_64（模拟器 / WSA）</option>
+          <option value="x86">x86（32 位模拟器）</option>
+          <option value="armeabi-v7a">armeabi-v7a</option>
+        </select>
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="apkType">构建类型</label>
+        <select id="apkType" name="build_type">
+          <option value="release">release</option>
+          <option value="debug">debug</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label for="apkLog">更新日志（可选）</label>
+      <textarea id="apkLog" name="changelog" maxlength="1000" placeholder="记录本次修复与新增特性…"></textarea>
+    </div>
+    <div class="field">
+      <label for="apkFile">选择 APK 文件（支持 .apk / .zip，最大 {{ max_upload_mb }}&nbsp;MB）</label>
+      <input type="file" id="apkFile" name="file" accept=".apk,.zip" required>
+    </div>
+    <div style="margin-top:14px;">
+      <button class="btn btn-primary" type="submit" data-loading="上传中…">上传并设为最新</button>
+    </div>
+  </form>
+</section>
+
+<section class="card" style="margin-top:18px;" aria-labelledby="apk-list-h">
+  <div class="row" style="align-items:center; margin-bottom:12px;">
+    <h2 id="apk-list-h" style="margin:0; font-size:17px;">已上传 APK 列表</h2>
+    <a class="btn btn-sm" href="{{ url_for('releases') }}">查看前台版本中心</a>
+  </div>
+  {% if apks %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>版本</th><th>架构</th><th>大小</th><th>下载</th><th>发布时间</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for a in apks %}
+        <tr>
+          <td>
+            <strong translate="no">v{{ a.version }}</strong>
+            {% if a.is_latest %}<span class="badge badge-accent" style="margin-left:6px;">最新</span>{% endif %}
+          </td>
+          <td translate="no">{{ a.abi }}</td>
+          <td>{{ a.size_bytes | fmt_size }}</td>
+          <td data-num="{{ a.downloads }}">{{ a.downloads }}</td>
+          <td><time data-ts="{{ a.created_at }}">{{ a.created_at | fmt_time }}</time></td>
+          <td>
+            <div class="actions">
+              <a class="btn btn-sm" href="{{ url_for('download_apk', apk_id=a.id) }}">下载</a>
+              {% if not a.is_latest %}
+              <form method="post" action="{{ url_for('admin_set_latest_apk', apk_id=a.id) }}" style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm" type="submit">设为最新</button>
+              </form>
+              {% endif %}
+              <form method="post" action="{{ url_for('admin_delete_apk', apk_id=a.id) }}"
+                    data-confirm-title="删除 APK v{{ a.version }}？"
+                    data-confirm-body="将从服务器磁盘永久移除该安装包；若为最新版会自动回退至上一版本。"
+                    data-confirm-ok="确认删除 APK"
+                    style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state"><p>尚未上传任何 APK 安装包。</p></div>
+  {% endif %}
+</section>
+
+{% elif active_tab == 'extensions' %}
+<section class="card" aria-labelledby="upload-ext-h">
+  <h2 id="upload-ext-h" style="margin-top:0; font-size:17px;">上传或覆盖更新扩展资源</h2>
+  <form method="post" action="{{ url_for('admin_upload_extension') }}" enctype="multipart/form-data" data-warn-unsaved>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid-3">
+      <div class="field" style="margin-top:0;">
+        <label for="extSlug">唯一标识 slug（同 slug 自动覆盖更新）</label>
+        <input type="text" id="extSlug" name="slug" required maxlength="64" spellcheck="false" autocomplete="off" placeholder="例如：ocr-zh-model…">
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="extName">显示名称</label>
+        <input type="text" id="extName" name="name" maxlength="60" autocomplete="off" placeholder="例如：中文 OCR 模型包…">
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="extVer">版本号</label>
+        <input type="text" id="extVer" name="version" value="1.0.0" maxlength="24" spellcheck="false" autocomplete="off">
+      </div>
+    </div>
+    <div class="field">
+      <label for="extDesc">用途说明</label>
+      <textarea id="extDesc" name="description" maxlength="500" placeholder="说明客户端拉取路径或解压目录…"></textarea>
+    </div>
+    <div class="field">
+      <label for="extFile">选择扩展文件（任意格式，最大 {{ max_upload_mb }}&nbsp;MB）</label>
+      <input type="file" id="extFile" name="file" required>
+    </div>
+    <div style="margin-top:14px;">
+      <button class="btn btn-primary" type="submit" data-loading="上传中…">上传扩展资源</button>
+    </div>
+  </form>
+</section>
+
+<section class="card" style="margin-top:18px;" aria-labelledby="ext-list-h">
+  <div class="row" style="align-items:center; margin-bottom:12px;">
+    <h2 id="ext-list-h" style="margin:0; font-size:17px;">已上传扩展列表</h2>
+    <a class="btn btn-sm" href="{{ url_for('extensions') }}">查看前台扩展资源</a>
+  </div>
+  {% if extensions %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>slug</th><th>名称</th><th>版本</th><th>大小</th><th>拉取</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for e in extensions %}
+        <tr>
+          <td class="mono" translate="no">{{ e.slug }}</td>
+          <td><strong>{{ e.name }}</strong></td>
+          <td translate="no">v{{ e.version }}</td>
+          <td>{{ e.size_bytes | fmt_size }}</td>
+          <td data-num="{{ e.downloads }}">{{ e.downloads }}</td>
+          <td>
+            <div class="actions">
+              <button type="button" class="btn btn-sm" data-copy="{{ url_for('download_extension', slug=e.slug, _external=true) }}">复制链接</button>
+              <a class="btn btn-sm" href="{{ url_for('download_extension', slug=e.slug) }}">下载</a>
+              <form method="post" action="{{ url_for('admin_delete_extension', ext_id=e.id) }}"
+                    data-confirm-title="删除扩展「{{ e.name }}」？"
+                    data-confirm-body="删除后客户端将无法继续拉取 {{ e.slug }}。"
+                    data-confirm-ok="确认删除扩展"
+                    style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state"><p>尚未上传任何扩展文件。</p></div>
+  {% endif %}
+</section>
+
+{% elif active_tab == 'scripts' %}
+<section class="card" aria-labelledby="admin-scripts-h">
+  <h2 id="admin-scripts-h" style="margin-top:0; font-size:17px;">全部脚本管理</h2>
+  {% if scripts %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>名称</th><th>版本</th><th>分类</th><th>作者</th><th>大小</th><th>下载</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for s in scripts %}
+        <tr>
+          <td><strong>{{ s.name }}</strong></td>
+          <td translate="no">v{{ s.version }}</td>
+          <td>{{ s.category }}</td>
+          <td translate="no">{{ s.author_name }}</td>
+          <td>{{ s.size_bytes | fmt_size }}</td>
+          <td data-num="{{ s.downloads }}">{{ s.downloads }}</td>
+          <td>
+            <div class="actions">
+              <a class="btn btn-sm" href="{{ url_for('scripts', inspect=s.id) }}">预览</a>
+              <a class="btn btn-sm" href="{{ url_for('download_script', script_id=s.id) }}">下载</a>
+              <form method="post" action="{{ url_for('delete_script', script_id=s.id) }}"
+                    data-confirm-title="删除脚本「{{ s.name }}」？"
+                    data-confirm-body="删除后无法恢复。"
+                    data-confirm-ok="确认删除"
+                    style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state"><p>暂无已发布的脚本。</p></div>
+  {% endif %}
+</section>
+
+{% elif active_tab == 'guestbook' %}
+<section class="card" aria-labelledby="admin-gb-h">
+  <h2 id="admin-gb-h" style="margin-top:0; font-size:17px;">最近留言审核</h2>
+  {% if messages %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>昵称</th><th>联系方式</th><th>内容</th><th>时间</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for m in messages %}
+        <tr>
+          <td><strong>{{ m.nickname }}</strong></td>
+          <td class="muted">{{ m.contact or '—' }}</td>
+          <td style="max-width:420px; overflow-wrap:anywhere;">{{ m.message }}</td>
+          <td><time data-ts="{{ m.created_at }}">{{ m.created_at | fmt_time }}</time></td>
+          <td>
+            <form method="post" action="{{ url_for('delete_message', msg_id=m.id) }}"
+                  data-confirm-title="删除该条留言？"
+                  data-confirm-body="删除后无法恢复。"
+                  data-confirm-ok="确认删除"
+                  style="margin:0;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn btn-sm btn-danger" type="submit">删除</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state"><p>留言板暂无内容。</p></div>
+  {% endif %}
+</section>
+
+{% elif active_tab == 'tokens' %}
+{% if new_token_once %}
+<section class="card" style="margin-bottom:18px; border-color:var(--ok-border); background:var(--ok-bg);" aria-live="polite">
+  <div class="row" style="align-items:center;">
+    <div class="grow">
+      <h2 style="margin:0 0 6px; font-size:16px; color:var(--ok-fg);">新令牌已生成（仅展示这一次，请立即复制保存）</h2>
+      <p class="muted" style="margin:0 0 10px;">备注：<strong>{{ new_token_once.label }}</strong> · 数据库仅保存哈希值，刷新后无法再次查看明文。</p>
+      <div class="code-card" style="margin-top:0;">
+        <div class="code-card-head">
+          <span translate="no">Bearer Token</span>
+          <button type="button" class="btn btn-sm btn-primary" data-copy="{{ new_token_once.raw }}">复制完整令牌</button>
+        </div>
+        <pre translate="no">{{ new_token_once.raw }}</pre>
+      </div>
+      {% set ready_curl = 'curl -X POST ' ~ request.url_root ~ 'api/v1/admin/upload -H "Authorization: Bearer ' ~ new_token_once.raw ~ '" -F "kind=apk" -F "version=1.1.38" -F "abi=arm64-v8a" -F "file=@AutoLua.apk"' %}
+      <div class="code-card">
+        <div class="code-card-head">
+          <span translate="no">可直接执行的上传命令</span>
+          <button type="button" class="btn btn-sm" data-copy="{{ ready_curl }}">复制命令</button>
+        </div>
+        <pre translate="no">{{ ready_curl }}</pre>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<section class="card" aria-labelledby="token-h">
+  <h2 id="token-h" style="margin-top:0; font-size:17px;">API 上传令牌（支持自动化上传与删除）</h2>
+  <form method="post" action="{{ url_for('admin_create_token') }}" class="actions" style="margin-bottom:16px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="tokenLabel" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">令牌备注</label>
+    <input type="text" id="tokenLabel" name="label" maxlength="40" autocomplete="off" placeholder="令牌备注（如 CI / 本地电脑）…" style="max-width:260px;">
+    <button class="btn btn-primary" type="submit" data-loading="生成中…">生成新令牌</button>
+  </form>
+
+  {% if tokens %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>备注</th><th>前缀（仅用于识别）</th><th>创建时间</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for t in tokens %}
+        <tr>
+          <td><strong>{{ t.label }}</strong></td>
+          <td class="mono" translate="no">{{ t.token_prefix }}</td>
+          <td><time data-ts="{{ t.created_at }}">{{ t.created_at | fmt_time }}</time></td>
+          <td>
+            <form method="post" action="{{ url_for('admin_delete_token', token_id=t.id) }}"
+                  data-confirm-title="吊销令牌「{{ t.label }}」？"
+                  data-confirm-body="吊销后使用该令牌的脚本或 CI 将立即失去上传权限。"
+                  data-confirm-ok="确认吊销"
+                  style="margin:0;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn btn-sm btn-danger" type="submit">吊销</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state"><p>尚未创建 API 令牌。</p></div>
+  {% endif %}
+
+  <div class="code-card" style="margin-top:18px;">
+    <div class="code-card-head">
+      <span translate="no">API 上传与删除示例</span>
+    </div>
+    <pre translate="no"># 上传 APK（自动设为最新版）
+curl -X POST {{ request.url_root }}api/v1/admin/upload \
+  -H "Authorization: Bearer &lt;完整令牌&gt;" \
+  -F "kind=apk" -F "version=1.1.38" -F "abi=arm64-v8a" -F "file=@AutoLua.apk"
+
+# 上传或覆盖更新扩展资源
+curl -X POST {{ request.url_root }}api/v1/admin/upload \
+  -H "Authorization: Bearer &lt;完整令牌&gt;" \
+  -F "kind=extension" -F "slug=ocr-zh" -F "version=1.0.0" -F "file=@ocr.zip"
+
+# 删除指定 APK / 扩展 / 脚本
+curl -X DELETE {{ request.url_root }}api/v1/admin/apks/1 -H "Authorization: Bearer &lt;完整令牌&gt;"
+curl -X DELETE {{ request.url_root }}api/v1/admin/extensions/ocr-zh -H "Authorization: Bearer &lt;完整令牌&gt;"</pre>
+  </div>
+</section>
+
+{% elif active_tab == 'users' %}
+<section class="card" aria-labelledby="users-h">
+  <h2 id="users-h" style="margin-top:0; font-size:17px;">注册用户管理</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>用户名</th><th>角色</th><th>注册时间</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+        <tr>
+          <td>
+            <strong translate="no">{{ u.username }}</strong>
+            {% if u.id == me.id %}<span class="badge" style="margin-left:6px;">当前登录</span>{% endif %}
+          </td>
+          <td><span class="badge {% if u.role == 'admin' %}badge-accent{% endif %}">{{ '管理员' if u.role == 'admin' else '普通用户' }}</span></td>
+          <td><time data-ts="{{ u.created_at }}">{{ u.created_at | fmt_time }}</time></td>
+          <td>
+            {% if u.id != me.id %}
+            <div class="actions">
+              <form method="post" action="{{ url_for('admin_toggle_user_role', user_id=u.id) }}" style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm" type="submit">{{ '降为普通用户' if u.role == 'admin' else '设为管理员' }}</button>
+              </form>
+              <form method="post" action="{{ url_for('admin_delete_user', user_id=u.id) }}"
+                    data-confirm-title="删除用户「{{ u.username }}」？"
+                    data-confirm-body="该用户将无法再登录，其已发布的脚本会保留但解除作者关联。"
+                    data-confirm-ok="确认删除用户"
+                    style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+            {% else %}
+            <a class="btn btn-sm btn-ghost" href="{{ url_for('account') }}">前往账号设置</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{% endblock %}

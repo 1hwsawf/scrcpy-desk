@@ -1,0 +1,19 @@
+{
+  "name": "autolua-portal",
+  "version": "2.4.0",
+  "private": true,
+  "description": "AutoLua / MoonClicker 自托管分发与脚本平台",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": "20.x"
+  },
+  "dependencies": {
+    "express": "4.21.2",
+    "multer": "2.0.2",
+    "nunjucks": "3.2.4",
+    "yauzl": "3.2.0"
+  }
+}

@@ -1,0 +1,428 @@
+{% extends "base.html" %}
+{% block title %}扩展资源 — AutoLua{% endblock %}
+{% block content %}
+
+<style>
+  .ext-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .ext-head h1 { margin: 0 0 6px; }
+  .ext-stats {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .ext-toolbar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-bottom: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .ext-search-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 0;
+  }
+  .ext-search-form input[type="search"] {
+    max-width: 280px;
+    min-width: 160px;
+    flex: 1;
+  }
+  .ext-search-form select {
+    width: auto;
+    min-width: 132px;
+  }
+
+  .ext-details {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .ext-details summary {
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--muted);
+    user-select: none;
+  }
+  .ext-details summary:hover { color: var(--fg); }
+
+  /* Skeleton Loading State */
+  @keyframes extShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  @keyframes extSpin {
+    to { transform: rotate(360deg); }
+  }
+  .ext-skeleton {
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .ext-skeleton.is-visible { display: flex; }
+  .ext-sk-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ext-sk-line {
+    height: 14px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
+    background-size: 200% 100%;
+    animation: extShimmer 1.3s ease-in-out infinite;
+  }
+  .ext-sk-line.w-35 { width: 35%; height: 18px; }
+  .ext-sk-line.w-70 { width: 70%; }
+  .ext-sk-line.w-50 { width: 50%; }
+
+  .ext-error {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    border-radius: 10px;
+    border: 1px solid var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 13.5px;
+    margin-bottom: 16px;
+  }
+  .ext-error.is-visible { display: flex; }
+
+  .ext-spinner {
+    display: inline-block;
+    width: 13px;
+    height: 13px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: extSpin 0.7s linear infinite;
+  }
+</style>
+
+<div class="ext-head">
+  <div class="grow">
+    <h1>扩展资源</h1>
+    <p class="muted" style="margin:0;">供 <span translate="no">AutoLua</span> 客户端直接拉取的模型、词库与依赖包，固定 <code>slug</code> 支持无缝覆盖更新与 SHA-256 增量校验。</p>
+  </div>
+  <div class="ext-stats">
+    <span class="stat-pill">扩展总数 <strong class="tabular" id="extStatCount" data-num="{{ total_count }}">{{ total_count }}</strong></span>
+    <span class="stat-pill">累计拉取 <strong class="tabular" id="extStatDl" data-num="{{ total_downloads }}">{{ total_downloads }}</strong></span>
+    <button type="button" class="btn btn-sm" id="refreshExtBtn" aria-label="刷新扩展列表">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+      <span>刷新</span>
+    </button>
+    {% if me and me.role == 'admin' %}
+      <a class="btn btn-sm btn-primary" href="{{ url_for('admin', tab='extensions') }}">上传扩展</a>
+    {% endif %}
+  </div>
+</div>
+
+<section class="ext-toolbar" aria-label="扩展搜索与排序">
+  <form method="get" action="{{ url_for('extensions') }}" class="ext-search-form" role="search">
+    <label for="extSearch" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">搜索扩展资源</label>
+    <input type="search" id="extSearch" name="q" value="{{ q }}" placeholder="搜索名称、slug 或用途…" autocomplete="off" spellcheck="false">
+
+    <label for="extSort" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">排序方式</label>
+    <select id="extSort" name="sort" onchange="this.form.submit()">
+      <option value="newest" {% if active_sort == 'newest' %}selected{% endif %}>按更新时间</option>
+      <option value="downloads" {% if active_sort == 'downloads' %}selected{% endif %}>按拉取次数</option>
+      <option value="size" {% if active_sort == 'size' %}selected{% endif %}>按文件大小</option>
+    </select>
+
+    <button class="btn" type="submit">筛选</button>
+    {% if q or active_sort != 'newest' %}
+      <a class="btn btn-ghost" href="{{ url_for('extensions') }}">重置</a>
+    {% endif %}
+  </form>
+  <a class="btn btn-sm btn-ghost" href="{{ url_for('api_extensions', q=q or null, sort=active_sort if active_sort != 'newest' else null) }}" target="_blank" rel="noopener">JSON 接口</a>
+</section>
+
+<!-- 错误态（异步刷新失败） -->
+<div class="ext-error" id="extError" role="alert">
+  <span id="extErrorText">刷新扩展列表失败，请检查网络连接后重试。</span>
+  <button type="button" class="btn btn-sm btn-danger" id="retryExtBtn">重试</button>
+</div>
+
+<!-- 加载态（Skeleton 骨架屏） -->
+<div class="ext-skeleton" id="extSkeleton" aria-hidden="true">
+  <div class="ext-sk-card">
+    <div class="ext-sk-line w-35"></div>
+    <div class="ext-sk-line w-70"></div>
+    <div class="ext-sk-line w-50"></div>
+  </div>
+  <div class="ext-sk-card">
+    <div class="ext-sk-line w-35"></div>
+    <div class="ext-sk-line w-70"></div>
+    <div class="ext-sk-line w-50"></div>
+  </div>
+</div>
+
+<!-- 扩展资源列表 -->
+<section id="extContainer" aria-label="扩展资源列表" aria-busy="false">
+  {% if extensions %}
+  <div class="list" id="extList">
+    {% for e in extensions %}
+    {% set ext_url = url_for('download_extension', slug=e.slug, _external=true) %}
+    {% set meta_url = url_for('api_extension_detail', slug=e.slug, _external=true) %}
+    {% set curl_cmd = 'curl -fSL "' ~ ext_url ~ '" -o "' ~ e.filename ~ '" && echo "' ~ e.sha256 ~ '  ' ~ e.filename ~ '" | sha256sum -c -' %}
+    {% set lua_snippet = '-- 先校验元数据，版本或哈希变化时再下载\nlocal meta_url = "' ~ meta_url ~ '"\nlocal dl_url   = "' ~ ext_url ~ '"\n-- 目标 SHA-256: ' ~ e.sha256 %}
+    <article class="card card-hover">
+      <div class="row">
+        <div class="grow">
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <h3 style="margin:0; overflow-wrap:anywhere;">{{ e.name }}</h3>
+            <span class="badge badge-accent" translate="no">v{{ e.version }}</span>
+            <span class="badge mono" translate="no">{{ e.slug }}</span>
+            <span class="badge tabular">{{ e.size_bytes | fmt_size }}</span>
+          </div>
+          {% if e.description %}
+            <p class="muted" style="margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere;">{{ e.description }}</p>
+          {% endif %}
+          <div class="meta">
+            <span>文件名：<span class="mono" translate="no">{{ e.filename }}</span></span>
+            <span>拉取：<span data-num="{{ e.downloads }}">{{ e.downloads }}</span></span>
+            <span>更新：<time data-ts="{{ e.updated_at }}">{{ e.updated_at | fmt_time }}</time></span>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button type="button" class="btn btn-sm" data-copy="{{ ext_url }}">复制拉取链接</button>
+          <a class="btn btn-primary btn-sm" href="{{ url_for('download_extension', slug=e.slug) }}">下载文件</a>
+        </div>
+      </div>
+
+      <details class="ext-details">
+        <summary>客户端集成与 SHA-256 校验</summary>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span translate="no">元数据校验 API（GET JSON）</span>
+            <button type="button" class="btn btn-sm" data-copy="{{ meta_url }}">复制接口</button>
+          </div>
+          <pre translate="no">{{ meta_url }}</pre>
+        </div>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span translate="no">SHA-256</span>
+            <button type="button" class="btn btn-sm" data-copy="{{ e.sha256 }}">复制哈希</button>
+          </div>
+          <pre translate="no">{{ e.sha256 }}</pre>
+        </div>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span translate="no">curl 下载并校验</span>
+            <button type="button" class="btn btn-sm" data-copy="{{ curl_cmd }}">复制命令</button>
+          </div>
+          <pre translate="no">{{ curl_cmd }}</pre>
+        </div>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span translate="no">AutoLua / Lua 集成参考</span>
+            <button type="button" class="btn btn-sm" data-copy="{{ lua_snippet }}">复制代码</button>
+          </div>
+          <pre translate="no">{{ lua_snippet }}</pre>
+        </div>
+      </details>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <p>{% if q %}没有找到与「{{ q }}」匹配的扩展资源。{% else %}暂无扩展资源，管理员上传后将自动展示在此处。{% endif %}</p>
+    <div class="actions actions-center">
+      {% if q or active_sort != 'newest' %}
+        <a class="btn btn-sm" href="{{ url_for('extensions') }}">重置筛选条件</a>
+      {% elif me and me.role == 'admin' %}
+        <a class="btn btn-sm btn-primary" href="{{ url_for('admin', tab='extensions') }}">前往后台上传扩展</a>
+      {% else %}
+        <a class="btn btn-sm" href="{{ url_for('index') }}">返回首页</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+<script>
+  (function () {
+    var refreshBtn = document.getElementById('refreshExtBtn');
+    var retryBtn = document.getElementById('retryExtBtn');
+    var skeleton = document.getElementById('extSkeleton');
+    var container = document.getElementById('extContainer');
+    var errorBox = document.getElementById('extError');
+    var errorText = document.getElementById('extErrorText');
+    var statCount = document.getElementById('extStatCount');
+    var statDl = document.getElementById('extStatDl');
+    if (!refreshBtn || !container) return;
+
+    var reqSeq = 0;
+
+    function esc(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function fmtSize(bytes) {
+      var n = Number(bytes) || 0;
+      if (n < 1024) return n + '\u00a0B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + '\u00a0KB';
+      return (n / (1024 * 1024)).toFixed(2) + '\u00a0MB';
+    }
+
+    function fmtTime(ts) {
+      try {
+        var dtf = new Intl.DateTimeFormat(navigator.language || 'zh-CN', {
+          year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+        });
+        return dtf.format(new Date(Number(ts) * 1000));
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function fmtNum(n) {
+      try {
+        return new Intl.NumberFormat(navigator.language || 'zh-CN').format(Number(n) || 0);
+      } catch (e) {
+        return String(n || 0);
+      }
+    }
+
+    function renderList(items) {
+      if (!items || !items.length) {
+        var hasFilter = !!(new URLSearchParams(window.location.search).get('q'));
+        container.innerHTML =
+          '<div class="empty-state">' +
+            '<p>' + (hasFilter ? '没有找到符合当前搜索条件的扩展资源。' : '暂无扩展资源，管理员上传后将自动展示在此处。') + '</p>' +
+            (hasFilter ? '<div class="actions actions-center"><a class="btn btn-sm" href="{{ url_for("extensions") }}">重置筛选条件</a></div>' : '') +
+          '</div>';
+        return;
+      }
+
+      var html = '<div class="list" id="extList">';
+      items.forEach(function (e) {
+        var curlCmd = 'curl -fSL "' + e.downloadUrl + '" -o "' + e.filename + '" && echo "' + e.sha256 + '  ' + e.filename + '" | sha256sum -c -';
+        var luaSnippet = '-- 先校验元数据，版本或哈希变化时再下载\nlocal meta_url = "' + e.metaUrl + '"\nlocal dl_url   = "' + e.downloadUrl + '"\n-- 目标 SHA-256: ' + e.sha256;
+        html +=
+          '<article class="card card-hover">' +
+            '<div class="row">' +
+              '<div class="grow">' +
+                '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+                  '<h3 style="margin:0; overflow-wrap:anywhere;">' + esc(e.name) + '</h3>' +
+                  '<span class="badge badge-accent" translate="no">v' + esc(e.version) + '</span>' +
+                  '<span class="badge mono" translate="no">' + esc(e.slug) + '</span>' +
+                  '<span class="badge tabular">' + esc(fmtSize(e.sizeBytes)) + '</span>' +
+                '</div>' +
+                (e.description ? '<p class="muted" style="margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere;">' + esc(e.description) + '</p>' : '') +
+                '<div class="meta">' +
+                  '<span>文件名：<span class="mono" translate="no">' + esc(e.filename) + '</span></span>' +
+                  '<span>拉取：' + esc(fmtNum(e.downloads)) + '</span>' +
+                  '<span>更新：<time>' + esc(fmtTime(e.updatedAt)) + '</time></span>' +
+                '</div>' +
+              '</div>' +
+              '<div class="actions">' +
+                '<button type="button" class="btn btn-sm" data-copy="' + esc(e.downloadUrl) + '">复制拉取链接</button>' +
+                '<a class="btn btn-primary btn-sm" href="' + esc(e.downloadUrl) + '">下载文件</a>' +
+              '</div>' +
+            '</div>' +
+            '<details class="ext-details">' +
+              '<summary>客户端集成与 SHA-256 校验</summary>' +
+              '<div class="code-card">' +
+                '<div class="code-card-head"><span translate="no">元数据校验 API（GET JSON）</span><button type="button" class="btn btn-sm" data-copy="' + esc(e.metaUrl) + '">复制接口</button></div>' +
+                '<pre translate="no">' + esc(e.metaUrl) + '</pre>' +
+              '</div>' +
+              '<div class="code-card">' +
+                '<div class="code-card-head"><span translate="no">SHA-256</span><button type="button" class="btn btn-sm" data-copy="' + esc(e.sha256) + '">复制哈希</button></div>' +
+                '<pre translate="no">' + esc(e.sha256) + '</pre>' +
+              '</div>' +
+              '<div class="code-card">' +
+                '<div class="code-card-head"><span translate="no">curl 下载并校验</span><button type="button" class="btn btn-sm" data-copy="' + esc(curlCmd) + '">复制命令</button></div>' +
+                '<pre translate="no">' + esc(curlCmd) + '</pre>' +
+              '</div>' +
+              '<div class="code-card">' +
+                '<div class="code-card-head"><span translate="no">AutoLua / Lua 集成参考</span><button type="button" class="btn btn-sm" data-copy="' + esc(luaSnippet) + '">复制代码</button></div>' +
+                '<pre translate="no">' + esc(luaSnippet) + '</pre>' +
+              '</div>' +
+            '</details>' +
+          '</article>';
+      });
+      html += '</div>';
+      container.innerHTML = html;
+      if (window.bindAutoLuaCopyButtons) window.bindAutoLuaCopyButtons(container);
+    }
+
+    function setLoading(on) {
+      container.setAttribute('aria-busy', on ? 'true' : 'false');
+      if (on) {
+        errorBox.classList.remove('is-visible');
+        skeleton.classList.add('is-visible');
+        container.style.display = 'none';
+        refreshBtn.disabled = true;
+        refreshBtn.innerHTML = '<span class="ext-spinner" aria-hidden="true"></span><span>刷新中…</span>';
+      } else {
+        skeleton.classList.remove('is-visible');
+        container.style.display = '';
+        refreshBtn.disabled = false;
+        refreshBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>刷新</span>';
+      }
+    }
+
+    function refreshExtensions() {
+      var seq = ++reqSeq;
+      setLoading(true);
+      var qs = window.location.search || '';
+      fetch('/api/v1/extensions' + qs, {
+        headers: { 'Accept': 'application/json' },
+        cache: 'no-store'
+      })
+        .then(function (resp) {
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          return resp.json();
+        })
+        .then(function (data) {
+          if (seq !== reqSeq) return;
+          if (statCount && typeof data.totalAll === 'number') statCount.textContent = fmtNum(data.totalAll);
+          if (statDl && typeof data.totalDownloads === 'number') statDl.textContent = fmtNum(data.totalDownloads);
+          renderList(data.extensions || []);
+          setLoading(false);
+        })
+        .catch(function (err) {
+          if (seq !== reqSeq) return;
+          setLoading(false);
+          errorText.textContent = '刷新扩展列表失败（' + (err && err.message ? err.message : '网络异常') + '），请重试。';
+          errorBox.classList.add('is-visible');
+        });
+    }
+
+    refreshBtn.addEventListener('click', refreshExtensions);
+    if (retryBtn) retryBtn.addEventListener('click', refreshExtensions);
+  })();
+</script>
+
+{% endblock %}

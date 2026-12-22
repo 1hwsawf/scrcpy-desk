@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}留言板 — AutoLua{% endblock %}
+{% block content %}
+
+<h1>留言板</h1>
+<p class="muted" style="margin-top:0;">无需登录即可匿名反馈问题或提交建议；登录后发表的留言支持随时自行删除。</p>
+
+<div class="card" style="margin-top:18px;">
+  <form method="post" action="{{ url_for('guestbook') }}" data-warn-unsaved>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid-2">
+      <div class="field" style="margin-top:0;">
+        <label for="gbNick">昵称（可选）</label>
+        <input type="text" id="gbNick" name="nickname" maxlength="32" value="{{ me.username if me else '' }}" placeholder="留空显示为“匿名用户”…" autocomplete="off">
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="gbContact">联系方式（可选，仅后台可见）</label>
+        <input type="text" id="gbContact" name="contact" maxlength="80" placeholder="例如：邮箱或社交账号…" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <div class="field">
+      <label for="gbMsg">留言内容</label>
+      <textarea id="gbMsg" name="message" required maxlength="1000" placeholder="写下你的使用反馈、脚本需求或遇到的异常…"></textarea>
+    </div>
+    <div style="margin-top:14px;">
+      <button class="btn btn-primary" type="submit" data-loading="提交中…">提交留言</button>
+    </div>
+  </form>
+</div>
+
+<div class="list" style="margin-top:24px;">
+  {% for m in messages %}
+  <article class="card">
+    <div class="row" style="align-items:center;">
+      <div class="grow">
+        <strong>{{ m.nickname }}</strong>
+        <span class="muted" style="margin-left:8px;"><time data-ts="{{ m.created_at }}">{{ m.created_at | fmt_time }}</time></span>
+        {% if me and me.role == 'admin' and m.contact %}
+          <span class="badge" style="margin-left:8px;">联系：{{ m.contact }}</span>
+        {% endif %}
+      </div>
+      {% if me and (me.role == 'admin' or (m.user_id and me.id == m.user_id)) %}
+        <form method="post" action="{{ url_for('delete_message', msg_id=m.id) }}"
+              data-confirm-title="删除这条留言？"
+              data-confirm-body="删除后将无法恢复。"
+              data-confirm-ok="确认删除"
+              style="margin:0;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="btn btn-sm btn-danger" type="submit">删除</button>
+        </form>
+      {% endif %}
+    </div>
+    <p style="margin:10px 0 0; white-space:pre-wrap; overflow-wrap:anywhere;">{{ m.message }}</p>
+  </article>
+  {% else %}
+  <div class="empty-state">
+    <p>还没有留言，欢迎写下第一条反馈。</p>
+  </div>
+  {% endfor %}
+</div>
+
+{% endblock %}
