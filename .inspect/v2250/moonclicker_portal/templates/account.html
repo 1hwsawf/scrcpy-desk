@@ -1,0 +1,741 @@
+{% extends "base.html" %}
+{% block title %}账号设置 — AutoLua{% endblock %}
+{% block robots %}noindex, nofollow{% endblock %}
+{% block content %}
+
+<style>
+  .acct-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .acct-head h1 { margin: 0 0 6px; }
+  .acct-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* 个人数据概览条 */
+  .acct-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 20px;
+  }
+  .acct-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.14s ease;
+  }
+  a.acct-stat:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+    transform: translateY(-1px);
+  }
+  .acct-stat-label {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .acct-stat-val {
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+  }
+  .acct-stat-val.is-accent { color: var(--accent); }
+
+  /* 反馈追踪区 */
+  .acct-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .acct-sec-head h2 { margin: 0; }
+  .acct-sec-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .acct-filter-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .acct-filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    line-height: 1.2;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    cursor: pointer;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+  }
+  .acct-filter-pill:hover {
+    color: var(--fg);
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+  .acct-filter-pill[aria-pressed="true"] {
+    color: var(--primary-fg);
+    background: var(--primary);
+    border-color: var(--primary);
+    font-weight: 600;
+  }
+
+  .acct-status-replied {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+    border: 1px solid var(--ok-border);
+  }
+  .acct-status-pending {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .acct-reply-box {
+    margin-top: 12px;
+    padding: 11px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--accent-border);
+    border-left: 3px solid var(--accent);
+    background: var(--accent-soft);
+  }
+  .acct-reply-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .acct-reply-head strong { color: var(--accent); font-weight: 600; }
+  .acct-reply-body {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--fg-soft);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* Loading & Error States */
+  @keyframes acctShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  @keyframes acctSpin { to { transform: rotate(360deg); } }
+
+  .acct-spinner {
+    display: inline-block;
+    width: 13px;
+    height: 13px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: acctSpin 0.65s linear infinite;
+  }
+
+  .acct-skeleton {
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .acct-skeleton.is-visible { display: flex; }
+  .acct-sk-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .acct-sk-line {
+    height: 14px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
+    background-size: 200% 100%;
+    animation: acctShimmer 1.3s ease-in-out infinite;
+  }
+  .acct-sk-line.w-35 { width: 35%; height: 16px; }
+  .acct-sk-line.w-85 { width: 85%; }
+  .acct-sk-line.w-60 { width: 60%; }
+
+  .acct-error {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    margin-top: 16px;
+    border-radius: 10px;
+    border: 1px solid var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 13.5px;
+  }
+  .acct-error.is-visible { display: flex; }
+
+  @media (max-width: 640px) {
+    .acct-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .acct-head { align-items: flex-start; }
+  }
+</style>
+
+<div id="acctRoot" data-csrf="{{ csrf_token }}">
+  <div class="acct-head">
+    <div class="grow">
+      <h1>账号设置</h1>
+      <p class="muted" style="margin:0;">
+        当前账号：<strong style="color:var(--fg);" translate="no">{{ me.username }}</strong>
+        <span class="badge {% if me.role == 'admin' %}badge-accent{% endif %}" style="margin-left:6px;">{{ '管理员' if me.role == 'admin' else '普通用户' }}</span>
+        <span style="margin-left:8px;">注册于 <time data-ts="{{ me.created_at }}">{{ me.created_at | fmt_time }}</time></span>
+      </p>
+    </div>
+    <div class="acct-head-actions">
+      <button class="btn btn-sm" type="button" id="refreshAcctBtn" aria-label="刷新个人脚本与反馈动态">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        <span>刷新动态</span>
+      </button>
+      <form method="post" action="{{ url_for('logout') }}" style="margin:0;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn btn-sm" type="submit" data-loading="退出中…">退出登录</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 个人概览指标 -->
+  <div class="acct-stats" aria-label="个人数据概览">
+    <a class="acct-stat" href="#my-scripts-section">
+      <span class="acct-stat-label">已发布脚本</span>
+      <span class="acct-stat-val" id="acctStatScripts" data-num="{{ my_scripts | length }}">{{ my_scripts | length }}</span>
+    </a>
+    <div class="acct-stat">
+      <span class="acct-stat-label">脚本累计下载</span>
+      <span class="acct-stat-val" id="acctStatDownloads" data-num="{{ my_scripts_downloads }}">{{ my_scripts_downloads }}</span>
+    </div>
+    <a class="acct-stat" href="#my-messages-section">
+      <span class="acct-stat-label">我的反馈留言</span>
+      <span class="acct-stat-val" id="acctStatMessages" data-num="{{ my_messages_total }}">{{ my_messages_total }}</span>
+    </a>
+    <a class="acct-stat" href="#my-messages-section">
+      <span class="acct-stat-label">已获官方回复</span>
+      <span class="acct-stat-val {% if my_replied_count > 0 %}is-accent{% endif %}" id="acctStatReplied" data-num="{{ my_replied_count }}">{{ my_replied_count }}</span>
+    </a>
+  </div>
+
+  <!-- 异步刷新错误态 -->
+  <div class="acct-error" id="acctError" role="alert">
+    <span id="acctErrorText">刷新个人动态失败，请重试。</span>
+    <button class="btn btn-sm" type="button" id="retryAcctBtn">重试</button>
+  </div>
+
+  <!-- 1. 我的留言与官方回复 -->
+  <section id="my-messages-section" style="margin-top:28px;" aria-labelledby="my-messages-heading">
+    <div class="acct-sec-head">
+      <h2 id="my-messages-heading">我的留言与官方回复（<span class="tabular" id="acctMsgCount" data-num="{{ my_messages_total }}">{{ my_messages_total }}</span>）</h2>
+      <div class="acct-sec-actions">
+        <div class="acct-filter-group" role="group" aria-label="按回复状态筛选">
+          <button type="button" class="acct-filter-pill" data-msg-filter="all" aria-pressed="true">全部</button>
+          <button type="button" class="acct-filter-pill" data-msg-filter="replied" aria-pressed="false">已回复</button>
+          <button type="button" class="acct-filter-pill" data-msg-filter="pending" aria-pressed="false">待回复</button>
+        </div>
+        <a class="btn btn-sm btn-primary" href="{{ url_for('guestbook') }}">去发布反馈</a>
+      </div>
+    </div>
+
+    <!-- Skeleton 加载态 -->
+    <div class="acct-skeleton" id="acctMsgSkeleton" aria-hidden="true">
+      <div class="acct-sk-card">
+        <div class="acct-sk-line w-35"></div>
+        <div class="acct-sk-line w-85"></div>
+        <div class="acct-sk-line w-60"></div>
+      </div>
+      <div class="acct-sk-card">
+        <div class="acct-sk-line w-35"></div>
+        <div class="acct-sk-line w-85"></div>
+      </div>
+    </div>
+
+    <div id="acctMessagesContainer" aria-live="polite">
+      {% if my_messages %}
+      <div class="list" id="acctMessagesList">
+        {% for m in my_messages %}
+        <article class="card card-hover" data-replied="{{ '1' if m.admin_reply else '0' }}">
+          <div class="row" style="align-items:center;">
+            <div class="grow" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span class="badge {% if (m.category or '讨论') == 'Bug 反馈' %}badge-accent{% endif %}">{{ m.category or '讨论' }}</span>
+              {% if m.admin_reply %}
+                <span class="acct-status-replied">已获官方回复</span>
+              {% else %}
+                <span class="acct-status-pending">等待回复</span>
+              {% endif %}
+              <span class="muted"><time data-ts="{{ m.created_at }}">{{ m.created_at | fmt_time }}</time></span>
+            </div>
+            <form method="post" action="{{ url_for('delete_message', msg_id=m.id) }}"
+                  data-confirm-title="删除这条反馈留言？"
+                  data-confirm-body="删除后该留言及其官方回复将无法恢复。"
+                  data-confirm-ok="确认删除"
+                  style="margin:0;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn btn-sm btn-danger" type="submit">删除</button>
+            </form>
+          </div>
+          <p style="margin:10px 0 0; white-space:pre-wrap; overflow-wrap:anywhere;">{{ m.message }}</p>
+          {% if m.admin_reply %}
+          <div class="acct-reply-box">
+            <div class="acct-reply-head">
+              <strong>官方回复</strong>
+              {% if m.replied_by %}<span translate="no">{{ m.replied_by }}</span>{% endif %}
+              {% if m.replied_at %}<span><time data-ts="{{ m.replied_at }}">{{ m.replied_at | fmt_time }}</time></span>{% endif %}
+            </div>
+            <p class="acct-reply-body">{{ m.admin_reply }}</p>
+          </div>
+          {% endif %}
+        </article>
+        {% endfor %}
+      </div>
+      <div class="empty-state" id="acctMsgFilterEmpty" style="display:none;">
+        <p id="acctMsgFilterEmptyText">当前筛选下暂无留言。</p>
+        <button class="btn btn-sm" type="button" id="acctResetMsgFilterBtn">显示全部留言</button>
+      </div>
+      {% else %}
+      <div class="empty-state">
+        <p>你还没有发表过留言或问题反馈。遇到 Bug 或有新功能建议，可以随时提交并在这里追踪官方回复。</p>
+        <a class="btn btn-sm btn-primary" href="{{ url_for('guestbook') }}">前往留言板</a>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <!-- 2. 我发布的脚本 -->
+  <section id="my-scripts-section" style="margin-top:28px;" aria-labelledby="my-scripts-heading">
+    <div class="acct-sec-head">
+      <h2 id="my-scripts-heading">我发布的脚本（<span class="tabular" id="acctScriptCount" data-num="{{ my_scripts | length }}">{{ my_scripts | length }}</span>）</h2>
+      <a class="btn btn-sm" href="{{ url_for('scripts') }}">前往脚本广场</a>
+    </div>
+
+    <!-- Skeleton 加载态 -->
+    <div class="acct-skeleton" id="acctScriptSkeleton" aria-hidden="true">
+      <div class="acct-sk-card">
+        <div class="acct-sk-line w-35"></div>
+        <div class="acct-sk-line w-85"></div>
+      </div>
+    </div>
+
+    <div id="acctScriptsContainer" aria-live="polite">
+      {% if my_scripts %}
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>名称</th><th>版本</th><th>大小</th><th>下载</th><th>更新时间</th><th>操作</th></tr>
+            </thead>
+            <tbody>
+              {% for s in my_scripts %}
+              <tr>
+                <td><strong>{{ s.name }}</strong></td>
+                <td translate="no">v{{ s.version }}</td>
+                <td>{{ s.size_bytes | fmt_size }}</td>
+                <td data-num="{{ s.downloads }}">{{ s.downloads }}</td>
+                <td><time data-ts="{{ s.updated_at }}">{{ s.updated_at | fmt_time }}</time></td>
+                <td>
+                  <div class="actions">
+                    <a class="btn btn-sm" href="{{ url_for('scripts', inspect=s.id) }}">预览</a>
+                    <a class="btn btn-sm" href="{{ url_for('download_script', script_id=s.id) }}">下载</a>
+                    <form method="post" action="{{ url_for('delete_script', script_id=s.id) }}"
+                          data-confirm-title="删除脚本「{{ s.name }}」？"
+                          data-confirm-body="删除后该脚本压缩包将被永久清除。"
+                          data-confirm-ok="确认删除脚本"
+                          style="margin:0;">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                      <button class="btn btn-sm btn-danger" type="submit">删除</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {% else %}
+      <div class="empty-state">
+        <p>你还没有发布过脚本。</p>
+        <a class="btn btn-sm btn-primary" href="{{ url_for('scripts') }}">去发布第一个脚本</a>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <!-- 3. 安全设置：修改密码与注销账号 -->
+  <div class="grid-2" style="margin-top:28px;">
+    <section class="card" aria-labelledby="pw-heading">
+      <h2 id="pw-heading" style="margin-top:0; font-size:17px;">修改密码</h2>
+      <form method="post" action="{{ url_for('account_change_password') }}" data-warn-unsaved>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="field">
+          <label for="oldPw">当前密码</label>
+          <input type="password" id="oldPw" name="old_password" required autocomplete="current-password" placeholder="输入当前登录密码…">
+        </div>
+        <div class="field">
+          <label for="newPw">新密码</label>
+          <input type="password" id="newPw" name="new_password" required minlength="6" autocomplete="new-password" placeholder="至少 6 位字符…">
+        </div>
+        <div class="field">
+          <label for="confirmPw">确认新密码</label>
+          <input type="password" id="confirmPw" name="confirm_password" required minlength="6" autocomplete="new-password" placeholder="再次输入新密码…">
+        </div>
+        <div style="margin-top:16px;">
+          <button class="btn btn-primary" type="submit" data-loading="保存中…">更新密码</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="close-heading" style="border-color:var(--err-border);">
+      <h2 id="close-heading" style="margin-top:0; font-size:17px; color:var(--err-fg);">注销账号</h2>
+      <p class="muted" style="margin-top:0;">
+        永久删除当前账号并立即退出登录。可选择同步删除你名下发布的全部脚本，或将其保留为公开脚本。
+      </p>
+      {% if can_delete_self %}
+      <form method="post" action="{{ url_for('account_delete') }}"
+            data-confirm-title="永久注销账号「{{ me.username }}」？"
+            data-confirm-body="账号删除后无法恢复，你需要重新注册才能再次发布脚本。"
+            data-confirm-ok="确认注销账号">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="field">
+          <label for="delPw">验证当前密码</label>
+          <input type="password" id="delPw" name="password" required autocomplete="current-password" placeholder="输入登录密码以确认身份…">
+        </div>
+        <div class="field">
+          <label class="checkbox-label">
+            <input type="checkbox" name="delete_scripts" value="1">
+            <span>同时删除我发布的全部脚本（<span id="acctDelScriptCount" data-num="{{ my_scripts | length }}">{{ my_scripts | length }}</span> 个）</span>
+          </label>
+        </div>
+        <div style="margin-top:16px;">
+          <button class="btn btn-danger" type="submit" data-loading="注销中…">永久注销账号</button>
+        </div>
+      </form>
+      {% else %}
+      <div class="flash flash-warn" style="margin:12px 0 0;">
+        当前账号是系统唯一管理员，无法直接注销。请先在管理后台将其他用户设为管理员后再操作。
+      </div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var root = document.getElementById('acctRoot');
+    if (!root) return;
+
+    var csrfToken = root.getAttribute('data-csrf') || '';
+    var refreshBtn = document.getElementById('refreshAcctBtn');
+    var retryBtn = document.getElementById('retryAcctBtn');
+    var errorBox = document.getElementById('acctError');
+    var errorText = document.getElementById('acctErrorText');
+
+    var msgContainer = document.getElementById('acctMessagesContainer');
+    var msgSkeleton = document.getElementById('acctMsgSkeleton');
+    var scriptContainer = document.getElementById('acctScriptsContainer');
+    var scriptSkeleton = document.getElementById('acctScriptSkeleton');
+
+    var statScripts = document.getElementById('acctStatScripts');
+    var statDownloads = document.getElementById('acctStatDownloads');
+    var statMessages = document.getElementById('acctStatMessages');
+    var statReplied = document.getElementById('acctStatReplied');
+    var msgCountEl = document.getElementById('acctMsgCount');
+    var scriptCountEl = document.getElementById('acctScriptCount');
+    var delScriptCountEl = document.getElementById('acctDelScriptCount');
+
+    var filterBtns = root.querySelectorAll('[data-msg-filter]');
+    var activeFilter = 'all';
+    var reqSeq = 0;
+
+    function esc(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function fmtTime(ts) {
+      if (!ts) return '';
+      try {
+        var dtf = new Intl.DateTimeFormat(navigator.language || 'zh-CN', {
+          year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+        });
+        return dtf.format(new Date(Number(ts) * 1000));
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function fmtNum(n) {
+      try {
+        return new Intl.NumberFormat(navigator.language || 'zh-CN').format(Number(n) || 0);
+      } catch (e) {
+        return String(n || 0);
+      }
+    }
+
+    /* 客户端按回复状态筛选 */
+    function applyMsgFilter(mode) {
+      activeFilter = mode;
+      filterBtns.forEach(function (btn) {
+        btn.setAttribute('aria-pressed', btn.getAttribute('data-msg-filter') === mode ? 'true' : 'false');
+      });
+      var listEl = document.getElementById('acctMessagesList');
+      var emptyEl = document.getElementById('acctMsgFilterEmpty');
+      var emptyText = document.getElementById('acctMsgFilterEmptyText');
+      if (!listEl) return;
+
+      var cards = listEl.querySelectorAll('article[data-replied]');
+      var visible = 0;
+      cards.forEach(function (card) {
+        var isReplied = card.getAttribute('data-replied') === '1';
+        var show = mode === 'all' || (mode === 'replied' && isReplied) || (mode === 'pending' && !isReplied);
+        card.style.display = show ? '' : 'none';
+        if (show) visible++;
+      });
+
+      if (emptyEl) {
+        if (visible === 0 && cards.length > 0) {
+          if (emptyText) {
+            emptyText.textContent = mode === 'replied' ? '目前还没有已获官方回复的留言。' : '目前没有待回复的留言。';
+          }
+          emptyEl.style.display = '';
+        } else {
+          emptyEl.style.display = 'none';
+        }
+      }
+    }
+
+    filterBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        applyMsgFilter(btn.getAttribute('data-msg-filter') || 'all');
+      });
+    });
+
+    msgContainer.addEventListener('click', function (e) {
+      var resetBtn = e.target && e.target.closest ? e.target.closest('#acctResetMsgFilterBtn') : null;
+      if (resetBtn) applyMsgFilter('all');
+    });
+
+    function renderMessages(items) {
+      if (!items || !items.length) {
+        msgContainer.innerHTML =
+          '<div class="empty-state">' +
+            '<p>你还没有发表过留言或问题反馈。遇到 Bug 或有新功能建议，可以随时提交并在这里追踪官方回复。</p>' +
+            '<a class="btn btn-sm btn-primary" href="{{ url_for("guestbook") }}">前往留言板</a>' +
+          '</div>';
+        return;
+      }
+
+      var html = '<div class="list" id="acctMessagesList">';
+      items.forEach(function (m) {
+        var cat = m.category || '讨论';
+        var catClass = cat === 'Bug 反馈' ? 'badge badge-accent' : 'badge';
+        var hasReply = !!m.adminReply;
+        var statusHtml = hasReply
+          ? '<span class="acct-status-replied">已获官方回复</span>'
+          : '<span class="acct-status-pending">等待回复</span>';
+
+        html +=
+          '<article class="card card-hover" data-replied="' + (hasReply ? '1' : '0') + '">' +
+            '<div class="row" style="align-items:center;">' +
+              '<div class="grow" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<span class="' + catClass + '">' + esc(cat) + '</span>' +
+                statusHtml +
+                '<span class="muted"><time>' + esc(fmtTime(m.createdAt)) + '</time></span>' +
+              '</div>' +
+              '<form method="post" action="' + esc(m.deleteUrl) + '" ' +
+                    'data-confirm-title="删除这条反馈留言？" ' +
+                    'data-confirm-body="删除后该留言及其官方回复将无法恢复。" ' +
+                    'data-confirm-ok="确认删除" style="margin:0;">' +
+                '<input type="hidden" name="csrf_token" value="' + esc(csrfToken) + '">' +
+                '<button class="btn btn-sm btn-danger" type="submit">删除</button>' +
+              '</form>' +
+            '</div>' +
+            '<p style="margin:10px 0 0; white-space:pre-wrap; overflow-wrap:anywhere;">' + esc(m.message) + '</p>';
+
+        if (hasReply) {
+          html +=
+            '<div class="acct-reply-box">' +
+              '<div class="acct-reply-head">' +
+                '<strong>官方回复</strong>' +
+                (m.repliedBy ? '<span translate="no">' + esc(m.repliedBy) + '</span>' : '') +
+                (m.repliedAt ? '<span><time>' + esc(fmtTime(m.repliedAt)) + '</time></span>' : '') +
+              '</div>' +
+              '<p class="acct-reply-body">' + esc(m.adminReply) + '</p>' +
+            '</div>';
+        }
+        html += '</article>';
+      });
+      html += '</div>';
+      html +=
+        '<div class="empty-state" id="acctMsgFilterEmpty" style="display:none;">' +
+          '<p id="acctMsgFilterEmptyText">当前筛选下暂无留言。</p>' +
+          '<button class="btn btn-sm" type="button" id="acctResetMsgFilterBtn">显示全部留言</button>' +
+        '</div>';
+      msgContainer.innerHTML = html;
+      applyMsgFilter(activeFilter);
+    }
+
+    function renderScripts(items) {
+      if (!items || !items.length) {
+        scriptContainer.innerHTML =
+          '<div class="empty-state">' +
+            '<p>你还没有发布过脚本。</p>' +
+            '<a class="btn btn-sm btn-primary" href="{{ url_for("scripts") }}">去发布第一个脚本</a>' +
+          '</div>';
+        return;
+      }
+
+      var rows = '';
+      items.forEach(function (s) {
+        rows +=
+          '<tr>' +
+            '<td><strong>' + esc(s.name) + '</strong></td>' +
+            '<td translate="no">v' + esc(s.version) + '</td>' +
+            '<td>' + esc(s.sizeFormatted) + '</td>' +
+            '<td>' + esc(fmtNum(s.downloads)) + '</td>' +
+            '<td><time>' + esc(fmtTime(s.updatedAt)) + '</time></td>' +
+            '<td>' +
+              '<div class="actions">' +
+                '<a class="btn btn-sm" href="' + esc(s.inspectUrl) + '">预览</a>' +
+                '<a class="btn btn-sm" href="' + esc(s.downloadUrl) + '">下载</a>' +
+                '<form method="post" action="' + esc(s.deleteUrl) + '" ' +
+                      'data-confirm-title="删除脚本「' + esc(s.name) + '」？" ' +
+                      'data-confirm-body="删除后该脚本压缩包将被永久清除。" ' +
+                      'data-confirm-ok="确认删除脚本" style="margin:0;">' +
+                  '<input type="hidden" name="csrf_token" value="' + esc(csrfToken) + '">' +
+                  '<button class="btn btn-sm btn-danger" type="submit">删除</button>' +
+                '</form>' +
+              '</div>' +
+            '</td>' +
+          '</tr>';
+      });
+
+      scriptContainer.innerHTML =
+        '<div class="card">' +
+          '<div class="table-wrap">' +
+            '<table>' +
+              '<thead><tr><th>名称</th><th>版本</th><th>大小</th><th>下载</th><th>更新时间</th><th>操作</th></tr></thead>' +
+              '<tbody>' + rows + '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</div>';
+    }
+
+    function setLoading(on) {
+      msgContainer.setAttribute('aria-busy', on ? 'true' : 'false');
+      scriptContainer.setAttribute('aria-busy', on ? 'true' : 'false');
+      if (on) {
+        errorBox.classList.remove('is-visible');
+        msgSkeleton.classList.add('is-visible');
+        scriptSkeleton.classList.add('is-visible');
+        msgContainer.style.display = 'none';
+        scriptContainer.style.display = 'none';
+        if (refreshBtn) {
+          refreshBtn.disabled = true;
+          refreshBtn.innerHTML = '<span class="acct-spinner" aria-hidden="true"></span><span>刷新中…</span>';
+        }
+      } else {
+        msgSkeleton.classList.remove('is-visible');
+        scriptSkeleton.classList.remove('is-visible');
+        msgContainer.style.display = '';
+        scriptContainer.style.display = '';
+        if (refreshBtn) {
+          refreshBtn.disabled = false;
+          refreshBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>刷新动态</span>';
+        }
+      }
+    }
+
+    function refreshActivity() {
+      var seq = ++reqSeq;
+      setLoading(true);
+      fetch('{{ url_for("api_account_activity") }}', {
+        headers: { 'Accept': 'application/json' },
+        cache: 'no-store'
+      })
+        .then(function (resp) {
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          return resp.json();
+        })
+        .then(function (data) {
+          if (seq !== reqSeq) return;
+          var st = data.stats || {};
+          if (statScripts && typeof st.scriptCount === 'number') statScripts.textContent = fmtNum(st.scriptCount);
+          if (statDownloads && typeof st.totalDownloads === 'number') statDownloads.textContent = fmtNum(st.totalDownloads);
+          if (statMessages && typeof st.messageCount === 'number') statMessages.textContent = fmtNum(st.messageCount);
+          if (statReplied && typeof st.repliedCount === 'number') {
+            statReplied.textContent = fmtNum(st.repliedCount);
+            statReplied.classList.toggle('is-accent', st.repliedCount > 0);
+          }
+          if (msgCountEl && typeof st.messageCount === 'number') msgCountEl.textContent = fmtNum(st.messageCount);
+          if (scriptCountEl && typeof st.scriptCount === 'number') scriptCountEl.textContent = fmtNum(st.scriptCount);
+          if (delScriptCountEl && typeof st.scriptCount === 'number') delScriptCountEl.textContent = fmtNum(st.scriptCount);
+
+          renderMessages(data.messages || []);
+          renderScripts(data.scripts || []);
+          setLoading(false);
+        })
+        .catch(function (err) {
+          if (seq !== reqSeq) return;
+          setLoading(false);
+          errorText.textContent = '刷新个人动态失败（' + (err && err.message ? err.message : '网络异常') + '），请重试。';
+          errorBox.classList.add('is-visible');
+        });
+    }
+
+    if (refreshBtn) refreshBtn.addEventListener('click', refreshActivity);
+    if (retryBtn) retryBtn.addEventListener('click', refreshActivity);
+  })();
+</script>
+
+{% endblock %}

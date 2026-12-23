@@ -1,0 +1,642 @@
+{% extends "base.html" %}
+{% block title %}AutoLua — 面向 Android 的极简 Lua 自动化平台{% endblock %}
+{% block meta_description %}AutoLua 官方网站：面向 Android 的轻量级 Lua 自动化与图色脚本引擎，支持无障碍、Shizuku 与 Root 多通道执行、脚本广场与扩展资源直拉。{% endblock %}
+{% block content %}
+
+<section class="hero">
+  <h1 class="hero-title" translate="no">AutoLua</h1>
+  <p class="hero-lead">
+    面向 Android 的轻量级 Lua 自动化与图色脚本引擎。支持无障碍、Shizuku 与 Root 多通道执行，内置多尺度找图、定时启停闭环与 MCP 远程调试。
+  </p>
+
+  <div class="actions actions-center">
+    {% if latest_apk %}
+      <a class="btn btn-primary" href="{{ url_for('download_apk', apk_id=latest_apk.id) }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        下载 <span translate="no">v{{ latest_apk.version }}</span>（<span translate="no">{{ latest_apk.abi }}</span>）
+      </a>
+    {% else %}
+      <a class="btn btn-primary" href="{{ url_for('admin', tab='apks') if me and me.role == 'admin' else url_for('login') }}">
+        上传首个 APK
+      </a>
+    {% endif %}
+    <a class="btn" href="{{ url_for('releases') }}">历史版本与日志</a>
+    <a class="btn" href="{{ url_for('scripts') }}">浏览脚本广场</a>
+    <a class="btn" href="{{ url_for('extensions') }}">查看扩展资源</a>
+  </div>
+
+  <div class="cmd-pill">
+    <span class="cmd-pill-text" translate="no">curl -sL {{ request.url_root }}api/v1/latest-apk</span>
+    <button type="button" class="btn btn-sm" data-copy="curl -sL {{ request.url_root }}api/v1/latest-apk">复制命令</button>
+  </div>
+
+  <div class="stat-row">
+    <a class="stat-pill" href="{{ url_for('releases') }}">最新版本 <strong translate="no">{% if latest_apk %}v{{ latest_apk.version }}{% else %}待发布{% endif %}</strong></a>
+    <a class="stat-pill" href="{{ url_for('releases') }}">APK 存档 <strong data-num="{{ stats.apks }}">{{ stats.apks }}</strong></a>
+    <a class="stat-pill" href="{{ url_for('scripts') }}">已发布脚本 <strong data-num="{{ stats.scripts }}">{{ stats.scripts }}</strong></a>
+    <a class="stat-pill" href="{{ url_for('extensions') }}">扩展资源 <strong data-num="{{ stats.extensions }}">{{ stats.extensions }}</strong></a>
+    <a class="stat-pill" href="{{ url_for('guestbook') }}">留言反馈 <strong data-num="{{ stats.guestbook }}">{{ stats.guestbook }}</strong></a>
+  </div>
+</section>
+
+<section aria-labelledby="features-heading">
+  <h2 id="features-heading">核心能力</h2>
+  <div class="grid-3">
+    <article class="card card-hover">
+      <h3>原生图色与多尺度找图</h3>
+      <p class="muted" style="margin:0;">基于 Native C++ / OpenCV 的区域找图、多分辨率自适应匹配与多点找色，帧缓冲复用有效降低 GC 与内存波动。</p>
+    </article>
+
+    <article class="card card-hover">
+      <h3>多通道拟人化触控</h3>
+      <p class="muted" style="margin:0;">支持无障碍服务、Shizuku 与常驻 Root Shell 通道；内置贝塞尔滑动、随机偏移点击与中文/Emoji 文本输入。</p>
+    </article>
+
+    <article class="card card-hover">
+      <h3>定时启停与安全护栏</h3>
+      <p class="muted" style="margin:0;">支持 5 段 Cron 定时启动、定时停止、最长运行时长保护与重启自恢复；配备电量温度保护与音量下键急停。</p>
+    </article>
+
+    <article class="card card-hover">
+      <h3>持久化日志与 MCP 调试</h3>
+      <p class="muted" style="margin:0;">运行日志与调度事件自动落盘并滚动裁剪；内置 Workbench MCP 接口，支持读取资源、查日志与 REPL 实时调试。</p>
+    </article>
+
+    <article class="card card-hover">
+      <h3>脚本广场与扩展直拉</h3>
+      <p class="muted" style="margin:0;">注册账号即可发布、更新或删除自己的 `.zip` 脚本；扩展资源提供固定下载路径与 SHA-256 校验供客户端直接拉取。</p>
+    </article>
+
+    <article class="card card-hover">
+      <h3>自托管后台与 API 闭环</h3>
+      <p class="muted" style="margin:0;">单容器 Docker 部署与 SQLite 存储；既支持浏览器后台一键更新版本，也支持通过 API 令牌完成自动化上传与清理。</p>
+    </article>
+  </div>
+</section>
+
+
+<style>
+  .home-demo-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: stretch;
+  }
+  .home-demo-card {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .home-tab-bar {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 10px 0 12px;
+  }
+  .home-tab-btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    line-height: 1.25;
+    color: var(--muted);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+  }
+  .home-tab-btn:hover {
+    color: var(--fg);
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+  .home-tab-btn[aria-selected="true"],
+  .home-tab-btn[aria-pressed="true"] {
+    color: var(--primary-fg);
+    background: var(--primary);
+    border-color: var(--primary);
+    font-weight: 600;
+  }
+  .home-code-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+  }
+  .home-code-panel[hidden] { display: none; }
+  .home-code-panel .code-card {
+    margin-top: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .home-code-panel pre {
+    flex: 1;
+    max-height: 260px;
+    overflow: auto;
+    line-height: 1.6;
+  }
+  .home-code-note {
+    margin: 10px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  /* 实时 API 实测台 */
+  .home-api-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .home-api-url {
+    font-size: 12.5px;
+    color: var(--fg-soft);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 10px;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .home-api-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .home-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 600;
+    font-size: 11.5px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .home-status-pill.is-ok {
+    background: var(--ok-bg);
+    border-color: var(--ok-border);
+    color: var(--ok-fg);
+  }
+  .home-status-pill.is-err {
+    background: var(--err-bg);
+    border-color: var(--err-border);
+    color: var(--err-fg);
+  }
+  .home-api-output {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 210px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--code-bg);
+    overflow: hidden;
+  }
+  .home-api-output-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .home-api-pre {
+    margin: 0;
+    padding: 12px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    overflow: auto;
+    max-height: 235px;
+    flex: 1;
+    color: var(--fg-soft);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .home-api-empty {
+    padding: 28px 16px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+    margin: auto;
+  }
+  .home-api-error {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    margin: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 12.5px;
+  }
+  .home-api-error.is-visible { display: flex; }
+
+  @keyframes homeShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  @keyframes homeSpin { to { transform: rotate(360deg); } }
+  .home-spinner {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: homeSpin 0.65s linear infinite;
+  }
+  .home-api-skeleton {
+    display: none;
+    flex-direction: column;
+    gap: 9px;
+    padding: 14px 12px;
+  }
+  .home-api-skeleton.is-visible { display: flex; }
+  .home-sk-line {
+    height: 12px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
+    background-size: 200% 100%;
+    animation: homeShimmer 1.3s ease-in-out infinite;
+  }
+  .home-sk-line.w-40 { width: 40%; }
+  .home-sk-line.w-85 { width: 85%; }
+  .home-sk-line.w-65 { width: 65%; }
+  .home-sk-line.w-50 { width: 50%; }
+
+  @media (max-width: 860px) {
+    .home-demo-grid { grid-template-columns: 1fr; }
+  }
+</style>
+
+<section aria-labelledby="playground-heading" style="margin-top:28px;">
+  <h2 id="playground-heading">Lua 脚本示例与接口实测台</h2>
+  <div class="home-demo-grid">
+    <!-- 左：交互式 Lua 脚本示例 -->
+    <div class="card home-demo-card">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <h3 style="margin:0;">核心脚本写法</h3>
+        <span class="badge" translate="no">Lua 5.3 · AutoLua API</span>
+      </div>
+      <div class="home-tab-bar" role="tablist" aria-label="Lua 脚本示例分类">
+        <button type="button" class="home-tab-btn" role="tab" id="tabLuaColor" aria-controls="panelLuaColor" aria-selected="true">图色匹配</button>
+        <button type="button" class="home-tab-btn" role="tab" id="tabLuaTouch" aria-controls="panelLuaTouch" aria-selected="false">拟人触控</button>
+        <button type="button" class="home-tab-btn" role="tab" id="tabLuaGuard" aria-controls="panelLuaGuard" aria-selected="false">定时护栏</button>
+        <button type="button" class="home-tab-btn" role="tab" id="tabLuaExt" aria-controls="panelLuaExt" aria-selected="false">扩展直拉</button>
+      </div>
+
+      <div class="home-code-panel" role="tabpanel" id="panelLuaColor" aria-labelledby="tabLuaColor">
+        {% set code_color = "-- 多点找色 + 随机偏移点击\nlocal x, y = screen.findMultiColor(\n  0xF2C94C, \"12|4|0x1F2937,-8|15|0xFFFFFF\",\n  { region = { 100, 200, 980, 1600 }, similarity = 0.92 }\n)\nif x and y then\n  touch.tap(x + math.random(-6, 6), y + math.random(-6, 6))\n  log.info(\"命中目标按钮：\", x, y)\nend" %}
+        <div class="code-card">
+          <div class="code-card-head">
+            <span translate="no">color_match.lua</span>
+            <button type="button" class="btn btn-sm" data-copy="{{ code_color }}">复制代码</button>
+          </div>
+          <pre translate="no">{{ code_color }}</pre>
+        </div>
+        <p class="home-code-note">适用于固定 UI 按钮识别与多分辨率自适应点击，底层复用帧缓冲降低内存波动。</p>
+      </div>
+
+      <div class="home-code-panel" role="tabpanel" id="panelLuaTouch" aria-labelledby="tabLuaTouch" hidden>
+        {% set code_touch = "-- 贝塞尔曲线滑动 + 中文文本输入\ntouch.swipeBezier(540, 1650, 520, 620, {\n  duration = math.random(360, 520),\n  jitter = 8\n})\nsleep(300)\ntouch.tap(420, 310)\nime.inputText(\"AutoLua 自动填表测试\")" %}
+        <div class="code-card">
+          <div class="code-card-head">
+            <span translate="no">human_touch.lua</span>
+            <button type="button" class="btn btn-sm" data-copy="{{ code_touch }}">复制代码</button>
+          </div>
+          <pre translate="no">{{ code_touch }}</pre>
+        </div>
+        <p class="home-code-note">支持无障碍、Shizuku 与 Root 多通道无缝切换，脚本层代码完全一致。</p>
+      </div>
+
+      <div class="home-code-panel" role="tabpanel" id="panelLuaGuard" aria-labelledby="tabLuaGuard" hidden>
+        {% set code_guard = "-- 电量温度保护 + 最大运行时长护栏\nlocal startAt = os.time()\nwhile os.time() - startAt < 1800 do\n  local bat = device.battery()\n  if bat.level < 15 or bat.temp > 43.0 then\n    log.warn(\"触发设备安全护栏，自动暂停任务\")\n    break\n  end\n  runDailyStep()\n  sleep(1500)\nend" %}
+        <div class="code-card">
+          <div class="code-card-head">
+            <span translate="no">safety_guard.lua</span>
+            <button type="button" class="btn btn-sm" data-copy="{{ code_guard }}">复制代码</button>
+          </div>
+          <pre translate="no">{{ code_guard }}</pre>
+        </div>
+        <p class="home-code-note">配合内置 5 段 Cron 定时任务与音量下键急停，长时间无人值守运行更稳妥。</p>
+      </div>
+
+      <div class="home-code-panel" role="tabpanel" id="panelLuaExt" aria-labelledby="tabLuaExt" hidden>
+        {% set code_ext = "-- 从本站点直接拉取扩展资源并校验 SHA-256\nlocal meta = http.getJson(\"" ~ request.url_root ~ "api/v1/extensions/ocr-zh\")\nif meta and meta.downloadUrl then\n  local ok = http.download(meta.downloadUrl, \"/sdcard/AutoLua/ext/ocr-zh.zip\")\n  assert(ok and crypto.sha256File(\"/sdcard/AutoLua/ext/ocr-zh.zip\") == meta.sha256)\n  log.info(\"扩展资源同步完成：v\" .. meta.version)\nend" %}
+        <div class="code-card">
+          <div class="code-card-head">
+            <span translate="no">sync_extension.lua</span>
+            <button type="button" class="btn btn-sm" data-copy="{{ code_ext }}">复制代码</button>
+          </div>
+          <pre translate="no">{{ code_ext }}</pre>
+        </div>
+        <p class="home-code-note">脚本可直接对接本站扩展资源接口，实现词库、模型与配置的热更新闭环。</p>
+      </div>
+    </div>
+
+    <!-- 右：在线实测公开 JSON 接口 -->
+    <div class="card home-demo-card" id="homeApiTester">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <h3 style="margin:0;">公开 API 在线实测</h3>
+        <span class="home-api-status" id="homeApiStatus">
+          <span class="home-status-pill" id="homeApiStatusPill">就绪</span>
+          <span class="muted" id="homeApiLatency"></span>
+        </span>
+      </div>
+
+      <div class="home-tab-bar" role="group" aria-label="选择要测试的公开接口">
+        <button type="button" class="home-tab-btn" data-api-path="{{ url_for('api_latest_apk') }}" aria-pressed="true" translate="no">latest-apk</button>
+        <button type="button" class="home-tab-btn" data-api-path="{{ url_for('api_apks') }}" aria-pressed="false" translate="no">apks</button>
+        <button type="button" class="home-tab-btn" data-api-path="{{ url_for('api_scripts') }}" aria-pressed="false" translate="no">scripts</button>
+        <button type="button" class="home-tab-btn" data-api-path="{{ url_for('api_extensions') }}" aria-pressed="false" translate="no">extensions</button>
+      </div>
+
+      <div class="home-api-bar">
+        <code class="home-api-url" id="homeApiUrl" translate="no">GET {{ url_for('api_latest_apk') }}</code>
+        <button type="button" class="btn btn-sm btn-primary" id="homeApiSendBtn">发送请求</button>
+      </div>
+
+      <div class="home-api-output" id="homeApiOutput" aria-busy="false" aria-live="polite">
+        <div class="home-api-output-head">
+          <span translate="no">Response · application/json</span>
+          <button type="button" class="btn btn-sm" id="homeApiCopyBtn" disabled>复制 JSON</button>
+        </div>
+
+        <div class="home-api-skeleton" id="homeApiSkeleton" aria-hidden="true">
+          <div class="home-sk-line w-40"></div>
+          <div class="home-sk-line w-85"></div>
+          <div class="home-sk-line w-65"></div>
+          <div class="home-sk-line w-50"></div>
+        </div>
+
+        <div class="home-api-error" id="homeApiError" role="alert">
+          <span id="homeApiErrorText">请求失败，请重试。</span>
+          <button type="button" class="btn btn-sm" id="homeApiRetryBtn">重试</button>
+        </div>
+
+        <div class="home-api-empty" id="homeApiEmpty">
+          点击「发送请求」即时调用当前站点的真实公开 JSON 接口，查看客户端集成数据结构。
+        </div>
+
+        <pre class="home-api-pre" id="homeApiPre" translate="no" style="display:none;"></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  (function () {
+    /* 1. Lua 示例选项卡（支持点击与左右方向键无障碍切换） */
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"][aria-controls^="panelLua"]'));
+    function activateTab(tab) {
+      tabs.forEach(function (t) {
+        var active = t === tab;
+        t.setAttribute('aria-selected', active ? 'true' : 'false');
+        var panel = document.getElementById(t.getAttribute('aria-controls'));
+        if (panel) panel.hidden = !active;
+      });
+    }
+    tabs.forEach(function (tab, idx) {
+      tab.addEventListener('click', function () { activateTab(tab); });
+      tab.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          var next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+          activateTab(tabs[next]);
+          tabs[next].focus();
+        }
+      });
+    });
+
+    /* 2. 在线实测公开 API（真实 fetch，含 Skeleton/Spinner、竞态保护与错误重试） */
+    var tester = document.getElementById('homeApiTester');
+    if (!tester) return;
+
+    var epBtns = tester.querySelectorAll('[data-api-path]');
+    var urlEl = document.getElementById('homeApiUrl');
+    var sendBtn = document.getElementById('homeApiSendBtn');
+    var retryBtn = document.getElementById('homeApiRetryBtn');
+    var copyBtn = document.getElementById('homeApiCopyBtn');
+    var statusPill = document.getElementById('homeApiStatusPill');
+    var latencyEl = document.getElementById('homeApiLatency');
+    var outputBox = document.getElementById('homeApiOutput');
+    var skeleton = document.getElementById('homeApiSkeleton');
+    var errorBox = document.getElementById('homeApiError');
+    var errorText = document.getElementById('homeApiErrorText');
+    var emptyBox = document.getElementById('homeApiEmpty');
+    var preEl = document.getElementById('homeApiPre');
+
+    var currentPath = epBtns.length ? (epBtns[0].getAttribute('data-api-path') || '/api/v1/latest-apk') : '/api/v1/latest-apk';
+    var lastJsonText = '';
+    var reqSeq = 0;
+
+    epBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        currentPath = btn.getAttribute('data-api-path') || currentPath;
+        epBtns.forEach(function (b) { b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'); });
+        if (urlEl) urlEl.textContent = 'GET ' + currentPath;
+        runRequest();
+      });
+    });
+
+    function setLoading(on) {
+      if (outputBox) outputBox.setAttribute('aria-busy', on ? 'true' : 'false');
+      if (on) {
+        if (errorBox) errorBox.classList.remove('is-visible');
+        if (emptyBox) emptyBox.style.display = 'none';
+        if (preEl) preEl.style.display = 'none';
+        if (skeleton) skeleton.classList.add('is-visible');
+        if (sendBtn) {
+          sendBtn.disabled = true;
+          sendBtn.innerHTML = '<span class="home-spinner" aria-hidden="true"></span><span>请求中…</span>';
+        }
+      } else {
+        if (skeleton) skeleton.classList.remove('is-visible');
+        if (sendBtn) {
+          sendBtn.disabled = false;
+          sendBtn.textContent = '发送请求';
+        }
+      }
+    }
+
+    function runRequest() {
+      var seq = ++reqSeq;
+      var t0 = performance.now();
+      setLoading(true);
+      fetch(currentPath, { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+        .then(function (resp) {
+          var elapsed = Math.round(performance.now() - t0);
+          return resp.text().then(function (raw) {
+            return { ok: resp.ok, status: resp.status, elapsed: elapsed, raw: raw };
+          });
+        })
+        .then(function (res) {
+          if (seq !== reqSeq) return;
+          var formatted = res.raw;
+          try {
+            formatted = JSON.stringify(JSON.parse(res.raw), null, 2);
+          } catch (e) {}
+          lastJsonText = formatted;
+          if (statusPill) {
+            statusPill.textContent = 'HTTP ' + res.status;
+            statusPill.className = 'home-status-pill ' + (res.ok ? 'is-ok' : 'is-err');
+          }
+          if (latencyEl) latencyEl.textContent = res.elapsed + ' ms';
+          if (preEl) {
+            preEl.textContent = formatted;
+            preEl.style.display = '';
+          }
+          if (copyBtn) {
+            copyBtn.disabled = false;
+            copyBtn.textContent = '复制 JSON';
+          }
+          setLoading(false);
+        })
+        .catch(function (err) {
+          if (seq !== reqSeq) return;
+          setLoading(false);
+          if (statusPill) {
+            statusPill.textContent = '网络异常';
+            statusPill.className = 'home-status-pill is-err';
+          }
+          if (latencyEl) latencyEl.textContent = '';
+          if (errorText) errorText.textContent = '请求 ' + currentPath + ' 失败（' + (err && err.message ? err.message : '网络中断') + '）。';
+          if (errorBox) errorBox.classList.add('is-visible');
+        });
+    }
+
+    if (sendBtn) sendBtn.addEventListener('click', runRequest);
+    if (retryBtn) retryBtn.addEventListener('click', runRequest);
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        if (!lastJsonText || !navigator.clipboard) return;
+        navigator.clipboard.writeText(lastJsonText).then(function () {
+          copyBtn.textContent = '已复制';
+          setTimeout(function () { copyBtn.textContent = '复制 JSON'; }, 1500);
+        }).catch(function () {});
+      });
+    }
+  })();
+</script>
+
+<section aria-labelledby="quickstart-heading">
+  <h2 id="quickstart-heading">使用说明与客户端接口</h2>
+  <div class="grid-2">
+    <div class="card">
+      <h3>快速上手</h3>
+      <ol style="margin:10px 0 0; padding-left:20px; color:var(--muted); font-size:13.5px; line-height:1.85;">
+        <li>在 <a href="{{ url_for('releases') }}" style="text-decoration:underline; color:var(--fg);">版本中心</a> 下载对应架构（arm64-v8a / x86_64 等）的 Release APK，按需开启无障碍或 Shizuku 权限。</li>
+        <li>在 <a href="{{ url_for('scripts') }}" style="text-decoration:underline; color:var(--fg);">脚本广场</a> 获取或发布 `.zip` 脚本包，随时可更新版本或删除。</li>
+        <li>软件内部直接请求 <a href="{{ url_for('extensions') }}" style="text-decoration:underline; color:var(--fg);">扩展资源</a> 接口即可拉取词库、模型或依赖文件。</li>
+        <li>欢迎在 <a href="{{ url_for('guestbook') }}" style="text-decoration:underline; color:var(--fg);">留言板</a> 匿名反馈问题或提交功能建议。</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h3>客户端拉取 API</h3>
+      <p class="muted" style="margin:4px 0 0;">以下公开接口均返回标准 JSON，无需登录即可在客户端集成：</p>
+      <div class="code-card">
+        <div class="code-card-head">
+          <span translate="no">HTTP · JSON</span>
+          <button type="button" class="btn btn-sm" data-copy="GET {{ request.url_root }}api/v1/latest-apk&#10;GET {{ request.url_root }}api/v1/apks&#10;GET {{ request.url_root }}api/v1/scripts&#10;GET {{ request.url_root }}api/v1/extensions">复制接口</button>
+        </div>
+        <pre translate="no">GET {{ request.url_root }}api/v1/latest-apk
+GET {{ request.url_root }}api/v1/apks
+GET {{ request.url_root }}api/v1/scripts
+GET {{ request.url_root }}api/v1/scripts/&lt;id&gt;/inspect
+GET {{ request.url_root }}api/v1/extensions
+GET {{ request.url_root }}api/v1/extensions/&lt;slug&gt;
+GET {{ request.url_root }}api/v1/extensions/&lt;slug&gt;/download
+GET {{ request.url_root }}api/v1/search?q=&lt;keyword&gt;</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+{% if latest_apk %}
+<section aria-labelledby="latest-apk-heading" style="margin-top:28px;">
+  <div class="card">
+    <div class="row" style="align-items:center;">
+      <div class="grow">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <h3 id="latest-apk-heading" style="margin:0;">当前最新版本 · <span translate="no">v{{ latest_apk.version }}</span></h3>
+          <span class="badge badge-accent" translate="no">{{ latest_apk.abi }}</span>
+          <span class="badge tabular">{{ latest_apk.size_bytes | fmt_size }}</span>
+        </div>
+        {% if latest_apk.changelog %}
+          <p class="muted" style="margin:8px 0 0; white-space:pre-wrap;">{{ latest_apk.changelog }}</p>
+        {% endif %}
+        <div class="meta">
+          <span>发布时间：<time data-ts="{{ latest_apk.created_at }}">{{ latest_apk.created_at | fmt_time }}</time></span>
+          <span>下载次数：<span data-num="{{ latest_apk.downloads }}">{{ latest_apk.downloads }}</span></span>
+        </div>
+        <div class="muted mono" style="margin-top:6px;" translate="no">SHA-256: {{ latest_apk.sha256 }}</div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn btn-sm" data-copy="{{ latest_apk.sha256 }}">复制 SHA-256</button>
+        <a class="btn btn-sm" href="{{ url_for('releases') }}">全部版本</a>
+        <a class="btn btn-primary" href="{{ url_for('download_apk', apk_id=latest_apk.id) }}">立即下载 APK</a>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+
+<section aria-labelledby="recent-scripts-heading" style="margin-top:32px;">
+  <div class="row" style="align-items:center; margin-bottom:14px;">
+    <h2 id="recent-scripts-heading" style="margin:0;">最新社区脚本</h2>
+    <a class="btn btn-sm" href="{{ url_for('scripts') }}">浏览全部脚本</a>
+  </div>
+  {% if recent_scripts %}
+  <div class="grid-3">
+    {% for s in recent_scripts %}
+    <article class="card card-hover" style="display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <h3 style="margin:0; font-size:15px; overflow-wrap:anywhere;">{{ s.name }}</h3>
+        <span class="badge badge-accent" translate="no">v{{ s.version }}</span>
+        <span class="badge">{{ s.category }}</span>
+      </div>
+      <p class="muted" style="margin:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:2.9em;">
+        {{ s.description or '标准 AutoLua .zip 脚本包，支持在线预览包内结构与源码。' }}
+      </p>
+      <div class="meta" style="margin-top:auto; padding-top:4px;">
+        <span translate="no">{{ s.author_name }}</span>
+        <span>{{ s.size_bytes | fmt_size }}</span>
+        <span>下载 <span data-num="{{ s.downloads }}">{{ s.downloads }}</span></span>
+      </div>
+      <div class="actions" style="padding-top:8px; border-top:1px solid var(--border);">
+        <a class="btn btn-sm grow" href="{{ url_for('scripts', inspect=s.id) }}">预览内容</a>
+        <a class="btn btn-sm btn-primary" href="{{ url_for('download_script', script_id=s.id) }}">下载</a>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <p>脚本广场还没有公开的 <code>.zip</code> 脚本包，欢迎登录后发布首个社区脚本。</p>
+    <a class="btn btn-sm btn-primary" href="{{ url_for('scripts') }}">前往脚本广场</a>
+  </div>
+  {% endif %}
+</section>
+
+{% endblock %}

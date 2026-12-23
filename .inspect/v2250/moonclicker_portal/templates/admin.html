@@ -1,0 +1,1243 @@
+{% extends "base.html" %}
+{% block title %}管理后台 — AutoLua{% endblock %}
+{% block robots %}noindex, nofollow{% endblock %}
+{% block content %}
+
+<style>
+  .adm-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .adm-head h1 { margin: 0 0 6px; }
+
+  /* 运维概览 KPI 条 */
+  .adm-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin: 18px 0 20px;
+  }
+  .adm-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.14s ease;
+  }
+  a.adm-stat:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+    transform: translateY(-1px);
+  }
+  .adm-stat-label {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .adm-stat-val {
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+  }
+  .adm-stat-val.is-warn { color: var(--warn-fg); }
+  .adm-stat-val.is-accent { color: var(--accent); }
+
+  /* 列表内即时筛选工具条 */
+  .adm-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    border-radius: 10px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+  }
+  .adm-toolbar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 0;
+  }
+  .adm-toolbar input[type="search"] {
+    max-width: 260px;
+    min-width: 150px;
+    flex: 1;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  .adm-filter-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .adm-filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    line-height: 1.2;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    cursor: pointer;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+  }
+  .adm-filter-pill:hover {
+    color: var(--fg);
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+  .adm-filter-pill[aria-pressed="true"] {
+    color: var(--primary-fg);
+    background: var(--primary);
+    border-color: var(--primary);
+    font-weight: 600;
+  }
+  .adm-match-meta {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .adm-status-pending {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    border: 1px solid var(--warn-border);
+  }
+  .adm-status-replied {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+    border: 1px solid var(--ok-border);
+  }
+
+  /* Loading & Error States */
+  @keyframes admShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  @keyframes admSpin { to { transform: rotate(360deg); } }
+
+  .adm-spinner {
+    display: inline-block;
+    width: 13px;
+    height: 13px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: admSpin 0.65s linear infinite;
+  }
+  .adm-skeleton {
+    display: none;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin: 18px 0 20px;
+  }
+  .adm-skeleton.is-visible { display: grid; }
+  .adm-sk-card {
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .adm-sk-line {
+    height: 13px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
+    background-size: 200% 100%;
+    animation: admShimmer 1.3s ease-in-out infinite;
+  }
+  .adm-sk-line.w-50 { width: 50%; }
+  .adm-sk-line.w-70 { width: 70%; height: 22px; }
+
+  .adm-error {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    margin: 0 0 16px;
+    border-radius: 10px;
+    border: 1px solid var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 13.5px;
+  }
+  .adm-error.is-visible { display: flex; }
+
+  @media (max-width: 640px) {
+    .adm-stats, .adm-skeleton { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .adm-head { align-items: flex-start; }
+  }
+
+  /* 磁盘存储分布可视化条 */
+  .adm-storage-card {
+    padding: 13px 16px;
+    margin: -6px 0 20px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .adm-storage-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .adm-storage-head strong { color: var(--fg); }
+  .adm-storage-track {
+    display: flex;
+    width: 100%;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    overflow: hidden;
+    gap: 2px;
+  }
+  .adm-storage-seg {
+    height: 100%;
+    transition: width 0.25s ease;
+    min-width: 0;
+  }
+  .adm-storage-seg.is-apks { background: var(--primary); }
+  .adm-storage-seg.is-exts { background: var(--accent); }
+  .adm-storage-seg.is-scripts { background: var(--ok-fg); }
+  .adm-storage-legend {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+    font-size: 12.5px;
+  }
+  .adm-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--fg-soft);
+    text-decoration: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .adm-legend-item:hover { color: var(--fg); text-decoration: underline; }
+  .adm-legend-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .adm-legend-dot.is-apks { background: var(--primary); }
+  .adm-legend-dot.is-exts { background: var(--accent); }
+  .adm-legend-dot.is-scripts { background: var(--ok-fg); }
+
+
+  /* 运行环境与数据库健康概览条 */
+  .adm-health-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 18px;
+    flex-wrap: wrap;
+    padding: 11px 16px;
+    margin: -10px 0 20px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .adm-health-items {
+    display: flex;
+    align-items: center;
+    gap: 8px 18px;
+    flex-wrap: wrap;
+  }
+  .adm-health-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .adm-health-item strong {
+    color: var(--fg);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .adm-health-item strong.is-warn { color: var(--warn-fg); }
+  .adm-health-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ok-fg);
+    flex-shrink: 0;
+  }
+  .adm-health-dot.is-warn { background: var(--warn-fg); }
+
+  /* API 令牌页跨平台 CI/CD 命令面板 */
+  .adm-ci-panel .code-card-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .adm-ci-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .adm-ci-tab {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    border-radius: 6px;
+    padding: 3px 9px;
+    font-size: 12px;
+    line-height: 1.45;
+    cursor: pointer;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+  }
+  .adm-ci-tab:hover {
+    color: var(--fg);
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+  }
+  .adm-ci-tab[aria-selected="true"] {
+    color: var(--primary-fg);
+    background: var(--primary);
+    border-color: var(--primary);
+    font-weight: 600;
+  }
+  .adm-ci-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+</style>
+
+<div class="adm-head">
+  <div class="grow">
+    <h1>管理后台</h1>
+    <p class="muted" style="margin:0;">集中管理 APK 版本发布与回滚、客户端扩展文件、脚本审核、留言板、API 上传令牌与注册用户。</p>
+  </div>
+  <button type="button" class="btn btn-sm" id="refreshAdminBtn" aria-label="刷新后台运维概览数据">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+    <span>刷新概览</span>
+  </button>
+</div>
+
+<!-- KPI 骨架屏（加载态） -->
+<div class="adm-skeleton" id="admSkeleton" aria-hidden="true">
+  <div class="adm-sk-card"><div class="adm-sk-line w-50"></div><div class="adm-sk-line w-70"></div></div>
+  <div class="adm-sk-card"><div class="adm-sk-line w-50"></div><div class="adm-sk-line w-70"></div></div>
+  <div class="adm-sk-card"><div class="adm-sk-line w-50"></div><div class="adm-sk-line w-70"></div></div>
+  <div class="adm-sk-card"><div class="adm-sk-line w-50"></div><div class="adm-sk-line w-70"></div></div>
+</div>
+
+<!-- 运维概览指标 -->
+<div class="adm-stats" id="admStats" aria-label="全站运维概览" aria-busy="false">
+  <a class="adm-stat" href="{{ url_for('admin', tab='guestbook') }}">
+    <span class="adm-stat-label">待回复留言</span>
+    <span class="adm-stat-val {% if admin_metrics.pending_guestbook > 0 %}is-warn{% endif %}" id="admStatPending" data-num="{{ admin_metrics.pending_guestbook }}">{{ admin_metrics.pending_guestbook }}</span>
+  </a>
+  <div class="adm-stat">
+    <span class="adm-stat-label">全站累计下载</span>
+    <span class="adm-stat-val" id="admStatDownloads" data-num="{{ admin_metrics.total_downloads }}">{{ admin_metrics.total_downloads }}</span>
+  </div>
+  <div class="adm-stat">
+    <span class="adm-stat-label">资源存储占用</span>
+    <span class="adm-stat-val" id="admStatStorage">{{ admin_metrics.total_storage_formatted }}</span>
+  </div>
+  <a class="adm-stat" href="{{ url_for('admin', tab='users') }}">
+    <span class="adm-stat-label">注册用户</span>
+    <span class="adm-stat-val" id="admStatUsers" data-num="{{ admin_metrics.counts.users }}">{{ admin_metrics.counts.users }}</span>
+  </a>
+</div>
+
+<!-- 磁盘存储占比分布条 -->
+{% set sb = admin_metrics.storage_breakdown %}
+<section class="adm-storage-card" id="admStorageCard" aria-label="磁盘存储占用分布">
+  <div class="adm-storage-head">
+    <span>资源存储分布</span>
+    <span class="tabular">总计 <strong id="admStorageTotalText">{{ admin_metrics.total_storage_formatted }}</strong></span>
+  </div>
+  <div class="adm-storage-track" role="img" aria-label="APK、扩展与脚本存储占比条">
+    <div class="adm-storage-seg is-apks" id="admBarApks" style="width:{{ sb.apks.pct }}%;"></div>
+    <div class="adm-storage-seg is-exts" id="admBarExts" style="width:{{ sb.extensions.pct }}%;"></div>
+    <div class="adm-storage-seg is-scripts" id="admBarScripts" style="width:{{ sb.scripts.pct }}%;"></div>
+  </div>
+  <div class="adm-storage-legend" id="admStorageLegend">
+    <a class="adm-legend-item" href="{{ url_for('admin', tab='apks') }}">
+      <span class="adm-legend-dot is-apks" aria-hidden="true"></span>
+      <span>APK 安装包：<strong id="admLegApks">{{ sb.apks.formatted }}</strong>（<span id="admPctApks">{{ sb.apks.pct }}</span>%）</span>
+    </a>
+    <a class="adm-legend-item" href="{{ url_for('admin', tab='extensions') }}">
+      <span class="adm-legend-dot is-exts" aria-hidden="true"></span>
+      <span>扩展资源：<strong id="admLegExts">{{ sb.extensions.formatted }}</strong>（<span id="admPctExts">{{ sb.extensions.pct }}</span>%）</span>
+    </a>
+    <a class="adm-legend-item" href="{{ url_for('admin', tab='scripts') }}">
+      <span class="adm-legend-dot is-scripts" aria-hidden="true"></span>
+      <span>社区脚本：<strong id="admLegScripts">{{ sb.scripts.formatted }}</strong>（<span id="admPctScripts">{{ sb.scripts.pct }}</span>%）</span>
+    </a>
+  </div>
+</section>
+
+<!-- 运行环境与数据库健康概览 -->
+{% set sys = admin_metrics.system %}
+<section class="adm-health-strip" id="admHealthStrip" aria-label="系统运行环境与数据库健康">
+  <div class="adm-health-items">
+    <span class="adm-health-item">
+      <span class="adm-health-dot {% if sys.disk_warn %}is-warn{% endif %}" id="admSysDot" aria-hidden="true"></span>
+      <span>SQLite</span>
+      <strong id="admSysDbSize">{{ sys.db_size_formatted }}</strong>
+      <span class="badge" id="admSysJournal" translate="no">{{ sys.journal_mode }}</span>
+    </span>
+    <span class="adm-health-item">
+      <span>磁盘可用</span>
+      <strong id="admSysDiskFree" class="{% if sys.disk_warn %}is-warn{% endif %}">{{ sys.disk_free_formatted }}</strong>
+      <span>（已用 <span id="admSysDiskPct" class="tabular">{{ sys.disk_used_pct }}</span>%）</span>
+    </span>
+    <span class="adm-health-item">
+      <span>本次已运行</span>
+      <strong id="admSysUptime">{{ sys.uptime_formatted }}</strong>
+    </span>
+  </div>
+  <div class="adm-health-items">
+    <span class="adm-health-item" translate="no">Python <strong>{{ sys.python_version }}</strong> · SQLite <strong>{{ sys.sqlite_version }}</strong></span>
+    <span class="adm-health-item">上传上限 <strong>{{ sys.max_upload_mb }}&nbsp;MB</strong></span>
+  </div>
+</section>
+
+<!-- 错误态提示 -->
+<div class="adm-error" id="admError" role="alert">
+  <span id="admErrorText">刷新后台概览数据失败，请重试。</span>
+  <button type="button" class="btn btn-sm" id="retryAdminBtn">重试</button>
+</div>
+
+<nav class="tabs" aria-label="后台功能切换">
+  <a class="tab" href="{{ url_for('admin', tab='apks') }}" {% if active_tab == 'apks' %}aria-current="page"{% endif %}>APK 版本 <span class="badge tabular" id="admTabApks">{{ admin_metrics.counts.apks }}</span></a>
+  <a class="tab" href="{{ url_for('admin', tab='extensions') }}" {% if active_tab == 'extensions' %}aria-current="page"{% endif %}>扩展资源 <span class="badge tabular" id="admTabExtensions">{{ admin_metrics.counts.extensions }}</span></a>
+  <a class="tab" href="{{ url_for('admin', tab='scripts') }}" {% if active_tab == 'scripts' %}aria-current="page"{% endif %}>脚本管理 <span class="badge tabular" id="admTabScripts">{{ admin_metrics.counts.scripts }}</span></a>
+  <a class="tab" href="{{ url_for('admin', tab='guestbook') }}" {% if active_tab == 'guestbook' %}aria-current="page"{% endif %}>
+    留言审核
+    <span class="badge tabular {% if admin_metrics.pending_guestbook > 0 %}badge-accent{% endif %}" id="admTabGuestbook">{{ admin_metrics.counts.guestbook }}</span>
+  </a>
+  <a class="tab" href="{{ url_for('admin', tab='tokens') }}" {% if active_tab == 'tokens' %}aria-current="page"{% endif %}>API 令牌 <span class="badge tabular" id="admTabTokens">{{ admin_metrics.counts.tokens }}</span></a>
+  <a class="tab" href="{{ url_for('admin', tab='users') }}" {% if active_tab == 'users' %}aria-current="page"{% endif %}>用户管理 <span class="badge tabular" id="admTabUsers">{{ admin_metrics.counts.users }}</span></a>
+</nav>
+
+{% if active_tab == 'apks' %}
+<section class="card" aria-labelledby="upload-apk-h">
+  <h2 id="upload-apk-h" style="margin-top:0; font-size:17px;">上传新版本 APK</h2>
+  <form method="post" action="{{ url_for('admin_upload_apk') }}" enctype="multipart/form-data" data-warn-unsaved>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid-3">
+      <div class="field" style="margin-top:0;">
+        <label for="apkVer">版本号</label>
+        <input type="text" id="apkVer" name="version" required maxlength="32" spellcheck="false" autocomplete="off" placeholder="例如：1.1.38…">
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="apkAbi">架构 ABI</label>
+        <select id="apkAbi" name="abi">
+          <option value="arm64-v8a">arm64-v8a（推荐）</option>
+          <option value="universal">universal</option>
+          <option value="x86_64">x86_64（模拟器 / WSA）</option>
+          <option value="x86">x86（32 位模拟器）</option>
+          <option value="armeabi-v7a">armeabi-v7a</option>
+        </select>
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="apkType">构建类型</label>
+        <select id="apkType" name="build_type">
+          <option value="release">release</option>
+          <option value="debug">debug</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label for="apkLog">更新日志（可选）</label>
+      <textarea id="apkLog" name="changelog" maxlength="1000" placeholder="记录本次修复与新增特性…"></textarea>
+    </div>
+    <div class="field">
+      <label for="apkFile">选择 APK 文件（支持 .apk / .zip，最大 {{ max_upload_mb }}&nbsp;MB）</label>
+      <input type="file" id="apkFile" name="file" accept=".apk,.zip" data-hint="支持 .apk / .zip 安装包 · 最大 {{ max_upload_mb }} MB" required>
+    </div>
+    <div style="margin-top:14px;">
+      <button class="btn btn-primary" type="submit" data-loading="上传中…">上传并设为最新</button>
+    </div>
+  </form>
+</section>
+
+<section class="card" style="margin-top:18px;" aria-labelledby="apk-list-h" data-filter-scope="apks">
+  <div class="row" style="align-items:center; margin-bottom:12px;">
+    <h2 id="apk-list-h" style="margin:0; font-size:17px;">已上传 APK 列表</h2>
+    <a class="btn btn-sm" href="{{ url_for('releases') }}">查看前台版本中心</a>
+  </div>
+  {% if apks %}
+  <div class="adm-toolbar">
+    <div class="adm-toolbar-left">
+      <label for="filterApksInput" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">筛选 APK 版本或架构</label>
+      <input type="search" id="filterApksInput" data-filter-input placeholder="按版本号、架构 ABI 实时筛选…" autocomplete="off">
+      <button type="button" class="btn btn-sm btn-ghost" data-filter-clear style="display:none;">清空</button>
+    </div>
+    <span class="adm-match-meta" data-filter-count>共 {{ apks | length }} 条</span>
+  </div>
+  <div class="table-wrap" data-filter-table>
+    <table>
+      <thead>
+        <tr><th>版本</th><th>架构</th><th>大小</th><th>下载</th><th>发布时间</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for a in apks %}
+        <tr data-filter-row data-filter-text="{{ a.version }} {{ a.abi }} {{ a.build_type }}">
+          <td>
+            <strong translate="no">v{{ a.version }}</strong>
+            {% if a.is_latest %}<span class="badge badge-accent" style="margin-left:6px;">最新</span>{% endif %}
+          </td>
+          <td translate="no">{{ a.abi }}</td>
+          <td>{{ a.size_bytes | fmt_size }}</td>
+          <td data-num="{{ a.downloads }}">{{ a.downloads }}</td>
+          <td><time data-ts="{{ a.created_at }}">{{ a.created_at | fmt_time }}</time></td>
+          <td>
+            <div class="actions">
+              <a class="btn btn-sm" href="{{ url_for('download_apk', apk_id=a.id) }}">下载</a>
+              {% if not a.is_latest %}
+              <form method="post" action="{{ url_for('admin_set_latest_apk', apk_id=a.id) }}" style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm" type="submit">设为最新</button>
+              </form>
+              {% endif %}
+              <form method="post" action="{{ url_for('admin_delete_apk', apk_id=a.id) }}"
+                    data-confirm-title="删除 APK v{{ a.version }}？"
+                    data-confirm-body="将从服务器磁盘永久移除该安装包；若为最新版会自动回退至上一版本。"
+                    data-confirm-ok="确认删除 APK"
+                    style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="empty-state" data-filter-empty style="display:none;">
+    <p>没有匹配的 APK 版本记录。</p>
+    <button type="button" class="btn btn-sm" data-filter-clear>重置筛选</button>
+  </div>
+  {% else %}
+  <div class="empty-state"><p>尚未上传任何 APK 安装包。</p></div>
+  {% endif %}
+</section>
+
+{% elif active_tab == 'extensions' %}
+<section class="card" aria-labelledby="upload-ext-h">
+  <h2 id="upload-ext-h" style="margin-top:0; font-size:17px;">上传或覆盖更新扩展资源</h2>
+  <form method="post" action="{{ url_for('admin_upload_extension') }}" enctype="multipart/form-data" data-warn-unsaved>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid-3">
+      <div class="field" style="margin-top:0;">
+        <label for="extSlug">唯一标识 slug（同 slug 自动覆盖更新）</label>
+        <input type="text" id="extSlug" name="slug" required maxlength="64" spellcheck="false" autocomplete="off" placeholder="例如：ocr-zh-model…">
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="extName">显示名称</label>
+        <input type="text" id="extName" name="name" maxlength="60" autocomplete="off" placeholder="例如：中文 OCR 模型包…">
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="extVer">版本号</label>
+        <input type="text" id="extVer" name="version" value="1.0.0" maxlength="24" spellcheck="false" autocomplete="off">
+      </div>
+    </div>
+    <div class="field">
+      <label for="extDesc">用途说明</label>
+      <textarea id="extDesc" name="description" maxlength="500" placeholder="说明客户端拉取路径或解压目录…"></textarea>
+    </div>
+    <div class="field">
+      <label for="extFile">选择扩展文件（任意格式，最大 {{ max_upload_mb }}&nbsp;MB）</label>
+      <input type="file" id="extFile" name="file" data-hint="支持任意格式（模型、词库、依赖包）· 最大 {{ max_upload_mb }} MB" required>
+    </div>
+    <div style="margin-top:14px;">
+      <button class="btn btn-primary" type="submit" data-loading="上传中…">上传扩展资源</button>
+    </div>
+  </form>
+</section>
+
+<section class="card" style="margin-top:18px;" aria-labelledby="ext-list-h" data-filter-scope="extensions">
+  <div class="row" style="align-items:center; margin-bottom:12px;">
+    <h2 id="ext-list-h" style="margin:0; font-size:17px;">已上传扩展列表</h2>
+    <a class="btn btn-sm" href="{{ url_for('extensions') }}">查看前台扩展资源</a>
+  </div>
+  {% if extensions %}
+  <div class="adm-toolbar">
+    <div class="adm-toolbar-left">
+      <label for="filterExtInput" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">筛选扩展 slug 或名称</label>
+      <input type="search" id="filterExtInput" data-filter-input placeholder="按 slug、名称或版本号筛选…" autocomplete="off">
+      <button type="button" class="btn btn-sm btn-ghost" data-filter-clear style="display:none;">清空</button>
+    </div>
+    <span class="adm-match-meta" data-filter-count>共 {{ extensions | length }} 条</span>
+  </div>
+  <div class="table-wrap" data-filter-table>
+    <table>
+      <thead>
+        <tr><th>slug</th><th>名称</th><th>版本</th><th>大小</th><th>拉取</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for e in extensions %}
+        <tr data-filter-row data-filter-text="{{ e.slug }} {{ e.name }} {{ e.version }}">
+          <td class="mono" translate="no">{{ e.slug }}</td>
+          <td><strong>{{ e.name }}</strong></td>
+          <td translate="no">v{{ e.version }}</td>
+          <td>{{ e.size_bytes | fmt_size }}</td>
+          <td data-num="{{ e.downloads }}">{{ e.downloads }}</td>
+          <td>
+            <div class="actions">
+              <button type="button" class="btn btn-sm" data-copy="{{ url_for('download_extension', slug=e.slug, _external=True) }}">复制链接</button>
+              <a class="btn btn-sm" href="{{ url_for('download_extension', slug=e.slug) }}">下载</a>
+              <form method="post" action="{{ url_for('admin_delete_extension', ext_id=e.id) }}"
+                    data-confirm-title="删除扩展「{{ e.name }}」？"
+                    data-confirm-body="删除后客户端将无法继续拉取 {{ e.slug }}。"
+                    data-confirm-ok="确认删除扩展"
+                    style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="empty-state" data-filter-empty style="display:none;">
+    <p>没有匹配的扩展资源记录。</p>
+    <button type="button" class="btn btn-sm" data-filter-clear>重置筛选</button>
+  </div>
+  {% else %}
+  <div class="empty-state"><p>尚未上传任何扩展文件。</p></div>
+  {% endif %}
+</section>
+
+{% elif active_tab == 'scripts' %}
+<section class="card" aria-labelledby="admin-scripts-h" data-filter-scope="scripts">
+  <div class="row" style="align-items:center; margin-bottom:12px;">
+    <h2 id="admin-scripts-h" style="margin:0; font-size:17px;">全部脚本管理</h2>
+    <a class="btn btn-sm" href="{{ url_for('scripts') }}">查看前台脚本广场</a>
+  </div>
+  {% if scripts %}
+  <div class="adm-toolbar">
+    <div class="adm-toolbar-left">
+      <label for="filterScriptsInput" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">筛选脚本名称、分类或作者</label>
+      <input type="search" id="filterScriptsInput" data-filter-input placeholder="按名称、分类或作者实时筛选…" autocomplete="off">
+      <button type="button" class="btn btn-sm btn-ghost" data-filter-clear style="display:none;">清空</button>
+    </div>
+    <span class="adm-match-meta" data-filter-count>共 {{ scripts | length }} 条</span>
+  </div>
+  <div class="table-wrap" data-filter-table>
+    <table>
+      <thead>
+        <tr><th>名称</th><th>版本</th><th>分类</th><th>作者</th><th>大小</th><th>下载</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for s in scripts %}
+        <tr data-filter-row data-filter-text="{{ s.name }} {{ s.version }} {{ s.category }} {{ s.author_name }}">
+          <td><strong>{{ s.name }}</strong></td>
+          <td translate="no">v{{ s.version }}</td>
+          <td>{{ s.category }}</td>
+          <td translate="no">{{ s.author_name }}</td>
+          <td>{{ s.size_bytes | fmt_size }}</td>
+          <td data-num="{{ s.downloads }}">{{ s.downloads }}</td>
+          <td>
+            <div class="actions">
+              <a class="btn btn-sm" href="{{ url_for('scripts', inspect=s.id) }}">预览</a>
+              <a class="btn btn-sm" href="{{ url_for('download_script', script_id=s.id) }}">下载</a>
+              <form method="post" action="{{ url_for('delete_script', script_id=s.id) }}"
+                    data-confirm-title="删除脚本「{{ s.name }}」？"
+                    data-confirm-body="删除后无法恢复。"
+                    data-confirm-ok="确认删除"
+                    style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="empty-state" data-filter-empty style="display:none;">
+    <p>没有匹配的脚本记录。</p>
+    <button type="button" class="btn btn-sm" data-filter-clear>重置筛选</button>
+  </div>
+  {% else %}
+  <div class="empty-state"><p>暂无已发布的脚本。</p></div>
+  {% endif %}
+</section>
+
+{% elif active_tab == 'guestbook' %}
+<section class="card" aria-labelledby="admin-gb-h" data-filter-scope="guestbook">
+  <div class="row" style="align-items:center; margin-bottom:12px;">
+    <h2 id="admin-gb-h" style="margin:0; font-size:17px;">最近留言审核与回复</h2>
+    <a class="btn btn-sm" href="{{ url_for('guestbook') }}">查看前台留言板</a>
+  </div>
+  {% if messages %}
+  <div class="adm-toolbar">
+    <div class="adm-toolbar-left">
+      <label for="filterGbInput" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">筛选留言昵称、分类或正文</label>
+      <input type="search" id="filterGbInput" data-filter-input placeholder="搜索昵称、分类或留言正文…" autocomplete="off">
+      <div class="adm-filter-group" role="group" aria-label="按回复状态筛选留言">
+        <button type="button" class="adm-filter-pill" data-filter-pill="all" aria-pressed="true">全部</button>
+        <button type="button" class="adm-filter-pill" data-filter-pill="pending" aria-pressed="false">待回复</button>
+        <button type="button" class="adm-filter-pill" data-filter-pill="replied" aria-pressed="false">已回复</button>
+      </div>
+      <button type="button" class="btn btn-sm btn-ghost" data-filter-clear style="display:none;">重置</button>
+    </div>
+    <span class="adm-match-meta" data-filter-count>共 {{ messages | length }} 条</span>
+  </div>
+  <div class="table-wrap" data-filter-table>
+    <table>
+      <thead>
+        <tr><th>昵称 / 分类</th><th>联系方式</th><th>内容与官方回复</th><th>时间</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for m in messages %}
+        <tr data-filter-row data-filter-tag="{{ 'replied' if m.admin_reply else 'pending' }}" data-filter-text="{{ m.nickname }} {{ m.category or '讨论' }} {{ m.contact or '' }} {{ m.message }} {{ m.admin_reply or '' }}">
+          <td>
+            <strong>{{ m.nickname }}</strong>
+            <div style="margin-top:4px; display:flex; gap:5px; flex-wrap:wrap;">
+              <span class="badge">{{ m.category or '讨论' }}</span>
+              {% if m.admin_reply %}
+                <span class="adm-status-replied">已回复</span>
+              {% else %}
+                <span class="adm-status-pending">待回复</span>
+              {% endif %}
+            </div>
+          </td>
+          <td class="muted">{{ m.contact or '—' }}</td>
+          <td style="max-width:420px; overflow-wrap:anywhere;">
+            <div>{{ m.message }}</div>
+            {% if m.admin_reply %}
+              <div class="muted" style="margin-top:6px; padding-left:10px; border-left:2px solid var(--accent);">
+                官方回复：{{ m.admin_reply }}
+              </div>
+            {% endif %}
+            <details style="margin-top:6px;">
+              <summary class="muted" style="cursor:pointer; font-size:12px;">{{ '编辑官方回复' if m.admin_reply else '撰写官方回复' }}</summary>
+              <form method="post" action="{{ url_for('reply_message', msg_id=m.id) }}" style="margin-top:8px;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <textarea name="admin_reply" maxlength="1000" style="min-height:68px;" placeholder="输入官方回复内容（留空提交可清空回复）…">{{ m.admin_reply or '' }}</textarea>
+                <div style="margin-top:6px;">
+                  <button class="btn btn-sm btn-primary" type="submit" data-loading="保存中…">保存回复</button>
+                </div>
+              </form>
+            </details>
+          </td>
+          <td><time data-ts="{{ m.created_at }}">{{ m.created_at | fmt_time }}</time></td>
+          <td>
+            <form method="post" action="{{ url_for('delete_message', msg_id=m.id) }}"
+                  data-confirm-title="删除该条留言？"
+                  data-confirm-body="删除后无法恢复。"
+                  data-confirm-ok="确认删除"
+                  style="margin:0;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn btn-sm btn-danger" type="submit">删除</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="empty-state" data-filter-empty style="display:none;">
+    <p>当前筛选条件下没有匹配的留言。</p>
+    <button type="button" class="btn btn-sm" data-filter-clear>重置筛选</button>
+  </div>
+  {% else %}
+  <div class="empty-state"><p>留言板暂无内容。</p></div>
+  {% endif %}
+</section>
+
+{% elif active_tab == 'tokens' %}
+{% if new_token_once %}
+<section class="card" style="margin-bottom:18px; border-color:var(--ok-border); background:var(--ok-bg);" aria-live="polite">
+  <div class="row" style="align-items:center;">
+    <div class="grow">
+      <h2 style="margin:0 0 6px; font-size:16px; color:var(--ok-fg);">新令牌已生成（仅展示这一次，请立即复制保存）</h2>
+      <p class="muted" style="margin:0 0 10px;">备注：<strong>{{ new_token_once.label }}</strong> · 数据库仅保存哈希值，刷新后无法再次查看明文。</p>
+      <div class="code-card" style="margin-top:0;">
+        <div class="code-card-head">
+          <span translate="no">Bearer Token</span>
+          <button type="button" class="btn btn-sm btn-primary" data-copy="{{ new_token_once.raw }}">复制完整令牌</button>
+        </div>
+        <pre translate="no">{{ new_token_once.raw }}</pre>
+      </div>
+      {% set ready_curl = 'curl -X POST ' ~ request.url_root ~ 'api/v1/admin/upload -H "Authorization: Bearer ' ~ new_token_once.raw ~ '" -F "kind=apk" -F "version=1.1.38" -F "abi=arm64-v8a" -F "file=@AutoLua.apk"' %}
+      <div class="code-card">
+        <div class="code-card-head">
+          <span translate="no">可直接执行的上传命令</span>
+          <button type="button" class="btn btn-sm" data-copy="{{ ready_curl }}">复制命令</button>
+        </div>
+        <pre translate="no">{{ ready_curl }}</pre>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<section class="card" aria-labelledby="token-h">
+  <h2 id="token-h" style="margin-top:0; font-size:17px;">API 上传令牌（支持自动化上传与删除）</h2>
+  <form method="post" action="{{ url_for('admin_create_token') }}" class="actions" style="margin-bottom:16px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="tokenLabel" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">令牌备注</label>
+    <input type="text" id="tokenLabel" name="label" maxlength="40" autocomplete="off" placeholder="令牌备注（如 CI / 本地电脑）…" style="max-width:260px;">
+    <button class="btn btn-primary" type="submit" data-loading="生成中…">生成新令牌</button>
+  </form>
+
+  {% if tokens %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>备注</th><th>前缀（仅用于识别）</th><th>创建时间</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for t in tokens %}
+        <tr>
+          <td><strong>{{ t.label }}</strong></td>
+          <td class="mono" translate="no">{{ t.token_prefix }}</td>
+          <td><time data-ts="{{ t.created_at }}">{{ t.created_at | fmt_time }}</time></td>
+          <td>
+            <form method="post" action="{{ url_for('admin_delete_token', token_id=t.id) }}"
+                  data-confirm-title="吊销令牌「{{ t.label }}」？"
+                  data-confirm-body="吊销后使用该令牌的脚本或 CI 将立即失去上传权限。"
+                  data-confirm-ok="确认吊销"
+                  style="margin:0;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn btn-sm btn-danger" type="submit">吊销</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state"><p>尚未创建 API 令牌。</p></div>
+  {% endif %}
+
+  {% set ci_tok = new_token_once.raw if new_token_once else '<完整令牌>' %}
+  {% set ci_default_cmd = 'curl -fSL -X POST "' ~ request.url_root ~ 'api/v1/admin/upload" \\\n  -H "Authorization: Bearer ' ~ ci_tok ~ '" \\\n  -F "kind=apk" -F "version=1.1.38" -F "abi=arm64-v8a" -F "build_type=release" \\\n  -F "changelog=修复已知问题并优化图色性能" -F "file=@AutoLua.apk"' %}
+  <div class="code-card adm-ci-panel" id="admCiPanel" style="margin-top:18px;" data-origin="{{ request.url_root }}" data-token="{{ new_token_once.raw if new_token_once else '' }}">
+    <div class="code-card-head">
+      <div class="adm-ci-tabs" role="tablist" aria-label="选择自动化发布接口场景">
+        <button type="button" class="adm-ci-tab" role="tab" data-ci-scene="apk" aria-selected="true">上传 APK</button>
+        <button type="button" class="adm-ci-tab" role="tab" data-ci-scene="extension" aria-selected="false">上传扩展</button>
+        <button type="button" class="adm-ci-tab" role="tab" data-ci-scene="script" aria-selected="false">上传脚本</button>
+        <button type="button" class="adm-ci-tab" role="tab" data-ci-scene="delete" aria-selected="false">删除资源</button>
+        {% if new_token_once %}
+          <span class="badge badge-accent">已自动填入新令牌</span>
+        {% endif %}
+      </div>
+      <div class="adm-ci-controls">
+        <div class="os-switch" role="group" aria-label="切换终端平台">
+          <button type="button" class="os-switch-btn" data-ci-os="unix" aria-pressed="true" translate="no">Linux / macOS</button>
+          <button type="button" class="os-switch-btn" data-ci-os="win" aria-pressed="false" translate="no">PowerShell</button>
+        </div>
+        <button type="button" class="btn btn-sm" id="admCiCopyBtn" data-copy="{{ ci_default_cmd }}">复制命令</button>
+      </div>
+    </div>
+    <pre id="admCiCode" translate="no">{{ ci_default_cmd }}</pre>
+  </div>
+</section>
+
+{% elif active_tab == 'users' %}
+<section class="card" aria-labelledby="users-h" data-filter-scope="users">
+  <h2 id="users-h" style="margin-top:0; font-size:17px;">注册用户管理</h2>
+  <div class="adm-toolbar">
+    <div class="adm-toolbar-left">
+      <label for="filterUsersInput" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">筛选用户名</label>
+      <input type="search" id="filterUsersInput" data-filter-input placeholder="按用户名实时筛选…" autocomplete="off">
+      <div class="adm-filter-group" role="group" aria-label="按用户角色筛选">
+        <button type="button" class="adm-filter-pill" data-filter-pill="all" aria-pressed="true">全部</button>
+        <button type="button" class="adm-filter-pill" data-filter-pill="admin" aria-pressed="false">管理员</button>
+        <button type="button" class="adm-filter-pill" data-filter-pill="user" aria-pressed="false">普通用户</button>
+      </div>
+      <button type="button" class="btn btn-sm btn-ghost" data-filter-clear style="display:none;">重置</button>
+    </div>
+    <span class="adm-match-meta" data-filter-count>共 {{ users | length }} 条</span>
+  </div>
+  <div class="table-wrap" data-filter-table>
+    <table>
+      <thead>
+        <tr><th>用户名</th><th>角色</th><th>注册时间</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+        <tr data-filter-row data-filter-tag="{{ u.role }}" data-filter-text="{{ u.username }} {{ '管理员' if u.role == 'admin' else '普通用户' }}">
+          <td>
+            <strong translate="no">{{ u.username }}</strong>
+            {% if u.id == me.id %}<span class="badge" style="margin-left:6px;">当前登录</span>{% endif %}
+          </td>
+          <td><span class="badge {% if u.role == 'admin' %}badge-accent{% endif %}">{{ '管理员' if u.role == 'admin' else '普通用户' }}</span></td>
+          <td><time data-ts="{{ u.created_at }}">{{ u.created_at | fmt_time }}</time></td>
+          <td>
+            {% if u.id != me.id %}
+            <div class="actions">
+              <form method="post" action="{{ url_for('admin_toggle_user_role', user_id=u.id) }}" style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm" type="submit">{{ '降为普通用户' if u.role == 'admin' else '设为管理员' }}</button>
+              </form>
+              <form method="post" action="{{ url_for('admin_delete_user', user_id=u.id) }}"
+                    data-confirm-title="删除用户「{{ u.username }}」？"
+                    data-confirm-body="该用户将无法再登录，其已发布的脚本会保留但解除作者关联。"
+                    data-confirm-ok="确认删除用户"
+                    style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+            {% else %}
+            <a class="btn btn-sm btn-ghost" href="{{ url_for('account') }}">前往账号设置</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="empty-state" data-filter-empty style="display:none;">
+    <p>没有匹配的注册用户。</p>
+    <button type="button" class="btn btn-sm" data-filter-clear>重置筛选</button>
+  </div>
+</section>
+{% endif %}
+
+<script>
+  (function () {
+    /* 1. 通用后台表格即时筛选（关键词 + 状态/角色标签） */
+    var scopes = document.querySelectorAll('[data-filter-scope]');
+    scopes.forEach(function (scope) {
+      var input = scope.querySelector('[data-filter-input]');
+      var pills = scope.querySelectorAll('[data-filter-pill]');
+      var clearBtns = scope.querySelectorAll('[data-filter-clear]');
+      var countEl = scope.querySelector('[data-filter-count]');
+      var tableWrap = scope.querySelector('[data-filter-table]');
+      var emptyEl = scope.querySelector('[data-filter-empty]');
+      var rows = scope.querySelectorAll('[data-filter-row]');
+      if (!rows.length) return;
+
+      var activeTag = 'all';
+
+      function applyFilter() {
+        var q = input ? input.value.trim().toLowerCase() : '';
+        var shown = 0;
+        rows.forEach(function (tr) {
+          var text = (tr.getAttribute('data-filter-text') || '').toLowerCase();
+          var tag = tr.getAttribute('data-filter-tag') || '';
+          var matchText = !q || text.indexOf(q) !== -1;
+          var matchTag = activeTag === 'all' || tag === activeTag;
+          var ok = matchText && matchTag;
+          tr.style.display = ok ? '' : 'none';
+          if (ok) shown++;
+        });
+
+        var isFiltered = !!(q || activeTag !== 'all');
+        if (countEl) {
+          countEl.textContent = isFiltered ? ('显示 ' + shown + ' / ' + rows.length + ' 条') : ('共 ' + rows.length + ' 条');
+        }
+        clearBtns.forEach(function (btn) {
+          if (btn.closest('.adm-toolbar')) {
+            btn.style.display = isFiltered ? '' : 'none';
+          }
+        });
+        if (tableWrap) tableWrap.style.display = shown > 0 ? '' : 'none';
+        if (emptyEl) emptyEl.style.display = shown === 0 ? '' : 'none';
+      }
+
+      if (input) input.addEventListener('input', applyFilter);
+
+      pills.forEach(function (pill) {
+        pill.addEventListener('click', function () {
+          activeTag = pill.getAttribute('data-filter-pill') || 'all';
+          pills.forEach(function (p) {
+            p.setAttribute('aria-pressed', p === pill ? 'true' : 'false');
+          });
+          applyFilter();
+        });
+      });
+
+      clearBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (input) input.value = '';
+          activeTag = 'all';
+          pills.forEach(function (p) {
+            p.setAttribute('aria-pressed', p.getAttribute('data-filter-pill') === 'all' ? 'true' : 'false');
+          });
+          applyFilter();
+          if (input) input.focus();
+        });
+      });
+    });
+
+    /* 2. 异步刷新后台运维概览 KPI（含 Skeleton、Spinner、竞态保护与错误重试） */
+    var refreshBtn = document.getElementById('refreshAdminBtn');
+    var retryBtn = document.getElementById('retryAdminBtn');
+    var skeleton = document.getElementById('admSkeleton');
+    var statsBox = document.getElementById('admStats');
+    var errorBox = document.getElementById('admError');
+    var errorText = document.getElementById('admErrorText');
+    if (!refreshBtn || !statsBox) return;
+
+    var reqSeq = 0;
+
+    function fmtNum(n) {
+      try {
+        return new Intl.NumberFormat(navigator.language || 'zh-CN').format(Number(n) || 0);
+      } catch (e) {
+        return String(n || 0);
+      }
+    }
+
+    function setLoading(on) {
+      statsBox.setAttribute('aria-busy', on ? 'true' : 'false');
+      if (on) {
+        errorBox.classList.remove('is-visible');
+        skeleton.classList.add('is-visible');
+        statsBox.style.display = 'none';
+        refreshBtn.disabled = true;
+        refreshBtn.innerHTML = '<span class="adm-spinner" aria-hidden="true"></span><span>刷新中…</span>';
+      } else {
+        skeleton.classList.remove('is-visible');
+        statsBox.style.display = '';
+        refreshBtn.disabled = false;
+        refreshBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>刷新概览</span>';
+      }
+    }
+
+    function refreshOverview() {
+      var seq = ++reqSeq;
+      setLoading(true);
+      fetch('{{ url_for("api_admin_overview") }}', {
+        headers: { 'Accept': 'application/json' },
+        cache: 'no-store'
+      })
+        .then(function (resp) {
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          return resp.json();
+        })
+        .then(function (data) {
+          if (seq !== reqSeq) return;
+          var elPending = document.getElementById('admStatPending');
+          var elDl = document.getElementById('admStatDownloads');
+          var elStorage = document.getElementById('admStatStorage');
+          var elUsers = document.getElementById('admStatUsers');
+          var counts = data.counts || {};
+
+          if (elPending && typeof data.pendingGuestbook === 'number') {
+            elPending.textContent = fmtNum(data.pendingGuestbook);
+            elPending.classList.toggle('is-warn', data.pendingGuestbook > 0);
+          }
+          if (elDl && typeof data.totalDownloads === 'number') {
+            elDl.textContent = fmtNum(data.totalDownloads);
+          }
+          if (elStorage && data.totalStorageFormatted) {
+            elStorage.textContent = data.totalStorageFormatted;
+          }
+          var totalTxt = document.getElementById('admStorageTotalText');
+          if (totalTxt && data.totalStorageFormatted) totalTxt.textContent = data.totalStorageFormatted;
+          var sb = data.storageBreakdown || {};
+          [
+            ['apks', 'admBarApks', 'admLegApks', 'admPctApks'],
+            ['extensions', 'admBarExts', 'admLegExts', 'admPctExts'],
+            ['scripts', 'admBarScripts', 'admLegScripts', 'admPctScripts']
+          ].forEach(function (item) {
+            var part = sb[item[0]];
+            if (!part) return;
+            var bar = document.getElementById(item[1]);
+            var leg = document.getElementById(item[2]);
+            var pct = document.getElementById(item[3]);
+            if (bar) bar.style.width = (part.pct || 0) + '%';
+            if (leg && part.formatted) leg.textContent = part.formatted;
+            if (pct) pct.textContent = String(part.pct || 0);
+          });
+          if (elUsers && typeof counts.users === 'number') {
+            elUsers.textContent = fmtNum(counts.users);
+          }
+
+          var tabMap = {
+            admTabApks: counts.apks,
+            admTabExtensions: counts.extensions,
+            admTabScripts: counts.scripts,
+            admTabGuestbook: counts.guestbook,
+            admTabTokens: counts.tokens,
+            admTabUsers: counts.users
+          };
+          Object.keys(tabMap).forEach(function (id) {
+            var badge = document.getElementById(id);
+            if (badge && typeof tabMap[id] === 'number') {
+              badge.textContent = String(tabMap[id]);
+              if (id === 'admTabGuestbook') {
+                badge.classList.toggle('badge-accent', (data.pendingGuestbook || 0) > 0);
+              }
+            }
+          });
+
+          var sys = data.system || null;
+          if (sys) {
+            var elDb = document.getElementById('admSysDbSize');
+            var elJm = document.getElementById('admSysJournal');
+            var elDf = document.getElementById('admSysDiskFree');
+            var elDp = document.getElementById('admSysDiskPct');
+            var elUp = document.getElementById('admSysUptime');
+            var elDot = document.getElementById('admSysDot');
+            if (elDb && sys.db_size_formatted) elDb.textContent = sys.db_size_formatted;
+            if (elJm && sys.journal_mode) elJm.textContent = sys.journal_mode;
+            if (elDf && sys.disk_free_formatted) {
+              elDf.textContent = sys.disk_free_formatted;
+              elDf.classList.toggle('is-warn', !!sys.disk_warn);
+            }
+            if (elDp && typeof sys.disk_used_pct === 'number') elDp.textContent = String(sys.disk_used_pct);
+            if (elUp && sys.uptime_formatted) elUp.textContent = sys.uptime_formatted;
+            if (elDot) elDot.classList.toggle('is-warn', !!sys.disk_warn);
+          }
+
+          setLoading(false);
+        })
+        .catch(function (err) {
+          if (seq !== reqSeq) return;
+          setLoading(false);
+          errorText.textContent = '刷新后台概览数据失败（' + (err && err.message ? err.message : '网络异常') + '），请重试。';
+          errorBox.classList.add('is-visible');
+        });
+    }
+
+    refreshBtn.addEventListener('click', refreshOverview);
+    if (retryBtn) retryBtn.addEventListener('click', refreshOverview);
+
+    /* 3. API 令牌页跨平台 CI/CD 命令生成器 */
+    var ciPanel = document.getElementById('admCiPanel');
+    if (ciPanel) {
+      var ciOrigin = ciPanel.getAttribute('data-origin') || (window.location.origin + '/');
+      var ciToken = ciPanel.getAttribute('data-token') || '<完整令牌>';
+      var ciCodeEl = document.getElementById('admCiCode');
+      var ciCopyBtn = document.getElementById('admCiCopyBtn');
+      var sceneBtns = ciPanel.querySelectorAll('[data-ci-scene]');
+      var osBtns = ciPanel.querySelectorAll('[data-ci-os]');
+      var activeScene = 'apk';
+      var activeOs = 'unix';
+
+      try {
+        var savedOs = localStorage.getItem('autolua-verify-os');
+        if (savedOs === 'win' || savedOs === 'unix') {
+          activeOs = savedOs;
+        } else if (/win/i.test((navigator.platform || '') + ' ' + (navigator.userAgent || ''))) {
+          activeOs = 'win';
+        }
+      } catch (e) {}
+
+      function buildCiCmd(scene, os) {
+        var isWin = os === 'win';
+        var bin = isWin ? 'curl.exe' : 'curl';
+        var cont = isWin ? ' `' : ' \\';
+        var uploadUrl = ciOrigin + 'api/v1/admin/upload';
+        if (scene === 'apk') {
+          return (
+            bin + ' -fSL -X POST "' + uploadUrl + '"' + cont + '\n' +
+            '  -H "Authorization: Bearer ' + ciToken + '"' + cont + '\n' +
+            '  -F "kind=apk" -F "version=1.1.38" -F "abi=arm64-v8a" -F "build_type=release"' + cont + '\n' +
+            '  -F "changelog=修复已知问题并优化图色性能" -F "file=@AutoLua.apk"'
+          );
+        }
+        if (scene === 'extension') {
+          return (
+            bin + ' -fSL -X POST "' + uploadUrl + '"' + cont + '\n' +
+            '  -H "Authorization: Bearer ' + ciToken + '"' + cont + '\n' +
+            '  -F "kind=extension" -F "slug=ocr-zh" -F "name=中文 OCR 词库" -F "version=1.0.0"' + cont + '\n' +
+            '  -F "file=@ocr-zh.zip"'
+          );
+        }
+        if (scene === 'script') {
+          return (
+            bin + ' -fSL -X POST "' + uploadUrl + '"' + cont + '\n' +
+            '  -H "Authorization: Bearer ' + ciToken + '"' + cont + '\n' +
+            '  -F "kind=script" -F "name=日常自动签到" -F "version=1.0.0" -F "category=日常"' + cont + '\n' +
+            '  -F "file=@daily-checkin.zip"'
+          );
+        }
+        return (
+          '# 删除指定 APK / 扩展 / 脚本\n' +
+          bin + ' -fSL -X DELETE "' + ciOrigin + 'api/v1/admin/apks/1" -H "Authorization: Bearer ' + ciToken + '"\n' +
+          bin + ' -fSL -X DELETE "' + ciOrigin + 'api/v1/admin/extensions/ocr-zh" -H "Authorization: Bearer ' + ciToken + '"\n' +
+          bin + ' -fSL -X DELETE "' + ciOrigin + 'api/v1/admin/scripts/1" -H "Authorization: Bearer ' + ciToken + '"'
+        );
+      }
+
+      function renderCiPanel() {
+        sceneBtns.forEach(function (btn) {
+          btn.setAttribute('aria-selected', btn.getAttribute('data-ci-scene') === activeScene ? 'true' : 'false');
+        });
+        osBtns.forEach(function (btn) {
+          btn.setAttribute('aria-pressed', btn.getAttribute('data-ci-os') === activeOs ? 'true' : 'false');
+        });
+        var cmd = buildCiCmd(activeScene, activeOs);
+        if (ciCodeEl) ciCodeEl.textContent = cmd;
+        if (ciCopyBtn) ciCopyBtn.setAttribute('data-copy', cmd);
+      }
+
+      sceneBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          activeScene = btn.getAttribute('data-ci-scene') || 'apk';
+          renderCiPanel();
+        });
+      });
+      osBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          activeOs = btn.getAttribute('data-ci-os') || 'unix';
+          try { localStorage.setItem('autolua-verify-os', activeOs); } catch (e) {}
+          renderCiPanel();
+        });
+      });
+      renderCiPanel();
+    }
+  })();
+</script>
+
+{% endblock %}

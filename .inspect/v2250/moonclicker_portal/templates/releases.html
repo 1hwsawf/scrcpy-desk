@@ -1,0 +1,652 @@
+{% extends "base.html" %}
+{% block title %}版本中心 — AutoLua{% endblock %}
+{% block meta_description %}AutoLua 版本中心：下载各架构（arm64-v8a、x86_64 等）官方 APK 安装包，查看完整更新日志与 SHA-256 完整性校验命令。{% endblock %}
+{% block content %}
+
+<style>
+  .release-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  .release-head h1 { margin: 0 0 6px; }
+  .release-stats {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  /* Featured Latest Release */
+  .release-featured {
+    position: relative;
+    background: var(--surface);
+    border: 1px solid var(--accent-border);
+    border-radius: 14px;
+    padding: 22px;
+    margin-bottom: 22px;
+  }
+  .release-featured-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 720px) {
+    .release-featured-grid { grid-template-columns: 1fr; }
+  }
+
+  /* Filter Toolbar */
+  .filter-bar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-bottom: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .filter-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .pill-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .pill-label {
+    font-size: 12px;
+    color: var(--muted);
+    margin-right: 2px;
+    white-space: nowrap;
+  }
+  .filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+  }
+  .filter-pill:hover {
+    color: var(--fg);
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+  .filter-pill[aria-current="page"] {
+    color: var(--primary-fg);
+    background: var(--primary);
+    border-color: var(--primary);
+    font-weight: 600;
+  }
+
+  /* Timeline */
+  .timeline {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-left: 26px;
+  }
+  .timeline::before {
+    content: "";
+    position: absolute;
+    left: 7px;
+    top: 12px;
+    bottom: 12px;
+    width: 1px;
+    background: var(--border);
+  }
+  .timeline-item {
+    position: relative;
+  }
+  .timeline-dot {
+    position: absolute;
+    left: -24px;
+    top: 22px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--bg);
+    border: 2px solid var(--border-strong);
+  }
+  .timeline-item.is-latest .timeline-dot {
+    background: var(--accent);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  @media (max-width: 600px) {
+    .timeline { padding-left: 0; }
+    .timeline::before, .timeline-dot { display: none; }
+  }
+
+  .changelog-box {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    font-size: 13.5px;
+    color: var(--fg-soft);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.65;
+  }
+
+  .checksum-details {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .checksum-details summary {
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--muted);
+    user-select: none;
+  }
+  .checksum-details summary:hover { color: var(--fg); }
+
+  /* Skeleton Loading State */
+  @keyframes shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  .skeleton-list {
+    display: none;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .skeleton-list.is-visible { display: flex; }
+  .skeleton-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .skeleton-line {
+    height: 14px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.3s ease-in-out infinite;
+  }
+  .skeleton-line.w-30 { width: 30%; height: 18px; }
+  .skeleton-line.w-70 { width: 70%; }
+  .skeleton-line.w-45 { width: 45%; }
+
+  /* Inline Error State */
+  .release-error {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    border-radius: 10px;
+    border: 1px solid var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 13.5px;
+    margin-bottom: 16px;
+  }
+  .release-error.is-visible { display: flex; }
+
+  /* Inline Spinner */
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+  .spinner {
+    display: inline-block;
+    width: 13px;
+    height: 13px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+  }
+
+  /* 版本锚点直链与精准定位高亮 */
+  .timeline-item {
+    scroll-margin-top: 84px;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+  .timeline-item:target,
+  .timeline-item.is-targeted {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .release-anchor {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 500;
+    text-decoration: none;
+    padding: 0 4px;
+    border-radius: 4px;
+    opacity: 0.55;
+    transition: opacity 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+  }
+  .timeline-item:hover .release-anchor,
+  .release-anchor:focus-visible,
+  .timeline-item:target .release-anchor {
+    opacity: 1;
+    color: var(--accent);
+  }
+  .release-anchor:hover {
+    background: var(--accent-soft);
+  }
+</style>
+
+<div class="release-head">
+  <div class="grow">
+    <h1>版本中心</h1>
+    <p class="muted" style="margin:0;">浏览 <span translate="no">AutoLua</span> 全量发行版本、架构安装包与更新日志，支持 SHA-256 完整性校验与历史版本回退。</p>
+  </div>
+  <div class="release-stats">
+    <span class="stat-pill">发行版本 <strong class="tabular" id="statTotalCount" data-num="{{ total_count }}">{{ total_count }}</strong></span>
+    <span class="stat-pill">累计下载 <strong class="tabular" id="statTotalDownloads" data-num="{{ total_downloads }}">{{ total_downloads }}</strong></span>
+    <button type="button" class="btn btn-sm" id="refreshReleasesBtn" aria-label="刷新版本列表">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+      <span>刷新</span>
+    </button>
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('releases_feed_xml') }}" target="_blank" rel="noopener" title="使用 RSS / Atom 阅读器订阅新版本发布">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg>
+      <span>Atom 订阅</span>
+    </a>
+    {% if me and me.role == 'admin' %}
+      <a class="btn btn-sm btn-primary" href="{{ url_for('admin', tab='apks') }}">发布新版本</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if latest_apk and not q and not active_abi and not active_build_type %}
+<section class="release-featured" aria-labelledby="featured-release-h">
+  <div class="release-featured-grid">
+    <div class="grow">
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <span class="badge badge-accent">推荐最新</span>
+        <h2 id="featured-release-h" style="margin:0; font-size:21px;" translate="no">AutoLua v{{ latest_apk.version }}</h2>
+        <span class="badge" translate="no">{{ latest_apk.abi }}</span>
+        <span class="badge" translate="no">{{ latest_apk.build_type }}</span>
+      </div>
+      {% if latest_apk.changelog %}
+        <div class="changelog-box">{{ latest_apk.changelog }}</div>
+      {% else %}
+        <p class="muted" style="margin:10px 0 0;">常规稳定性与兼容性构建更新。</p>
+      {% endif %}
+      <div class="meta">
+        <span>大小：{{ latest_apk.size_bytes | fmt_size }}</span>
+        <span>下载：<span data-num="{{ latest_apk.downloads }}">{{ latest_apk.downloads }}</span></span>
+        <span>发布于：<time data-ts="{{ latest_apk.created_at }}">{{ latest_apk.created_at | fmt_time }}</time></span>
+      </div>
+    </div>
+
+    <div class="actions" style="flex-direction:column; align-items:stretch; min-width:170px;">
+      <a class="btn btn-primary" href="{{ url_for('download_apk', apk_id=latest_apk.id) }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        下载最新安装包
+      </a>
+      <button type="button" class="btn btn-sm" data-copy="{{ latest_apk.sha256 }}">复制 SHA-256</button>
+      <a class="btn btn-sm btn-ghost" href="{{ url_for('api_apks') }}" target="_blank" rel="noopener">JSON 接口</a>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<section class="filter-bar" aria-label="版本筛选与搜索">
+  <form method="get" action="{{ url_for('releases') }}" class="filter-row" role="search">
+    {% if active_abi %}<input type="hidden" name="abi" value="{{ active_abi }}">{% endif %}
+    {% if active_build_type %}<input type="hidden" name="build_type" value="{{ active_build_type }}">{% endif %}
+
+    <div class="actions grow" style="gap:8px;">
+      <label for="releaseSearch" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">搜索版本号或更新日志</label>
+      <input type="search" id="releaseSearch" name="q" value="{{ q }}" placeholder="搜索版本号、修复内容或关键词…" autocomplete="off" style="max-width:300px; flex:1; min-width:180px;">
+
+      <label for="releaseSort" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">排序方式</label>
+      <select id="releaseSort" name="sort" style="width:auto; min-width:128px;" onchange="this.form.submit()">
+        <option value="newest" {% if active_sort == 'newest' %}selected{% endif %}>按发布时间</option>
+        <option value="downloads" {% if active_sort == 'downloads' %}selected{% endif %}>按下载次数</option>
+      </select>
+
+      <button class="btn" type="submit">筛选</button>
+      {% if q or active_abi or active_build_type or active_sort != 'newest' %}
+        <a class="btn btn-ghost" href="{{ url_for('releases') }}">重置</a>
+      {% endif %}
+    </div>
+  </form>
+
+  <div class="filter-row">
+    <nav class="pill-group" aria-label="按架构 ABI 筛选">
+      <span class="pill-label">架构</span>
+      <a class="filter-pill" href="{{ url_for('releases', q=q or None, build_type=active_build_type or None, sort=active_sort if active_sort != 'newest' else None) }}" {% if not active_abi %}aria-current="page"{% endif %}>全部</a>
+      {% for abi in abi_options %}
+        <a class="filter-pill" translate="no" href="{{ url_for('releases', abi=abi, q=q or None, build_type=active_build_type or None, sort=active_sort if active_sort != 'newest' else None) }}" {% if active_abi == abi %}aria-current="page"{% endif %}>{{ abi }}</a>
+      {% endfor %}
+    </nav>
+
+    <nav class="pill-group" aria-label="按构建类型筛选">
+      <span class="pill-label">类型</span>
+      <a class="filter-pill" href="{{ url_for('releases', abi=active_abi or None, q=q or None, sort=active_sort if active_sort != 'newest' else None) }}" {% if not active_build_type %}aria-current="page"{% endif %}>全部</a>
+      <a class="filter-pill" translate="no" href="{{ url_for('releases', build_type='release', abi=active_abi or None, q=q or None, sort=active_sort if active_sort != 'newest' else None) }}" {% if active_build_type == 'release' %}aria-current="page"{% endif %}>release</a>
+      <a class="filter-pill" translate="no" href="{{ url_for('releases', build_type='debug', abi=active_abi or None, q=q or None, sort=active_sort if active_sort != 'newest' else None) }}" {% if active_build_type == 'debug' %}aria-current="page"{% endif %}>debug</a>
+    </nav>
+  </div>
+</section>
+
+<!-- 错误态（实时刷新失败时展示） -->
+<div class="release-error" id="releasesError" role="alert">
+  <span id="releasesErrorText">刷新版本列表失败，请检查网络连接后重试。</span>
+  <button type="button" class="btn btn-sm btn-danger" id="retryReleasesBtn">重试</button>
+</div>
+
+<!-- 加载态（Skeleton 占位） -->
+<div class="skeleton-list" id="releasesSkeleton" aria-hidden="true">
+  <div class="skeleton-card">
+    <div class="skeleton-line w-30"></div>
+    <div class="skeleton-line w-70"></div>
+    <div class="skeleton-line w-45"></div>
+  </div>
+  <div class="skeleton-card">
+    <div class="skeleton-line w-30"></div>
+    <div class="skeleton-line w-70"></div>
+    <div class="skeleton-line w-45"></div>
+  </div>
+</div>
+
+<!-- 版本时间线列表 -->
+<section id="releasesContainer" aria-label="发行版本时间线" aria-busy="false">
+  {% if releases %}
+  <div class="timeline" id="releasesTimeline">
+    {% for a in releases %}
+    {% set dl_ext = '.zip' if a.filename.lower().endswith('.zip') else '.apk' %}
+    {% set dl_filename = 'AutoLua_' ~ a.version ~ '_' ~ a.abi ~ dl_ext %}
+    {% set permalink_url = url_for('releases', _external=True, _anchor='release-' ~ a.id) %}
+    <article id="release-{{ a.id }}" class="card card-hover timeline-item {% if a.is_latest %}is-latest{% endif %}">
+      <span class="timeline-dot" aria-hidden="true"></span>
+      <div class="row">
+        <div class="grow">
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <h3 style="margin:0; font-size:16.5px; display:inline-flex; align-items:center; gap:4px;" translate="no">
+              <span>v{{ a.version }}</span>
+              <a class="release-anchor" href="#release-{{ a.id }}" aria-label="定位到 v{{ a.version }}" title="版本锚点直链">#</a>
+            </h3>
+            {% if a.is_latest %}
+              <span class="badge badge-accent">最新</span>
+            {% endif %}
+            <span class="badge" translate="no">{{ a.abi }}</span>
+            <span class="badge" translate="no">{{ a.build_type }}</span>
+          </div>
+
+          {% if a.changelog %}
+            <div class="changelog-box">{{ a.changelog }}</div>
+          {% else %}
+            <p class="muted" style="margin:8px 0 0;">未填写更新说明。</p>
+          {% endif %}
+
+          <div class="meta">
+            <span>大小：{{ a.size_bytes | fmt_size }}</span>
+            <span>下载：<span data-num="{{ a.downloads }}">{{ a.downloads }}</span></span>
+            <span>发布：<time data-ts="{{ a.created_at }}">{{ a.created_at | fmt_time }}</time></span>
+          </div>
+        </div>
+
+        <div class="actions">
+          <a class="btn btn-sm {% if a.is_latest %}btn-primary{% endif %}" href="{{ url_for('download_apk', apk_id=a.id) }}">
+            下载 {{ 'ZIP' if dl_ext == '.zip' else 'APK' }}
+          </a>
+          <button type="button" class="btn btn-sm" data-copy="{{ url_for('download_apk', apk_id=a.id, _external=True) }}">复制下载链接</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-copy="{{ permalink_url }}">分享版本</button>
+        </div>
+      </div>
+
+      <details class="checksum-details">
+        <summary>SHA-256 校验与命令行验证</summary>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span translate="no">SHA-256</span>
+            <button type="button" class="btn btn-sm" data-copy="{{ a.sha256 }}">复制哈希</button>
+          </div>
+          <pre translate="no">{{ a.sha256 }}</pre>
+        </div>
+        {% set verify_unix = 'echo "' ~ a.sha256 ~ '  ' ~ dl_filename ~ '" | sha256sum -c -' %}
+        {% set verify_win = '(Get-FileHash -Algorithm SHA256 "' ~ dl_filename ~ '").Hash -eq "' ~ a.sha256.upper() ~ '"' %}
+        <div class="code-card" data-cmd-unix="{{ verify_unix }}" data-cmd-win="{{ verify_win }}">
+          <div class="code-card-head">
+            <div class="os-switch" role="group" aria-label="切换校验命令系统平台">
+              <button type="button" class="os-switch-btn" data-os-pick="unix" aria-pressed="true" translate="no">Linux / macOS</button>
+              <button type="button" class="os-switch-btn" data-os-pick="win" aria-pressed="false" translate="no">PowerShell</button>
+            </div>
+            <button type="button" class="btn btn-sm" data-copy="{{ verify_unix }}">复制命令</button>
+          </div>
+          <pre translate="no">{{ verify_unix }}</pre>
+        </div>
+      </details>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state" id="releasesEmpty">
+    <p>
+      {% if q or active_abi or active_build_type %}
+        没有找到符合当前筛选条件的发行版本。
+      {% else %}
+        暂无已发布的 APK 版本，管理员上传后将自动展示在此处。
+      {% endif %}
+    </p>
+    <div class="actions actions-center">
+      {% if q or active_abi or active_build_type %}
+        <a class="btn btn-sm" href="{{ url_for('releases') }}">重置筛选条件</a>
+      {% elif me and me.role == 'admin' %}
+        <a class="btn btn-sm btn-primary" href="{{ url_for('admin', tab='apks') }}">前往后台上传首个 APK</a>
+      {% else %}
+        <a class="btn btn-sm" href="{{ url_for('index') }}">返回首页</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+<script>
+  (function () {
+    var refreshBtn = document.getElementById('refreshReleasesBtn');
+    var retryBtn = document.getElementById('retryReleasesBtn');
+    var skeleton = document.getElementById('releasesSkeleton');
+    var container = document.getElementById('releasesContainer');
+    var errorBox = document.getElementById('releasesError');
+    var errorText = document.getElementById('releasesErrorText');
+    var statCount = document.getElementById('statTotalCount');
+    var statDl = document.getElementById('statTotalDownloads');
+
+    if (!refreshBtn || !container) return;
+
+    function esc(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function fmtSize(bytes) {
+      var n = Number(bytes) || 0;
+      if (n < 1024) return n + '\u00a0B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + '\u00a0KB';
+      return (n / (1024 * 1024)).toFixed(2) + '\u00a0MB';
+    }
+
+    function fmtTime(ts) {
+      try {
+        var dtf = new Intl.DateTimeFormat(navigator.language || 'zh-CN', {
+          year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+        });
+        return dtf.format(new Date(Number(ts) * 1000));
+      } catch (e) {
+        return String(ts);
+      }
+    }
+
+    function fmtNum(n) {
+      try {
+        return new Intl.NumberFormat(navigator.language || 'zh-CN').format(Number(n) || 0);
+      } catch (e) {
+        return String(n);
+      }
+    }
+
+    var isFetching = false;
+    function fetchReleases() {
+      if (isFetching) return;
+      isFetching = true;
+      var origHtml = refreshBtn.innerHTML;
+      refreshBtn.disabled = true;
+      refreshBtn.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>刷新中…</span>';
+      errorBox.classList.remove('is-visible');
+      container.style.display = 'none';
+      container.setAttribute('aria-busy', 'true');
+      skeleton.classList.add('is-visible');
+
+      var params = new URLSearchParams(window.location.search);
+      var apiUrl = '{{ url_for("api_apks") }}' + (params.toString() ? '?' + params.toString() : '');
+
+      fetch(apiUrl, { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        })
+        .then(function (data) {
+          if (statCount && typeof data.totalAll === 'number') statCount.textContent = fmtNum(data.totalAll);
+          if (statDl && typeof data.totalDownloads === 'number') statDl.textContent = fmtNum(data.totalDownloads);
+
+          var items = Array.isArray(data.apks) ? data.apks : [];
+          if (items.length === 0) {
+            var hasFilter = params.get('q') || params.get('abi') || params.get('build_type');
+            container.innerHTML =
+              '<div class="empty-state">' +
+              '<p>' + (hasFilter ? '没有找到符合当前筛选条件的发行版本。' : '暂无已发布的 APK 版本，管理员上传后将自动展示在此处。') + '</p>' +
+              (hasFilter ? '<div class="actions actions-center"><a class="btn btn-sm" href="{{ url_for("releases") }}">重置筛选条件</a></div>' : '') +
+              '</div>';
+          } else {
+            var html = '<div class="timeline">';
+            items.forEach(function (a) {
+              var isZip = String(a.filename || '').toLowerCase().endsWith('.zip');
+              var dlExt = isZip ? '.zip' : '.apk';
+              var dlName = 'AutoLua_' + a.version + '_' + a.abi + dlExt;
+              var verifyUnix = 'echo "' + a.sha256 + '  ' + dlName + '" | sha256sum -c -';
+              var verifyWin = '(Get-FileHash -Algorithm SHA256 "' + dlName + '").Hash -eq "' + String(a.sha256 || '').toUpperCase() + '"';
+              var anchorId = 'release-' + a.id;
+              var permalinkUrl = window.location.origin + '{{ url_for("releases") }}#' + anchorId;
+              html +=
+                '<article id="' + esc(anchorId) + '" class="card card-hover timeline-item' + (a.isLatest ? ' is-latest' : '') + '">' +
+                  '<span class="timeline-dot" aria-hidden="true"></span>' +
+                  '<div class="row">' +
+                    '<div class="grow">' +
+                      '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+                        '<h3 style="margin:0; font-size:16.5px; display:inline-flex; align-items:center; gap:4px;" translate="no">' +
+                          '<span>v' + esc(a.version) + '</span>' +
+                          '<a class="release-anchor" href="#' + esc(anchorId) + '" aria-label="定位到 v' + esc(a.version) + '" title="版本锚点直链">#</a>' +
+                        '</h3>' +
+                        (a.isLatest ? '<span class="badge badge-accent">最新</span>' : '') +
+                        '<span class="badge" translate="no">' + esc(a.abi) + '</span>' +
+                        '<span class="badge" translate="no">' + esc(a.buildType) + '</span>' +
+                      '</div>' +
+                      (a.changelog
+                        ? '<div class="changelog-box">' + esc(a.changelog) + '</div>'
+                        : '<p class="muted" style="margin:8px 0 0;">未填写更新说明。</p>') +
+                      '<div class="meta">' +
+                        '<span>大小：' + esc(fmtSize(a.sizeBytes)) + '</span>' +
+                        '<span>下载：<span>' + esc(fmtNum(a.downloads)) + '</span></span>' +
+                        '<span>发布：<time>' + esc(fmtTime(a.createdAt)) + '</time></span>' +
+                      '</div>' +
+                    '</div>' +
+                    '<div class="actions">' +
+                      '<a class="btn btn-sm' + (a.isLatest ? ' btn-primary' : '') + '" href="' + esc(a.downloadUrl) + '">下载 ' + (isZip ? 'ZIP' : 'APK') + '</a>' +
+                      '<button type="button" class="btn btn-sm" data-copy="' + esc(a.downloadUrl) + '">复制下载链接</button>' +
+                      '<button type="button" class="btn btn-sm btn-ghost" data-copy="' + esc(permalinkUrl) + '">分享版本</button>' +
+                    '</div>' +
+                  '</div>' +
+                  '<details class="checksum-details">' +
+                    '<summary>SHA-256 校验与命令行验证</summary>' +
+                    '<div class="code-card">' +
+                      '<div class="code-card-head"><span translate="no">SHA-256</span><button type="button" class="btn btn-sm" data-copy="' + esc(a.sha256) + '">复制哈希</button></div>' +
+                      '<pre translate="no">' + esc(a.sha256) + '</pre>' +
+                    '</div>' +
+                    '<div class="code-card" data-cmd-unix="' + esc(verifyUnix) + '" data-cmd-win="' + esc(verifyWin) + '">' +
+                      '<div class="code-card-head">' +
+                        '<div class="os-switch" role="group" aria-label="切换校验命令系统平台">' +
+                          '<button type="button" class="os-switch-btn" data-os-pick="unix" aria-pressed="true" translate="no">Linux / macOS</button>' +
+                          '<button type="button" class="os-switch-btn" data-os-pick="win" aria-pressed="false" translate="no">PowerShell</button>' +
+                        '</div>' +
+                        '<button type="button" class="btn btn-sm" data-copy="' + esc(verifyUnix) + '">复制命令</button>' +
+                      '</div>' +
+                      '<pre translate="no">' + esc(verifyUnix) + '</pre>' +
+                    '</div>' +
+                  '</details>' +
+                '</article>';
+            });
+            html += '</div>';
+            container.innerHTML = html;
+          }
+          if (window.bindAutoLuaCopyButtons) window.bindAutoLuaCopyButtons(container);
+          if (window.initAutoLuaOsSwitches) window.initAutoLuaOsSwitches(container);
+          highlightTargetFromHash(false);
+        })
+        .catch(function (err) {
+          errorText.textContent = '刷新版本列表失败（' + (err && err.message ? err.message : '网络异常') + '），请稍后重试。';
+          errorBox.classList.add('is-visible');
+        })
+        .finally(function () {
+          isFetching = false;
+          skeleton.classList.remove('is-visible');
+          container.style.display = '';
+          container.setAttribute('aria-busy', 'false');
+          refreshBtn.disabled = false;
+          refreshBtn.innerHTML = origHtml;
+        });
+    }
+
+    function highlightTargetFromHash(shouldScroll) {
+      document.querySelectorAll('.timeline-item.is-targeted').forEach(function (el) {
+        el.classList.remove('is-targeted');
+      });
+      var rawHash = (window.location.hash || '').replace(/^#/, '');
+      if (!rawHash || !/^release-\d+$/.test(rawHash)) return;
+      var target = document.getElementById(rawHash);
+      if (!target) return;
+      target.classList.add('is-targeted');
+      if (shouldScroll) {
+        var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        try {
+          target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+        } catch (e) {
+          target.scrollIntoView();
+        }
+      }
+    }
+
+    refreshBtn.addEventListener('click', fetchReleases);
+    if (retryBtn) retryBtn.addEventListener('click', fetchReleases);
+    window.addEventListener('hashchange', function () { highlightTargetFromHash(true); });
+    highlightTargetFromHash(true);
+  })();
+</script>
+
+{% endblock %}

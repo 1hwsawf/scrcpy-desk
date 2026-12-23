@@ -1,0 +1,1304 @@
+{% extends "base.html" %}
+{% block title %}脚本广场 — AutoLua{% endblock %}
+{% block meta_description %}AutoLua 脚本广场：浏览、在线预览目录与源码并下载社区分享的 .zip 自动化脚本包，支持按分类、作者与热度筛选。{% endblock %}
+{% block content %}
+
+<style>
+  .scripts-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .scripts-head h1 { margin: 0 0 6px; }
+  .scripts-stats {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .scripts-toolbar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-bottom: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .scripts-search-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 0;
+  }
+  .scripts-search-form input[type="search"] {
+    max-width: 280px;
+    min-width: 160px;
+    flex: 1;
+  }
+  .scripts-search-form select {
+    width: auto;
+    min-width: 132px;
+  }
+
+  .checksum-details {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .checksum-details summary {
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--muted);
+    user-select: none;
+  }
+  .checksum-details summary:hover { color: var(--fg); }
+
+  /* ZIP Package Inspector Dialog */
+  dialog.inspector-dialog {
+    width: min(920px, calc(100vw - 28px));
+    max-height: min(84dvh, 720px);
+    padding: 0;
+    overflow: hidden;
+  }
+  dialog.inspector-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  .inspector-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    flex-wrap: wrap;
+  }
+  .inspector-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+    flex: 1;
+  }
+  .inspector-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .inspector-summary {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 9px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    font-size: 12.5px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .inspector-body {
+    flex: 1;
+    min-height: 300px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+  .inspector-split {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr);
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .inspector-tree {
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+    overflow-y: auto;
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .tree-item {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg-soft);
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .tree-item:hover {
+    background: var(--surface-2);
+    color: var(--fg);
+  }
+  .tree-item[aria-current="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .tree-item-main {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1;
+  }
+  .tree-path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+  }
+  .kind-tag {
+    flex-shrink: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+  .kind-tag.kind-lua {
+    color: var(--accent);
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+  .tree-size {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .inspector-viewer {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .viewer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    flex-wrap: wrap;
+  }
+  .viewer-path {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--fg-soft);
+    overflow-wrap: anywhere;
+    min-width: 0;
+    flex: 1;
+  }
+  .viewer-content {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    background: var(--code-bg);
+  }
+  .viewer-code {
+    margin: 0;
+    padding: 14px 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.62;
+    color: var(--fg-soft);
+    white-space: pre;
+    tab-size: 2;
+  }
+  .viewer-notice {
+    padding: 8px 14px;
+    border-top: 1px solid var(--border);
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    font-size: 12px;
+  }
+  .viewer-placeholder {
+    padding: 40px 22px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13.5px;
+  }
+  .viewer-placeholder p { margin: 0 0 12px; }
+
+  .inspector-error {
+    margin: 18px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    border: 1px solid var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-fg);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 13.5px;
+  }
+
+  /* Skeleton & Spinner */
+  @keyframes scriptsShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  @keyframes scriptsSpin {
+    to { transform: rotate(360deg); }
+  }
+  .inspector-skeleton {
+    padding: 18px;
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 16px;
+  }
+  .sk-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sk-bar {
+    height: 14px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
+    background-size: 200% 100%;
+    animation: scriptsShimmer 1.3s ease-in-out infinite;
+  }
+  .sk-bar.h-22 { height: 22px; }
+  .sk-bar.w-40 { width: 40%; }
+  .sk-bar.w-65 { width: 65%; }
+  .sk-bar.w-85 { width: 85%; }
+  .inline-spinner {
+    display: inline-block;
+    width: 13px;
+    height: 13px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: scriptsSpin 0.7s linear infinite;
+    vertical-align: middle;
+  }
+
+  @media (max-width: 760px) {
+    .inspector-split,
+    .inspector-skeleton {
+      grid-template-columns: 1fr;
+    }
+    .inspector-tree {
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+      max-height: 170px;
+    }
+  }
+
+  .script-author-link {
+    color: var(--fg-soft);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    text-decoration-color: var(--border-strong);
+    transition: color 0.14s ease, text-decoration-color 0.14s ease;
+  }
+  .script-author-link:hover {
+    color: var(--accent);
+    text-decoration-color: var(--accent);
+  }
+  .author-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+  }
+  .author-filter-chip a {
+    color: inherit;
+    font-weight: 700;
+    text-decoration: none;
+    line-height: 1;
+    padding: 0 2px;
+  }
+  .author-filter-chip a:hover { opacity: 0.75; }
+
+  .scripts-skeleton {
+    display: none;
+    flex-direction: column;
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .scripts-skeleton.is-visible { display: flex; }
+  .scripts-sk-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .scripts-error {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    border-radius: 10px;
+    border: 1px solid var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 13.5px;
+  }
+  .scripts-error.is-visible { display: flex; }
+
+  /* 预览器目录树筛选与带行号源码视图 */
+  .inspector-sidebar {
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+    min-height: 0;
+    overflow: hidden;
+  }
+  .inspector-sidebar .inspector-tree {
+    border-right: none;
+    flex: 1;
+    min-height: 0;
+  }
+  .tree-filter-box {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .tree-filter-box input[type="search"] {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .tree-lua-btn {
+    flex-shrink: 0;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+  }
+  .tree-lua-btn:hover { color: var(--fg); border-color: var(--border-strong); }
+  .tree-lua-btn[aria-pressed="true"] {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-fg);
+    font-weight: 600;
+  }
+  .tree-empty-msg {
+    padding: 18px 10px;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .code-lines {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.6;
+    background: var(--code-bg);
+    padding: 10px 0;
+    min-width: 100%;
+    width: max-content;
+  }
+  .code-lines.is-wrap {
+    width: 100%;
+  }
+  .code-line {
+    display: flex;
+    align-items: flex-start;
+    padding: 0 14px 0 0;
+  }
+  .code-line:hover {
+    background: var(--accent-soft);
+  }
+  .code-ln {
+    flex: 0 0 46px;
+    padding: 0 10px 0 8px;
+    text-align: right;
+    color: var(--muted);
+    opacity: 0.72;
+    user-select: none;
+    border-right: 1px solid var(--border);
+    margin-right: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .code-txt {
+    flex: 1;
+    min-width: 0;
+    white-space: pre;
+    color: var(--fg-soft);
+  }
+  .code-lines.is-wrap .code-txt {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 760px) {
+    .inspector-sidebar {
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+      max-height: 210px;
+    }
+  }
+</style>
+
+<div class="scripts-head">
+  <div class="grow">
+    <h1>脚本广场</h1>
+    <p class="muted" style="margin:0;">下载可导入 <span translate="no">AutoLua</span> 的 <code>.zip</code> 脚本包，支持下载前在线透视包内目录与源码；登录后可发布、更新或删除自己的脚本。</p>
+  </div>
+  <div class="scripts-stats">
+    <span class="stat-pill">已发布脚本 <strong class="tabular" id="scriptsStatTotal" data-num="{{ total_count }}">{{ total_count }}</strong></span>
+    <span class="stat-pill">累计下载 <strong class="tabular" id="scriptsStatDownloads" data-num="{{ total_downloads }}">{{ total_downloads }}</strong></span>
+    <button type="button" class="btn btn-sm" id="refreshScriptsBtn" aria-label="刷新脚本列表">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+      <span>刷新</span>
+    </button>
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('scripts_feed_xml', category=active_category or None) }}" target="_blank" rel="noopener" title="{% if active_category %}使用 RSS / Atom 阅读器订阅「{{ active_category }}」分类脚本更新{% else %}使用 RSS / Atom 阅读器订阅脚本广场更新{% endif %}">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg>
+      <span>Atom 订阅</span>
+    </a>
+  </div>
+</div>
+
+<section class="scripts-toolbar" aria-label="脚本搜索与排序">
+  <form method="get" action="{{ url_for('scripts') }}" class="scripts-search-form" role="search">
+    {% if active_category %}
+      <input type="hidden" name="category" value="{{ active_category }}">
+    {% endif %}
+    {% if active_author %}
+      <input type="hidden" name="author" value="{{ active_author }}">
+    {% endif %}
+    <label for="scriptSearch" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">搜索脚本</label>
+    <input type="search" id="scriptSearch" name="q" value="{{ q }}" placeholder="搜索脚本名、简介或作者…" autocomplete="off">
+
+    <label for="scriptSort" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">排序方式</label>
+    <select id="scriptSort" name="sort" onchange="this.form.submit()">
+      <option value="newest" {% if active_sort == 'newest' %}selected{% endif %}>按更新时间</option>
+      <option value="downloads" {% if active_sort == 'downloads' %}selected{% endif %}>按下载次数</option>
+    </select>
+
+    <button class="btn" type="submit">筛选</button>
+    {% if active_author %}
+      <span class="author-filter-chip">
+        <span>作者：<strong translate="no">{{ active_author }}</strong></span>
+        <a href="{{ url_for('scripts', q=q or None, category=active_category or None, sort=active_sort if active_sort != 'newest' else None) }}" aria-label="清除作者筛选">×</a>
+      </span>
+    {% endif %}
+    {% if q or active_category or active_author or active_sort != 'newest' %}
+      <a class="btn btn-ghost" href="{{ url_for('scripts') }}">重置</a>
+    {% endif %}
+  </form>
+  <a class="btn btn-sm btn-ghost" href="{{ url_for('api_scripts', q=q or None, category=active_category or None, author=active_author or None, sort=active_sort if active_sort != 'newest' else None) }}" target="_blank" rel="noopener">JSON 接口</a>
+</section>
+
+<nav class="tabs" aria-label="按分类筛选脚本">
+  <a class="tab" href="{{ url_for('scripts', q=q or None, author=active_author or None, sort=active_sort if active_sort != 'newest' else None) }}" {% if not active_category %}aria-current="page"{% endif %}>
+    全部 <span class="badge tabular" id="scriptsTabAll">{{ total_count }}</span>
+  </a>
+  {% for cat in categories %}
+    <a class="tab" href="{{ url_for('scripts', category=cat, q=q or None, author=active_author or None, sort=active_sort if active_sort != 'newest' else None) }}" {% if active_category == cat %}aria-current="page"{% endif %}>
+      {{ cat }} <span class="badge tabular" data-cat-count="{{ cat }}">{{ category_counts.get(cat, 0) }}</span>
+    </a>
+  {% endfor %}
+</nav>
+
+{% if me %}
+<details class="card" style="margin-bottom:20px;">
+  <summary style="cursor:pointer; font-weight:600;">发布新 ZIP 脚本</summary>
+  <form method="post" action="{{ url_for('scripts') }}" enctype="multipart/form-data" data-warn-unsaved style="margin-top:14px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid-2">
+      <div class="field" style="margin-top:0;">
+        <label for="sName">脚本名称</label>
+        <input type="text" id="sName" name="name" required maxlength="60" placeholder="例如：每日自动签到…" autocomplete="off">
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="sVersion">版本号</label>
+        <input type="text" id="sVersion" name="version" value="1.0.0" maxlength="24" spellcheck="false" autocomplete="off" placeholder="例如：1.0.0…">
+      </div>
+    </div>
+    <div class="grid-2" style="margin-top:14px;">
+      <div class="field" style="margin-top:0;">
+        <label for="sCategory">分类</label>
+        <select id="sCategory" name="category">
+          {% for cat in categories %}
+            <option value="{{ cat }}">{{ cat }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="sFile">脚本压缩包（仅限 .zip，最大 {{ max_upload_mb }}&nbsp;MB）</label>
+        <input type="file" id="sFile" name="file" accept=".zip" data-hint="仅限 .zip 脚本压缩包 · 最大 {{ max_upload_mb }} MB" required>
+      </div>
+    </div>
+    <div class="field">
+      <label for="sDesc">脚本说明</label>
+      <textarea id="sDesc" name="description" maxlength="1000" placeholder="说明适用分辨率、所需权限与运行注意事项…"></textarea>
+    </div>
+    <div style="margin-top:16px;">
+      <button class="btn btn-primary" type="submit" data-loading="发布中…">发布脚本</button>
+    </div>
+  </form>
+</details>
+{% else %}
+<div class="card" style="margin-bottom:20px;">
+  <div class="row" style="align-items:center;">
+    <span class="muted">登录后即可上传、更新或删除自己的 <code>.zip</code> 脚本包。</span>
+    <a class="btn btn-sm btn-primary" href="{{ url_for('login', next=url_for('scripts')) }}">前往登录</a>
+  </div>
+</div>
+{% endif %}
+
+<div class="scripts-error" id="scriptsError" role="alert">
+  <span id="scriptsErrorText">刷新脚本列表失败，请重试。</span>
+  <button type="button" class="btn btn-sm" id="retryScriptsBtn">重试</button>
+</div>
+
+<div class="scripts-skeleton" id="scriptsSkeleton" aria-hidden="true">
+  <div class="scripts-sk-card">
+    <div class="sk-bar h-22 w-40"></div>
+    <div class="sk-bar w-85"></div>
+    <div class="sk-bar w-65"></div>
+  </div>
+  <div class="scripts-sk-card">
+    <div class="sk-bar h-22 w-40"></div>
+    <div class="sk-bar w-85"></div>
+  </div>
+</div>
+
+<section id="scriptsContainer" aria-label="脚本列表" aria-busy="false">
+<div class="list">
+  {% for s in scripts %}
+  <article class="card card-hover">
+    <div class="row">
+      <div class="grow">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <h3 style="margin:0; overflow-wrap:anywhere;">{{ s.name }}</h3>
+          <span class="badge badge-accent" translate="no">v{{ s.version }}</span>
+          <span class="badge">{{ s.category }}</span>
+        </div>
+        {% if s.description %}
+          <p class="muted" style="margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere;">{{ s.description }}</p>
+        {% endif %}
+        <div class="meta">
+          <span>作者：<a class="script-author-link" translate="no" href="{{ url_for('scripts', author=s.author_name, category=active_category or None, sort=active_sort if active_sort != 'newest' else None) }}">{{ s.author_name }}</a></span>
+          <span>大小：{{ s.size_bytes | fmt_size }}</span>
+          <span>下载：<span data-num="{{ s.downloads }}">{{ s.downloads }}</span></span>
+          <span>更新：<time data-ts="{{ s.updated_at }}">{{ s.updated_at | fmt_time }}</time></span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button type="button" class="btn btn-sm" data-inspect-script="{{ s.id }}" data-inspect-name="{{ s.name }}">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          预览内容
+        </button>
+        <button type="button" class="btn btn-sm" data-copy="{{ url_for('scripts', inspect=s.id, _external=True) }}">分享脚本</button>
+        <button type="button" class="btn btn-sm" data-copy="{{ url_for('download_script', script_id=s.id, _external=True) }}">复制下载链接</button>
+        <a class="btn btn-primary btn-sm" href="{{ url_for('download_script', script_id=s.id) }}">下载 ZIP</a>
+        {% if me and (me.role == 'admin' or me.id == s.author_id) %}
+          <form method="post" action="{{ url_for('delete_script', script_id=s.id) }}"
+                data-confirm-title="删除脚本「{{ s.name }}」？"
+                data-confirm-body="删除后该脚本记录与磁盘压缩包将被永久清除，无法恢复。"
+                data-confirm-ok="确认删除脚本"
+                style="margin:0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn-sm btn-danger" type="submit">删除</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+
+    <details class="checksum-details">
+      <summary>SHA-256 校验哈希</summary>
+      <div class="code-card">
+        <div class="code-card-head">
+          <span translate="no">SHA-256</span>
+          <button type="button" class="btn btn-sm" data-copy="{{ s.sha256 }}">复制哈希</button>
+        </div>
+        <pre translate="no">{{ s.sha256 }}</pre>
+      </div>
+    </details>
+
+    {% if me and (me.role == 'admin' or me.id == s.author_id) %}
+    <details style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
+      <summary class="muted" style="cursor:pointer; font-size:12.5px;">编辑信息或上传新版本 ZIP</summary>
+      <form method="post" action="{{ url_for('update_script', script_id=s.id) }}" enctype="multipart/form-data" data-warn-unsaved style="margin-top:12px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="grid-2">
+          <div class="field" style="margin-top:0;">
+            <label for="uName{{ s.id }}">脚本名称</label>
+            <input type="text" id="uName{{ s.id }}" name="name" value="{{ s.name }}" required maxlength="60" autocomplete="off">
+          </div>
+          <div class="field" style="margin-top:0;">
+            <label for="uVer{{ s.id }}">版本号</label>
+            <input type="text" id="uVer{{ s.id }}" name="version" value="{{ s.version }}" maxlength="24" spellcheck="false" autocomplete="off">
+          </div>
+        </div>
+        <div class="grid-2" style="margin-top:12px;">
+          <div class="field" style="margin-top:0;">
+            <label for="uCat{{ s.id }}">分类</label>
+            <select id="uCat{{ s.id }}" name="category">
+              {% for cat in categories %}
+                <option value="{{ cat }}" {% if s.category == cat %}selected{% endif %}>{{ cat }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field" style="margin-top:0;">
+            <label for="uFile{{ s.id }}">替换压缩包（可选，留空保留原文件）</label>
+            <input type="file" id="uFile{{ s.id }}" name="file" accept=".zip" data-hint="可选：仅限 .zip，留空则保留当前版本压缩包">
+          </div>
+        </div>
+        <div class="field">
+          <label for="uDesc{{ s.id }}">脚本说明</label>
+          <textarea id="uDesc{{ s.id }}" name="description" maxlength="1000">{{ s.description }}</textarea>
+        </div>
+        <div style="margin-top:12px;">
+          <button class="btn btn-sm btn-primary" type="submit" data-loading="保存中…">保存更新</button>
+        </div>
+      </form>
+    </details>
+    {% endif %}
+  </article>
+  {% else %}
+  <div class="empty-state">
+    <p>{% if q or active_category or active_author %}没有找到符合当前筛选条件的脚本。{% else %}还没有发布的脚本。{% endif %}</p>
+    {% if q or active_category or active_author or active_sort != 'newest' %}
+      <a class="btn btn-sm" href="{{ url_for('scripts') }}">查看全部脚本</a>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+</section>
+
+<!-- ZIP 脚本包内容透视弹窗 -->
+<dialog id="scriptInspectorDialog" class="inspector-dialog" aria-labelledby="inspectorTitle">
+  <div class="inspector-head">
+    <div class="inspector-title-wrap">
+      <h2 id="inspectorTitle" class="inspector-title">脚本包内容预览</h2>
+      <span id="inspectorBadges" style="display:inline-flex; gap:6px; flex-wrap:wrap;"></span>
+    </div>
+    <div class="actions">
+      <button type="button" id="inspectorShareBtn" class="btn btn-sm" style="display:none;" data-copy="">分享脚本</button>
+      <a id="inspectorDownloadBtn" class="btn btn-sm btn-primary" href="#" style="display:none;">下载 ZIP</a>
+      <button type="button" class="btn btn-sm btn-ghost" id="closeInspectorBtn" aria-label="关闭预览">ESC</button>
+    </div>
+  </div>
+  <div id="inspectorSummary" class="inspector-summary" style="display:none;"></div>
+  <div id="inspectorBody" class="inspector-body" aria-live="polite"></div>
+</dialog>
+
+<script>
+  (function () {
+    var dlg = document.getElementById('scriptInspectorDialog');
+    var titleEl = document.getElementById('inspectorTitle');
+    var badgesEl = document.getElementById('inspectorBadges');
+    var shareBtn = document.getElementById('inspectorShareBtn');
+    var dlBtn = document.getElementById('inspectorDownloadBtn');
+    var closeBtn = document.getElementById('closeInspectorBtn');
+    var summaryEl = document.getElementById('inspectorSummary');
+    var bodyEl = document.getElementById('inspectorBody');
+    if (!dlg || !bodyEl) return;
+
+    var currentScriptId = null;
+    var currentDownloadUrl = '#';
+    var inspectSeq = 0;
+    var fileSeq = 0;
+
+    function esc(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function fmtSize(bytes) {
+      var n = Number(bytes) || 0;
+      if (n < 1024) return n + '\u00a0B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + '\u00a0KB';
+      return (n / (1024 * 1024)).toFixed(2) + '\u00a0MB';
+    }
+
+    function kindLabel(kind) {
+      var map = { lua: 'LUA', doc: 'DOC', config: 'CFG', code: 'TXT', image: 'IMG', file: 'BIN' };
+      return map[kind] || 'FILE';
+    }
+
+    function renderSkeleton() {
+      summaryEl.style.display = 'none';
+      bodyEl.innerHTML =
+        '<div class="inspector-skeleton" aria-hidden="true">' +
+          '<div class="sk-col">' +
+            '<div class="sk-bar h-22 w-65"></div>' +
+            '<div class="sk-bar w-85"></div>' +
+            '<div class="sk-bar w-65"></div>' +
+            '<div class="sk-bar w-85"></div>' +
+            '<div class="sk-bar w-40"></div>' +
+          '</div>' +
+          '<div class="sk-col">' +
+            '<div class="sk-bar h-22 w-40"></div>' +
+            '<div class="sk-bar w-85"></div>' +
+            '<div class="sk-bar w-85"></div>' +
+            '<div class="sk-bar w-65"></div>' +
+            '<div class="sk-bar w-85"></div>' +
+          '</div>' +
+        '</div>';
+    }
+
+    function renderError(msg, retryFn) {
+      summaryEl.style.display = 'none';
+      bodyEl.innerHTML =
+        '<div class="inspector-error" role="alert">' +
+          '<span>' + esc(msg || '加载脚本包内容失败，请检查网络后重试。') + '</span>' +
+          '<button type="button" class="btn btn-sm btn-danger" id="inspectorRetryBtn">重试</button>' +
+        '</div>';
+      var rbtn = document.getElementById('inspectorRetryBtn');
+      if (rbtn && retryFn) rbtn.addEventListener('click', retryFn);
+    }
+
+    function renderFilePreviewPane(preview, fallbackPath) {
+      var viewerPath = document.getElementById('viewerPath');
+      var viewerActions = document.getElementById('viewerActions');
+      var viewerContent = document.getElementById('viewerContent');
+      var viewerNotice = document.getElementById('viewerNotice');
+      if (!viewerPath || !viewerContent) return;
+
+      var pathStr = (preview && preview.path) || fallbackPath || '';
+      viewerPath.textContent = pathStr || '未选择文件';
+      viewerActions.innerHTML = '';
+      viewerNotice.style.display = 'none';
+      viewerNotice.textContent = '';
+
+      if (!preview) {
+        viewerContent.innerHTML =
+          '<div class="viewer-placeholder">' +
+            '<p>该压缩包内没有可直接预览的文本或 Lua 源码文件。</p>' +
+            '<a class="btn btn-sm btn-primary" href="' + esc(currentDownloadUrl) + '">下载完整 ZIP 查看</a>' +
+          '</div>';
+        return;
+      }
+
+      if (preview.isBinary) {
+        var reasonText = preview.kind === 'image'
+          ? '图片或图色模板资源不支持文本预览，请下载压缩包后在本地查看。'
+          : '该文件为二进制或非文本格式，不支持在线代码预览。';
+        viewerContent.innerHTML =
+          '<div class="viewer-placeholder">' +
+            '<p>' + esc(reasonText) + '</p>' +
+            '<a class="btn btn-sm btn-primary" href="' + esc(currentDownloadUrl) + '">下载 ZIP</a>' +
+          '</div>';
+        return;
+      }
+
+      var rawText = preview.content || '';
+      var lines = rawText ? rawText.replace(/\r\n/g, '\n').split('\n') : [];
+      var wrapKey = 'autolua-viewer-wrap';
+      var isWrap = false;
+      try { isWrap = localStorage.getItem(wrapKey) === '1'; } catch (e) {}
+
+      var countBadge = document.createElement('span');
+      countBadge.className = 'badge tabular';
+      countBadge.textContent = lines.length + ' 行';
+      viewerActions.appendChild(countBadge);
+
+      var wrapBtn = document.createElement('button');
+      wrapBtn.type = 'button';
+      wrapBtn.className = 'btn btn-sm';
+      wrapBtn.textContent = '自动换行';
+      wrapBtn.setAttribute('aria-pressed', isWrap ? 'true' : 'false');
+      if (isWrap) wrapBtn.style.borderColor = 'var(--accent)';
+      viewerActions.appendChild(wrapBtn);
+
+      var copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn btn-sm';
+      copyBtn.textContent = '复制内容';
+      copyBtn.setAttribute('data-copy', rawText);
+      viewerActions.appendChild(copyBtn);
+      if (window.bindAutoLuaCopyButtons) window.bindAutoLuaCopyButtons(viewerActions);
+
+      viewerContent.innerHTML = '';
+      if (!lines.length) {
+        var emptyPre = document.createElement('pre');
+        emptyPre.className = 'viewer-code';
+        emptyPre.textContent = '（空文件）';
+        viewerContent.appendChild(emptyPre);
+      } else {
+        var codeBox = document.createElement('div');
+        codeBox.className = 'code-lines' + (isWrap ? ' is-wrap' : '');
+        codeBox.setAttribute('translate', 'no');
+        var frag = document.createDocumentFragment();
+        for (var i = 0; i < lines.length; i++) {
+          var row = document.createElement('div');
+          row.className = 'code-line';
+          var ln = document.createElement('span');
+          ln.className = 'code-ln';
+          ln.setAttribute('aria-hidden', 'true');
+          ln.textContent = String(i + 1);
+          var txt = document.createElement('span');
+          txt.className = 'code-txt';
+          txt.textContent = lines[i] || ' ';
+          row.appendChild(ln);
+          row.appendChild(txt);
+          frag.appendChild(row);
+        }
+        codeBox.appendChild(frag);
+        viewerContent.appendChild(codeBox);
+
+        wrapBtn.addEventListener('click', function () {
+          isWrap = !isWrap;
+          codeBox.classList.toggle('is-wrap', isWrap);
+          wrapBtn.setAttribute('aria-pressed', isWrap ? 'true' : 'false');
+          wrapBtn.style.borderColor = isWrap ? 'var(--accent)' : '';
+          try { localStorage.setItem(wrapKey, isWrap ? '1' : '0'); } catch (e) {}
+        });
+      }
+
+      if (preview.truncated) {
+        viewerNotice.textContent = '文件体积较大（' + fmtSize(preview.sizeBytes) + '），仅展示前 24 KB 预览内容，请下载 ZIP 查看完整文件。';
+        viewerNotice.style.display = 'block';
+      }
+    }
+
+    function loadMemberFile(scriptId, memberPath, btnEl) {
+      var seq = ++fileSeq;
+      var treeEl = document.getElementById('inspectorTree');
+      if (treeEl) {
+        treeEl.querySelectorAll('.tree-item[aria-current="true"]').forEach(function (el) {
+          el.removeAttribute('aria-current');
+        });
+      }
+      if (btnEl) btnEl.setAttribute('aria-current', 'true');
+
+      var viewerPath = document.getElementById('viewerPath');
+      var viewerContent = document.getElementById('viewerContent');
+      var viewerActions = document.getElementById('viewerActions');
+      var viewerNotice = document.getElementById('viewerNotice');
+      if (viewerPath) viewerPath.textContent = memberPath;
+      if (viewerActions) viewerActions.innerHTML = '';
+      if (viewerNotice) viewerNotice.style.display = 'none';
+      if (viewerContent) {
+        viewerContent.innerHTML = '<div class="viewer-placeholder"><span class="inline-spinner" aria-hidden="true"></span><span style="margin-left:8px;">正在读取文件内容…</span></div>';
+      }
+
+      fetch('/api/v1/scripts/' + encodeURIComponent(scriptId) + '/file?path=' + encodeURIComponent(memberPath), {
+        headers: { 'Accept': 'application/json' },
+        cache: 'no-store'
+      })
+        .then(function (resp) {
+          return resp.json().catch(function () { return {}; }).then(function (data) {
+            if (!resp.ok) throw new Error(data.message || ('HTTP ' + resp.status));
+            return data;
+          });
+        })
+        .then(function (data) {
+          if (seq !== fileSeq) return;
+          renderFilePreviewPane(data, memberPath);
+        })
+        .catch(function (err) {
+          if (seq !== fileSeq) return;
+          if (viewerContent) {
+            viewerContent.innerHTML =
+              '<div class="inspector-error" role="alert">' +
+                '<span>' + esc(err && err.message ? err.message : '读取文件失败，请重试。') + '</span>' +
+                '<button type="button" class="btn btn-sm btn-danger" id="viewerRetryBtn">重试</button>' +
+              '</div>';
+            var rb = document.getElementById('viewerRetryBtn');
+            if (rb) rb.addEventListener('click', function () { loadMemberFile(scriptId, memberPath, btnEl); });
+          }
+        });
+    }
+
+    function renderInspectSuccess(data) {
+      var s = data.script || {};
+      var arc = data.archive || {};
+      var files = arc.files || [];
+      currentDownloadUrl = s.downloadUrl || '#';
+
+      titleEl.textContent = s.name || '脚本包内容预览';
+      badgesEl.innerHTML =
+        '<span class="badge badge-accent" translate="no">v' + esc(s.version || '1.0.0') + '</span>' +
+        '<span class="badge">' + esc(s.category || '通用') + '</span>';
+      dlBtn.href = currentDownloadUrl;
+      dlBtn.style.display = '';
+
+      summaryEl.innerHTML =
+        '<span>文件数：<strong style="color:var(--fg);">' + esc(arc.totalFiles || 0) + '</strong></span>' +
+        '<span>Lua 脚本：<strong style="color:var(--fg);">' + esc(arc.luaCount || 0) + '</strong></span>' +
+        '<span>解压体积：<strong style="color:var(--fg);">' + esc(fmtSize(arc.totalUncompressedBytes || 0)) + '</strong></span>' +
+        '<span>作者：<strong style="color:var(--fg);" translate="no">' + esc(s.author || '匿名') + '</strong></span>' +
+        (arc.truncatedList ? '<span style="color:var(--warn-fg);">仅展示前 200 个文件</span>' : '');
+      summaryEl.style.display = 'flex';
+
+      if (!files.length) {
+        bodyEl.innerHTML =
+          '<div class="viewer-placeholder">' +
+            '<p>该压缩包中没有可展示的文件条目。</p>' +
+            '<a class="btn btn-sm btn-primary" href="' + esc(currentDownloadUrl) + '">下载 ZIP</a>' +
+          '</div>';
+        return;
+      }
+
+      var defaultPath = arc.defaultPreview && arc.defaultPreview.path ? arc.defaultPreview.path : '';
+      bodyEl.innerHTML =
+        '<div class="inspector-split">' +
+          '<div class="inspector-sidebar">' +
+            '<div class="tree-filter-box">' +
+              '<input type="search" id="inspectorTreeFilter" placeholder="筛选包内文件…" aria-label="按文件名筛选压缩包目录" autocomplete="off">' +
+              (arc.luaCount > 0 ? '<button type="button" class="tree-lua-btn" id="inspectorLuaOnly" aria-pressed="false" translate="no">仅 Lua</button>' : '') +
+            '</div>' +
+            '<div class="inspector-tree" id="inspectorTree" role="list" aria-label="压缩包文件目录"></div>' +
+            '<div class="tree-empty-msg" id="inspectorTreeEmpty" style="display:none;">' +
+              '<p style="margin:0 0 8px;">未找到匹配的文件。</p>' +
+              '<button type="button" class="btn btn-sm" id="inspectorTreeReset">重置筛选</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="inspector-viewer">' +
+            '<div class="viewer-bar">' +
+              '<span class="viewer-path" id="viewerPath" translate="no"></span>' +
+              '<div class="actions" id="viewerActions"></div>' +
+            '</div>' +
+            '<div class="viewer-content" id="viewerContent"></div>' +
+            '<div class="viewer-notice" id="viewerNotice" style="display:none;"></div>' +
+          '</div>' +
+        '</div>';
+
+      var treeEl = document.getElementById('inspectorTree');
+      var treeButtons = [];
+      files.forEach(function (f) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tree-item';
+        btn.setAttribute('role', 'listitem');
+        btn.setAttribute('data-file-path', String(f.path || '').toLowerCase());
+        btn.setAttribute('data-file-kind', String(f.kind || ''));
+        btn.title = f.path;
+        if (defaultPath && f.path === defaultPath) {
+          btn.setAttribute('aria-current', 'true');
+        }
+        btn.innerHTML =
+          '<span class="tree-item-main">' +
+            '<span class="kind-tag kind-' + esc(f.kind) + '">' + esc(kindLabel(f.kind)) + '</span>' +
+            '<span class="tree-path" translate="no">' + esc(f.path) + '</span>' +
+          '</span>' +
+          '<span class="tree-size">' + esc(fmtSize(f.sizeBytes)) + '</span>';
+        btn.addEventListener('click', function () {
+          loadMemberFile(s.id, f.path, btn);
+        });
+        treeEl.appendChild(btn);
+        treeButtons.push(btn);
+      });
+
+      var filterInput = document.getElementById('inspectorTreeFilter');
+      var luaOnlyBtn = document.getElementById('inspectorLuaOnly');
+      var treeEmpty = document.getElementById('inspectorTreeEmpty');
+      var treeReset = document.getElementById('inspectorTreeReset');
+      var luaOnly = false;
+
+      function applyTreeFilter() {
+        var q = filterInput ? filterInput.value.trim().toLowerCase() : '';
+        var shown = 0;
+        treeButtons.forEach(function (b) {
+          var fp = b.getAttribute('data-file-path') || '';
+          var fk = b.getAttribute('data-file-kind') || '';
+          var ok = (!q || fp.indexOf(q) !== -1) && (!luaOnly || fk === 'lua');
+          b.style.display = ok ? '' : 'none';
+          if (ok) shown++;
+        });
+        if (treeEmpty) treeEmpty.style.display = shown === 0 ? 'block' : 'none';
+      }
+
+      if (filterInput) filterInput.addEventListener('input', applyTreeFilter);
+      if (luaOnlyBtn) {
+        luaOnlyBtn.addEventListener('click', function () {
+          luaOnly = !luaOnly;
+          luaOnlyBtn.setAttribute('aria-pressed', luaOnly ? 'true' : 'false');
+          applyTreeFilter();
+        });
+      }
+      if (treeReset) {
+        treeReset.addEventListener('click', function () {
+          if (filterInput) filterInput.value = '';
+          luaOnly = false;
+          if (luaOnlyBtn) luaOnlyBtn.setAttribute('aria-pressed', 'false');
+          applyTreeFilter();
+          if (filterInput) filterInput.focus();
+        });
+      }
+
+      renderFilePreviewPane(arc.defaultPreview || null, defaultPath);
+    }
+
+    function openInspector(scriptId, initialName) {
+      var seq = ++inspectSeq;
+      currentScriptId = scriptId;
+      titleEl.textContent = initialName || '脚本包内容预览';
+      badgesEl.innerHTML = '';
+      dlBtn.style.display = 'none';
+      if (shareBtn) {
+        var shareUrl = window.location.origin + '{{ url_for("scripts") }}?inspect=' + encodeURIComponent(scriptId);
+        shareBtn.setAttribute('data-copy', shareUrl);
+        shareBtn.style.display = '';
+      }
+      try {
+        var curUrl = new URL(window.location.href);
+        if (curUrl.searchParams.get('inspect') !== String(scriptId)) {
+          curUrl.searchParams.set('inspect', String(scriptId));
+          window.history.replaceState(null, '', curUrl.pathname + curUrl.search + curUrl.hash);
+        }
+      } catch (e) {}
+      renderSkeleton();
+      if (!dlg.open) dlg.showModal();
+
+      fetch('/api/v1/scripts/' + encodeURIComponent(scriptId) + '/inspect', {
+        headers: { 'Accept': 'application/json' },
+        cache: 'no-store'
+      })
+        .then(function (resp) {
+          return resp.json().catch(function () { return {}; }).then(function (data) {
+            if (!resp.ok) throw new Error(data.message || ('HTTP ' + resp.status));
+            return data;
+          });
+        })
+        .then(function (data) {
+          if (seq !== inspectSeq) return;
+          renderInspectSuccess(data);
+        })
+        .catch(function (err) {
+          if (seq !== inspectSeq) return;
+          renderError(err && err.message ? err.message : '加载脚本包内容失败，请检查网络后重试。', function () {
+            openInspector(scriptId, initialName);
+          });
+        });
+    }
+
+    function closeInspector() {
+      if (dlg.open) dlg.close();
+      try {
+        var u = new URL(window.location.href);
+        if (u.searchParams.has('inspect')) {
+          u.searchParams.delete('inspect');
+          window.history.replaceState(null, '', u.pathname + (u.search ? u.search : '') + u.hash);
+        }
+      } catch (e) {}
+    }
+
+    document.addEventListener('click', function (e) {
+      var btn = e.target && e.target.closest ? e.target.closest('[data-inspect-script]') : null;
+      if (!btn) return;
+      var id = btn.getAttribute('data-inspect-script');
+      var name = btn.getAttribute('data-inspect-name') || '';
+      if (id) openInspector(id, name);
+    });
+
+    /* 实时刷新脚本广场列表（含 Skeleton/Spinner/竞态保护与错误重试） */
+    var refreshBtn = document.getElementById('refreshScriptsBtn');
+    var retryBtn = document.getElementById('retryScriptsBtn');
+    var skeleton = document.getElementById('scriptsSkeleton');
+    var container = document.getElementById('scriptsContainer');
+    var errorBox = document.getElementById('scriptsError');
+    var errorText = document.getElementById('scriptsErrorText');
+    var statTotal = document.getElementById('scriptsStatTotal');
+    var statDl = document.getElementById('scriptsStatDownloads');
+    var tabAll = document.getElementById('scriptsTabAll');
+    var refreshSeq = 0;
+
+    function fmtNum(n) {
+      try {
+        return new Intl.NumberFormat(navigator.language || 'zh-CN').format(Number(n) || 0);
+      } catch (e) {
+        return String(n || 0);
+      }
+    }
+
+    function fmtTime(ts) {
+      if (!ts) return '';
+      try {
+        var dtf = new Intl.DateTimeFormat(navigator.language || 'zh-CN', {
+          year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+        });
+        return dtf.format(new Date(Number(ts) * 1000));
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function setRefreshLoading(on) {
+      if (!container) return;
+      container.setAttribute('aria-busy', on ? 'true' : 'false');
+      if (on) {
+        if (errorBox) errorBox.classList.remove('is-visible');
+        if (skeleton) skeleton.classList.add('is-visible');
+        container.style.display = 'none';
+        if (refreshBtn) {
+          refreshBtn.disabled = true;
+          refreshBtn.innerHTML = '<span class="inline-spinner" aria-hidden="true"></span><span>刷新中…</span>';
+        }
+      } else {
+        if (skeleton) skeleton.classList.remove('is-visible');
+        container.style.display = '';
+        if (refreshBtn) {
+          refreshBtn.disabled = false;
+          refreshBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>刷新</span>';
+        }
+      }
+    }
+
+    function renderScriptsList(items) {
+      if (!container) return;
+      var sp = new URLSearchParams(window.location.search);
+      var hasFilter = !!(sp.get('q') || sp.get('category') || sp.get('author') || (sp.get('sort') && sp.get('sort') !== 'newest'));
+      if (!items || !items.length) {
+        container.innerHTML =
+          '<div class="list"><div class="empty-state">' +
+            '<p>' + (hasFilter ? '没有找到符合当前筛选条件的脚本。' : '还没有发布的脚本。') + '</p>' +
+            (hasFilter ? '<a class="btn btn-sm" href="{{ url_for("scripts") }}">查看全部脚本</a>' : '') +
+          '</div></div>';
+        return;
+      }
+
+      var baseUrl = '{{ url_for("scripts") }}';
+      var html = '<div class="list">';
+      items.forEach(function (s) {
+        var authorUrl = baseUrl + '?author=' + encodeURIComponent(s.author || '');
+        html +=
+          '<article class="card card-hover">' +
+            '<div class="row">' +
+              '<div class="grow">' +
+                '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+                  '<h3 style="margin:0; overflow-wrap:anywhere;">' + esc(s.name) + '</h3>' +
+                  '<span class="badge badge-accent" translate="no">v' + esc(s.version) + '</span>' +
+                  '<span class="badge">' + esc(s.category) + '</span>' +
+                '</div>' +
+                (s.description ? '<p class="muted" style="margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere;">' + esc(s.description) + '</p>' : '') +
+                '<div class="meta">' +
+                  '<span>作者：<a class="script-author-link" translate="no" href="' + esc(authorUrl) + '">' + esc(s.author) + '</a></span>' +
+                  '<span>大小：' + esc(fmtSize(s.sizeBytes)) + '</span>' +
+                  '<span>下载：<span>' + esc(fmtNum(s.downloads)) + '</span></span>' +
+                  '<span>更新：<time>' + esc(fmtTime(s.updatedAt)) + '</time></span>' +
+                '</div>' +
+              '</div>' +
+              '<div class="actions">' +
+                '<button type="button" class="btn btn-sm" data-inspect-script="' + esc(s.id) + '" data-inspect-name="' + esc(s.name) + '">' +
+                  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>' +
+                  '预览内容' +
+                '</button>' +
+                '<button type="button" class="btn btn-sm" data-copy="' + esc(window.location.origin + '{{ url_for("scripts") }}?inspect=' + encodeURIComponent(s.id)) + '">分享脚本</button>' +
+                '<button type="button" class="btn btn-sm" data-copy="' + esc(s.downloadUrl) + '">复制下载链接</button>' +
+                '<a class="btn btn-primary btn-sm" href="' + esc(s.downloadUrl) + '">下载 ZIP</a>' +
+              '</div>' +
+            '</div>' +
+            '<details class="checksum-details">' +
+              '<summary>SHA-256 校验哈希</summary>' +
+              '<div class="code-card">' +
+                '<div class="code-card-head"><span translate="no">SHA-256</span><button type="button" class="btn btn-sm" data-copy="' + esc(s.sha256) + '">复制哈希</button></div>' +
+                '<pre translate="no">' + esc(s.sha256) + '</pre>' +
+              '</div>' +
+            '</details>' +
+          '</article>';
+      });
+      html += '</div>';
+      container.innerHTML = html;
+      if (window.bindAutoLuaCopyButtons) window.bindAutoLuaCopyButtons(container);
+    }
+
+    function refreshScripts() {
+      var seq = ++refreshSeq;
+      setRefreshLoading(true);
+      var qs = window.location.search || '';
+      fetch('{{ url_for("api_scripts") }}' + qs, {
+        headers: { 'Accept': 'application/json' },
+        cache: 'no-store'
+      })
+        .then(function (resp) {
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          return resp.json();
+        })
+        .then(function (data) {
+          if (seq !== refreshSeq) return;
+          if (statTotal && typeof data.totalAll === 'number') statTotal.textContent = fmtNum(data.totalAll);
+          if (statDl && typeof data.totalDownloads === 'number') statDl.textContent = fmtNum(data.totalDownloads);
+          if (tabAll && typeof data.totalAll === 'number') tabAll.textContent = String(data.totalAll);
+          var cc = data.categoryCounts || {};
+          document.querySelectorAll('[data-cat-count]').forEach(function (el) {
+            var c = el.getAttribute('data-cat-count');
+            el.textContent = String(cc[c] || 0);
+          });
+          renderScriptsList(data.scripts || []);
+          setRefreshLoading(false);
+        })
+        .catch(function (err) {
+          if (seq !== refreshSeq) return;
+          setRefreshLoading(false);
+          if (errorText) errorText.textContent = '刷新脚本列表失败（' + (err && err.message ? err.message : '网络异常') + '），请重试。';
+          if (errorBox) errorBox.classList.add('is-visible');
+        });
+    }
+
+    if (refreshBtn) refreshBtn.addEventListener('click', refreshScripts);
+    if (retryBtn) retryBtn.addEventListener('click', refreshScripts);
+
+    if (closeBtn) closeBtn.addEventListener('click', closeInspector);
+    dlg.addEventListener('click', function (e) {
+      if (e.target === dlg) closeInspector();
+    });
+    dlg.addEventListener('cancel', function () {
+      closeInspector();
+    });
+
+    var initialInspectId = {{ inspect_id | tojson }};
+    if (initialInspectId) {
+      openInspector(String(initialInspectId), '');
+    }
+  })();
+</script>
+
+{% endblock %}
