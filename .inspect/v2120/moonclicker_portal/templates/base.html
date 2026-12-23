@@ -1,0 +1,1746 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff" id="metaThemeColor">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('favicon_svg') }}">
+  {% set _page_title %}{% block title %}AutoLua — 轻量级 Android Lua 自动化平台{% endblock %}{% endset %}
+  {% set _page_desc %}{% block meta_description %}AutoLua 是面向 Android 的轻量级 Lua 自动化与图色脚本平台，提供 APK 版本下载、ZIP 脚本广场、客户端扩展资源直拉与反馈中心。{% endblock %}{% endset %}
+  <title>{{ _page_title }}</title>
+  <meta name="description" content="{{ _page_desc | trim }}">
+  <meta name="robots" content="{% block robots %}index, follow{% endblock %}">
+  <link rel="canonical" href="{{ request.base_url }}">
+  <meta property="og:site_name" content="AutoLua">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ _page_title | trim }}">
+  <meta property="og:description" content="{{ _page_desc | trim }}">
+  <meta property="og:url" content="{{ request.base_url }}">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="{{ _page_title | trim }}">
+  <meta name="twitter:description" content="{{ _page_desc | trim }}">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('autolua-theme');
+        var theme = (saved === 'dark' || saved === 'light')
+          ? saved
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.style.colorScheme = theme;
+        var meta = document.getElementById('metaThemeColor');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#0a0a0b' : '#ffffff');
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root,
+    [data-theme="light"] {
+      color-scheme: light;
+      --bg: #ffffff;
+      --surface: #fafafa;
+      --surface-2: #f4f4f5;
+      --nav-bg: rgba(255, 255, 255, 0.86);
+      --border: #e4e4e7;
+      --border-strong: #d4d4d8;
+      --fg: #09090b;
+      --fg-soft: #27272a;
+      --muted: #71717a;
+      --primary: #09090b;
+      --primary-fg: #fafafa;
+      --primary-hover: #27272a;
+      --accent: #0891b2;
+      --accent-soft: rgba(8, 145, 178, 0.08);
+      --accent-border: rgba(8, 145, 178, 0.28);
+      --focus-ring: #0891b2;
+      --code-bg: #f8fafc;
+      --input-bg: #ffffff;
+      --ok-bg: #ecfdf5;
+      --ok-border: #a7f3d0;
+      --ok-fg: #047857;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --warn-fg: #b45309;
+      --err-bg: #fef2f2;
+      --err-border: #fecaca;
+      --err-fg: #b91c1c;
+    }
+
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0a0a0b;
+      --surface: #111113;
+      --surface-2: #18181b;
+      --nav-bg: rgba(10, 10, 11, 0.84);
+      --border: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(255, 255, 255, 0.22);
+      --fg: #fafafa;
+      --fg-soft: #d4d4d8;
+      --muted: #a1a1aa;
+      --primary: #fafafa;
+      --primary-fg: #09090b;
+      --primary-hover: #e4e4e7;
+      --accent: #22d3ee;
+      --accent-soft: rgba(34, 211, 238, 0.12);
+      --accent-border: rgba(34, 211, 238, 0.3);
+      --focus-ring: #22d3ee;
+      --code-bg: #0f1014;
+      --input-bg: #0d0d10;
+      --ok-bg: rgba(16, 185, 129, 0.14);
+      --ok-border: rgba(52, 211, 153, 0.34);
+      --ok-fg: #6ee7b7;
+      --warn-bg: rgba(245, 158, 11, 0.14);
+      --warn-border: rgba(251, 191, 36, 0.34);
+      --warn-fg: #fcd34d;
+      --err-bg: rgba(239, 68, 68, 0.14);
+      --err-border: rgba(248, 113, 113, 0.34);
+      --err-fg: #fca5a5;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      scroll-padding-top: 76px;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    @media (pointer: fine) {
+      html { overscroll-behavior: none; }
+    }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      background-color: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 15px;
+      line-height: 1.65;
+      overflow-x: clip;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 0.16s ease, color 0.16s ease;
+    }
+
+    /* Skip link for keyboard & screen-reader accessibility */
+    .skip-link {
+      position: absolute;
+      top: -48px;
+      left: 16px;
+      z-index: 200;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: var(--primary);
+      color: var(--primary-fg);
+      font-size: 13px;
+      font-weight: 600;
+      transition: top 0.15s ease;
+    }
+    .skip-link:focus-visible { top: 12px; }
+
+    /* Focus-visible discipline */
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible,
+    summary:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    a { color: inherit; text-decoration: none; touch-action: manipulation; }
+    button, input, select, textarea { font: inherit; touch-action: manipulation; }
+
+    h1, h2, h3 {
+      scroll-margin-top: 76px;
+      text-wrap: balance;
+      letter-spacing: -0.025em;
+    }
+    h1 { font-size: clamp(28px, 4.2vw, 38px); line-height: 1.18; margin: 0 0 10px; font-weight: 700; }
+    h2 { font-size: 20px; line-height: 1.3; margin: 36px 0 14px; font-weight: 600; }
+    h3 { font-size: 15.5px; line-height: 1.4; margin: 0 0 6px; font-weight: 600; }
+    p { text-wrap: pretty; }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.86em;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 5px;
+      color: var(--fg-soft);
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted); font-size: 13.5px; }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1040px;
+      margin: 0 auto;
+      padding-left: max(20px, env(safe-area-inset-left));
+      padding-right: max(20px, env(safe-area-inset-right));
+    }
+
+    /* Sticky Minimal Top Navigation */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--nav-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding-top: env(safe-area-inset-top);
+    }
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 58px;
+      flex-wrap: wrap;
+      padding-top: 6px;
+      padding-bottom: 6px;
+    }
+    .nav-left {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+    }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--primary);
+      color: var(--primary-fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+      flex-wrap: wrap;
+    }
+    .nav-links a {
+      padding: 6px 10px;
+      border-radius: 7px;
+      transition: color 0.14s ease, background-color 0.14s ease;
+    }
+    .nav-links a:hover,
+    .nav-links a[aria-current="page"] {
+      color: var(--fg);
+      background: var(--surface-2);
+    }
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .search-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 34px;
+      padding: 0 10px 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+    }
+    .search-trigger:hover {
+      border-color: var(--border-strong);
+      color: var(--fg);
+      background: var(--surface-2);
+    }
+    .kbd {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+    }
+    .icon-btn:hover {
+      color: var(--fg);
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+    }
+    [data-theme="dark"] .icon-moon { display: none; }
+    [data-theme="light"] .icon-sun { display: none; }
+
+    /* Main */
+    main {
+      flex: 1;
+      padding-top: 32px;
+      padding-bottom: 72px;
+    }
+
+    /* Buttons */
+    .actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .actions-center { justify-content: center; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 36px;
+      padding: 7px 15px;
+      border-radius: 8px;
+      font-size: 13.5px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      cursor: pointer;
+      transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+    }
+    .btn:hover {
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+    }
+    .btn:disabled { opacity: 0.6; cursor: wait; }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+      font-weight: 600;
+    }
+    .btn-primary:hover {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+    .btn-sm { min-height: 30px; padding: 4px 11px; font-size: 12.5px; }
+    .btn-danger {
+      color: var(--err-fg);
+      border-color: var(--err-border);
+      background: var(--err-bg);
+    }
+    .btn-danger:hover { border-color: var(--err-fg); }
+    .btn-ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--muted);
+    }
+    .btn-ghost:hover {
+      color: var(--fg);
+      background: var(--surface-2);
+      border-color: transparent;
+    }
+
+    /* Layout Primitives */
+    .grid-2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+    .grid-3 { display: grid; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .list { display: flex; flex-direction: column; gap: 12px; }
+    .row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .grow { flex: 1; min-width: 0; }
+
+    @media (max-width: 860px) {
+      .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 600px) {
+      .grid-3 { grid-template-columns: 1fr; }
+      .search-label { display: none; }
+    }
+
+    /* Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      transition: border-color 0.14s ease, background-color 0.14s ease;
+    }
+    .card-hover:hover { border-color: var(--border-strong); }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 500;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--fg-soft);
+      white-space: nowrap;
+    }
+    .badge-accent {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    .meta {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Tabs (URL-synced) */
+    .tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      margin: 20px 0 22px;
+    }
+    .tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 7px;
+      font-size: 13.5px;
+      color: var(--muted);
+      border: 1px solid transparent;
+      transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+    }
+    .tab:hover { color: var(--fg); background: var(--surface-2); }
+    .tab[aria-current="page"] {
+      color: var(--fg);
+      font-weight: 600;
+      background: var(--surface-2);
+      border-color: var(--border);
+    }
+
+    /* Forms */
+    .field { margin-top: 14px; }
+    .field:first-child { margin-top: 0; }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--fg-soft);
+      margin-bottom: 6px;
+    }
+    .field-hint { font-size: 12px; color: var(--muted); margin-top: 5px; }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="search"],
+    select,
+    textarea {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background-color: var(--input-bg);
+      color: var(--fg);
+      font-size: 14px;
+      transition: border-color 0.14s ease;
+    }
+    select option {
+      background-color: var(--input-bg);
+      color: var(--fg);
+    }
+    input[type="file"] {
+      width: 100%;
+      padding: 14px;
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--fg-soft);
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    /* Enhanced Upload Dropzone */
+    .dz-wrap { position: relative; }
+    .dz-native {
+      position: absolute !important;
+      width: 1px !important;
+      height: 1px !important;
+      padding: 0 !important;
+      margin: -1px !important;
+      overflow: hidden !important;
+      clip: rect(0, 0, 0, 0) !important;
+      border: 0 !important;
+    }
+    .dz-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 18px 16px;
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 10px;
+      background: var(--bg);
+      color: var(--fg-soft);
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+    }
+    .dz-box:hover {
+      border-color: var(--fg-soft);
+      background: var(--surface);
+    }
+    .dz-box.is-dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--fg);
+    }
+    .dz-box.is-selected {
+      border-style: solid;
+      border-color: var(--ok-border);
+      background: var(--ok-bg);
+      align-items: stretch;
+      text-align: left;
+      padding: 12px 14px;
+    }
+    .dz-box.is-error {
+      border-style: solid;
+      border-color: var(--err-border);
+      background: var(--err-bg);
+    }
+    .dz-box.is-uploading {
+      pointer-events: none;
+      opacity: 0.78;
+    }
+    .dz-icon { color: var(--muted); flex-shrink: 0; }
+    .dz-box.is-dragover .dz-icon { color: var(--accent); }
+    .dz-title { font-size: 13.5px; font-weight: 500; color: var(--fg); }
+    .dz-sub { font-size: 12px; color: var(--muted); }
+    .dz-file-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .dz-file-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      flex: 1;
+    }
+    .dz-file-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--fg);
+      overflow-wrap: anywhere;
+    }
+    .dz-file-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--ok-fg);
+      font-variant-numeric: tabular-nums;
+    }
+    .dz-error-msg {
+      display: none;
+      margin-top: 7px;
+      padding: 8px 11px;
+      border-radius: 7px;
+      border: 1px solid var(--err-border);
+      background: var(--err-bg);
+      color: var(--err-fg);
+      font-size: 12.5px;
+    }
+    .dz-error-msg.is-visible { display: block; }
+    .dz-upload-status {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      font-size: 12.5px;
+      color: var(--accent);
+    }
+    .dz-upload-status.is-visible { display: flex; }
+    textarea { min-height: 92px; resize: vertical; }
+
+    .checkbox-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      font-weight: 400;
+      margin: 0;
+      color: var(--fg-soft);
+    }
+    .checkbox-label input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      accent-color: var(--accent);
+    }
+
+    /* Code blocks */
+    .code-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--code-bg);
+      margin-top: 12px;
+    }
+    .code-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 12px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    pre {
+      margin: 0;
+      padding: 13px 14px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--fg-soft);
+    }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      text-align: left;
+      padding: 11px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th { color: var(--muted); font-weight: 500; font-size: 12px; }
+    tbody tr:hover { background: var(--surface-2); }
+
+    /* Alerts & Live Region */
+    .flash-stack { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+    .flash {
+      padding: 11px 14px;
+      border-radius: 9px;
+      font-size: 13.5px;
+      border: 1px solid transparent;
+      overflow-wrap: anywhere;
+    }
+    .flash-ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-fg); }
+    .flash-warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-fg); }
+    .flash-error { background: var(--err-bg); border-color: var(--err-border); color: var(--err-fg); }
+
+    /* Empty state */
+    .empty-state {
+      text-align: center;
+      padding: 40px 20px;
+      border: 1px dashed var(--border-strong);
+      border-radius: 12px;
+      color: var(--muted);
+    }
+    .empty-state p { margin: 0 0 14px; }
+
+    /* Native Dialogs (Confirm & Ctrl+K Search) */
+    dialog {
+      width: min(460px, calc(100vw - 32px));
+      padding: 0;
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      background: var(--bg);
+      color: var(--fg);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+      overscroll-behavior: contain;
+    }
+    dialog::backdrop {
+      background: rgba(0, 0, 0, 0.48);
+      backdrop-filter: blur(4px);
+    }
+    .dialog-body { padding: 20px 22px; }
+    .dialog-foot {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 14px 22px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    dialog#cmdkDialog {
+      width: min(580px, calc(100vw - 28px));
+      max-height: min(78dvh, 560px);
+      overflow: hidden;
+    }
+    dialog#cmdkDialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
+    .cmdk-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+    .cmdk-head input {
+      border: none;
+      background: transparent;
+      padding: 4px 0;
+      min-width: 0;
+      flex: 1;
+    }
+    .cmdk-head input:focus-visible { outline: none; }
+    .cmdk-spinner {
+      display: none;
+      width: 14px;
+      height: 14px;
+      border: 2px solid var(--border-strong);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      flex-shrink: 0;
+      animation: cmdkSpin 0.7s linear infinite;
+    }
+    .cmdk-spinner.is-visible { display: inline-block; }
+    @keyframes cmdkSpin { to { transform: rotate(360deg); } }
+    @keyframes cmdkShimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    .cmdk-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 8px;
+    }
+    .cmdk-group { margin-bottom: 8px; }
+    .cmdk-group:last-child { margin-bottom: 0; }
+    .cmdk-group-label {
+      padding: 6px 10px 4px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .cmdk-list { display: flex; flex-direction: column; gap: 2px; }
+    .cmdk-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font-size: 13.5px;
+      color: var(--fg-soft);
+      transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+    .cmdk-item:hover,
+    .cmdk-item.is-active {
+      background: var(--surface-2);
+      color: var(--fg);
+      border-color: var(--border);
+    }
+    .cmdk-item.is-active {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+    }
+    .cmdk-item-main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      flex: 1;
+    }
+    .cmdk-item-title {
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cmdk-item-sub {
+      font-size: 12px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cmdk-item-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .cmdk-sk-list { padding: 6px 4px; display: flex; flex-direction: column; gap: 8px; }
+    .cmdk-sk-row {
+      height: 40px;
+      border-radius: 8px;
+      background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
+      background-size: 200% 100%;
+      animation: cmdkShimmer 1.2s ease-in-out infinite;
+    }
+    .cmdk-empty {
+      text-align: center;
+      padding: 26px 16px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .cmdk-empty p { margin: 0 0 12px; }
+    .cmdk-error {
+      margin: 4px 4px 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--err-border);
+      background: var(--err-bg);
+      color: var(--err-fg);
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .cmdk-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 9px 16px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 11.5px;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+    .cmdk-hints { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+    /* Hero helpers */
+    .hero {
+      text-align: center;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 36px 0 28px;
+    }
+    .hero-title {
+      font-size: clamp(36px, 6vw, 52px);
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      font-weight: 800;
+      margin: 0 0 14px;
+    }
+    .hero-lead {
+      font-size: 16.5px;
+      color: var(--muted);
+      margin: 0 auto 24px;
+      max-width: 580px;
+    }
+    .cmd-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      max-width: 100%;
+      margin-top: 20px;
+      padding: 6px 8px 6px 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      color: var(--fg-soft);
+    }
+    .cmd-pill-text {
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+    }
+    .cmd-pill-text::-webkit-scrollbar { display: none; }
+    .stat-row {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 20px;
+    }
+    .stat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 12.5px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .stat-pill strong { color: var(--fg); font-weight: 600; }
+    a.stat-pill {
+      transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+    }
+    a.stat-pill:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-2);
+      color: var(--fg);
+    }
+
+    /* Footer */
+    .footer {
+      border-top: 1px solid var(--border);
+      padding-top: 22px;
+      padding-bottom: max(28px, env(safe-area-inset-bottom));
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .footer-links { display: flex; gap: 16px; flex-wrap: wrap; }
+    .footer-links a:hover { color: var(--fg); }
+
+    /* Respect reduced motion */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body data-max-upload-mb="{{ max_upload_mb }}">
+  <a class="skip-link" href="#main-content">跳至正文</a>
+
+  <header class="nav">
+    <div class="container nav-inner">
+      <div class="nav-left">
+        <a class="brand" href="{{ url_for('index') }}" translate="no">
+          <span class="brand-mark" aria-hidden="true">A</span>
+          <span>AutoLua</span>
+        </a>
+        <nav class="nav-links" aria-label="主导航">
+          <a href="{{ url_for('index') }}" {% if request.endpoint == 'index' %}aria-current="page"{% endif %}>介绍</a>
+          <a href="{{ url_for('releases') }}" {% if request.endpoint == 'releases' %}aria-current="page"{% endif %}>版本中心</a>
+          <a href="{{ url_for('scripts') }}" {% if request.endpoint == 'scripts' %}aria-current="page"{% endif %}>脚本广场</a>
+          <a href="{{ url_for('extensions') }}" {% if request.endpoint == 'extensions' %}aria-current="page"{% endif %}>扩展资源</a>
+          <a href="{{ url_for('guestbook') }}" {% if request.endpoint == 'guestbook' %}aria-current="page"{% endif %}>留言板</a>
+          {% if me and me.role == 'admin' %}
+            <a href="{{ url_for('admin') }}" {% if request.endpoint == 'admin' %}aria-current="page"{% endif %}>管理后台</a>
+          {% endif %}
+        </nav>
+      </div>
+
+      <div class="nav-right">
+        <button type="button" class="search-trigger" id="openCmdk" aria-label="打开快捷搜索">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <span class="search-label">搜索…</span>
+          <span class="kbd" translate="no">Ctrl&nbsp;K</span>
+        </button>
+
+        <button type="button" class="icon-btn" id="themeToggle" aria-label="切换明暗主题" title="切换明暗主题">
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+
+        {% if me %}
+          <a class="btn btn-sm" href="{{ url_for('account') }}" {% if request.endpoint == 'account' %}aria-current="page"{% endif %}>
+            <span translate="no">{{ me.username }}</span>
+          </a>
+          <form method="post" action="{{ url_for('logout') }}" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn-sm btn-ghost" type="submit" data-loading="退出中…">退出</button>
+          </form>
+        {% else %}
+          <a class="btn btn-sm btn-primary" href="{{ url_for('login') }}">登录 / 注册</a>
+        {% endif %}
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    {% with msgs = get_flashed_messages(with_categories=true) %}
+      {% if msgs %}
+        <div class="flash-stack" aria-live="polite">
+          {% for cat, msg in msgs %}
+            <div class="flash flash-{{ cat }}" role="{% if cat == 'error' %}alert{% else %}status{% endif %}">{{ msg }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    <div class="container row" style="align-items:center;">
+      <span translate="no">AutoLua · Android Lua 自动化与分发平台</span>
+      <nav class="footer-links" aria-label="页脚链接">
+        <a href="{{ url_for('index') }}">介绍</a>
+        <a href="{{ url_for('releases') }}">版本中心</a>
+        <a href="{{ url_for('scripts') }}">脚本广场</a>
+        <a href="{{ url_for('extensions') }}">扩展资源</a>
+        <a href="{{ url_for('guestbook') }}">留言板</a>
+        <a href="/api/v1/latest-apk" target="_blank" rel="noopener">JSON&nbsp;API</a>
+      </nav>
+    </div>
+  </footer>
+
+  <!-- Ctrl+K 全局聚合实时搜索弹窗 -->
+  <dialog id="cmdkDialog" aria-label="全局搜索与页面跳转">
+    <form class="cmdk-head" id="cmdkForm" method="get" action="{{ url_for('scripts') }}">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--muted); flex-shrink:0;" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <label for="cmdkInput" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">全站搜索脚本、APK 版本、扩展或页面</label>
+      <input type="search" id="cmdkInput" name="q" placeholder="搜索脚本、APK 版本、扩展或页面…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmdkBody">
+      <span id="cmdkSpinner" class="cmdk-spinner" aria-hidden="true"></span>
+      <button type="button" class="btn btn-sm btn-ghost" id="closeCmdk" aria-label="关闭搜索">ESC</button>
+    </form>
+    <div id="cmdkBody" class="cmdk-body" role="listbox" aria-label="搜索结果">
+      <div id="cmdkLiveResults"></div>
+      <div id="cmdkStaticGroup" class="cmdk-group">
+        <div class="cmdk-group-label">快捷导航</div>
+        <div class="cmdk-list" id="cmdkStaticList">
+          <a class="cmdk-item" role="option" href="{{ url_for('index') }}"><span class="cmdk-item-title">软件介绍与最新 APK</span><span class="cmdk-item-meta" translate="no">/</span></a>
+          <a class="cmdk-item" role="option" href="{{ url_for('releases') }}"><span class="cmdk-item-title">版本中心（历史 APK 与更新日志）</span><span class="cmdk-item-meta" translate="no">/releases</span></a>
+          <a class="cmdk-item" role="option" href="{{ url_for('scripts') }}"><span class="cmdk-item-title">脚本广场（浏览 / 预览 / 发布 .zip）</span><span class="cmdk-item-meta" translate="no">/scripts</span></a>
+          <a class="cmdk-item" role="option" href="{{ url_for('extensions') }}"><span class="cmdk-item-title">扩展资源与软件拉取接口</span><span class="cmdk-item-meta" translate="no">/extensions</span></a>
+          <a class="cmdk-item" role="option" href="{{ url_for('guestbook') }}"><span class="cmdk-item-title">匿名留言板</span><span class="cmdk-item-meta" translate="no">/guestbook</span></a>
+          {% if me %}
+            <a class="cmdk-item" role="option" href="{{ url_for('account') }}"><span class="cmdk-item-title">账号设置（改密 / 注销）</span><span class="cmdk-item-meta" translate="no">/account</span></a>
+            {% if me.role == 'admin' %}
+              <a class="cmdk-item" role="option" href="{{ url_for('admin') }}"><span class="cmdk-item-title">管理后台（APK / 扩展 / 令牌）</span><span class="cmdk-item-meta" translate="no">/admin</span></a>
+            {% endif %}
+          {% else %}
+            <a class="cmdk-item" role="option" href="{{ url_for('login') }}"><span class="cmdk-item-title">登录 / 注册账号</span><span class="cmdk-item-meta" translate="no">/login</span></a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="cmdk-foot">
+      <div class="cmdk-hints">
+        <span><span class="kbd">↑</span> <span class="kbd">↓</span> 选择</span>
+        <span><span class="kbd">Enter</span> 打开</span>
+        <span><span class="kbd">ESC</span> 关闭</span>
+      </div>
+      <span id="cmdkStatusText">输入关键词实时检索全站</span>
+    </div>
+  </dialog>
+
+  <!-- 破坏性操作二次确认弹窗 -->
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+    <div class="dialog-body">
+      <h3 id="confirmTitle" style="margin:0 0 8px;">确认执行该操作？</h3>
+      <p id="confirmBody" class="muted" style="margin:0;">此操作不可撤销。</p>
+    </div>
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-sm" id="confirmCancel">取消</button>
+      <button type="button" class="btn btn-sm btn-danger" id="confirmOk">确认删除</button>
+    </div>
+  </dialog>
+
+  <div id="liveAnnouncer" aria-live="polite" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);"></div>
+
+  <script>
+    (function () {
+      var announcer = document.getElementById('liveAnnouncer');
+      function announce(msg) {
+        if (announcer) announcer.textContent = msg;
+      }
+
+      /* 1. 明暗主题切换 + 同步 color-scheme 与 theme-color */
+      var themeToggle = document.getElementById('themeToggle');
+      if (themeToggle) {
+        themeToggle.addEventListener('click', function () {
+          var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+          var next = cur === 'dark' ? 'light' : 'dark';
+          document.documentElement.setAttribute('data-theme', next);
+          document.documentElement.style.colorScheme = next;
+          var meta = document.getElementById('metaThemeColor');
+          if (meta) meta.setAttribute('content', next === 'dark' ? '#0a0a0b' : '#ffffff');
+          try { localStorage.setItem('autolua-theme', next); } catch (e) {}
+          announce(next === 'dark' ? '已切换为深色主题' : '已切换为浅色主题');
+        });
+      }
+
+      /* 2. Ctrl+K / ⌘K 全局聚合实时搜索弹窗（防抖检索 + 全键盘导航 + 全状态覆盖） */
+      var cmdk = document.getElementById('cmdkDialog');
+      var cmdkForm = document.getElementById('cmdkForm');
+      var openCmdk = document.getElementById('openCmdk');
+      var closeCmdk = document.getElementById('closeCmdk');
+      var cmdkInput = document.getElementById('cmdkInput');
+      var cmdkBody = document.getElementById('cmdkBody');
+      var cmdkLive = document.getElementById('cmdkLiveResults');
+      var cmdkStaticGroup = document.getElementById('cmdkStaticGroup');
+      var cmdkStaticItems = cmdkStaticGroup ? Array.prototype.slice.call(cmdkStaticGroup.querySelectorAll('.cmdk-item')) : [];
+      var cmdkSpinner = document.getElementById('cmdkSpinner');
+      var cmdkStatusText = document.getElementById('cmdkStatusText');
+
+      var cmdkTimer = null;
+      var cmdkSeq = 0;
+      var cmdkAbort = null;
+      var cmdkActiveIdx = -1;
+
+      function escHtml(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function getVisibleCmdkItems() {
+        if (!cmdkBody) return [];
+        return Array.prototype.slice.call(cmdkBody.querySelectorAll('.cmdk-item')).filter(function (el) {
+          if (el.style.display === 'none') return false;
+          var grp = el.closest('.cmdk-group');
+          return !grp || grp.style.display !== 'none';
+        });
+      }
+
+      function setActiveCmdkIndex(idx, shouldScroll) {
+        var items = getVisibleCmdkItems();
+        items.forEach(function (el) {
+          el.classList.remove('is-active');
+          el.setAttribute('aria-selected', 'false');
+        });
+        if (!items.length) {
+          cmdkActiveIdx = -1;
+          return;
+        }
+        var target = ((idx % items.length) + items.length) % items.length;
+        cmdkActiveIdx = target;
+        items[target].classList.add('is-active');
+        items[target].setAttribute('aria-selected', 'true');
+        if (shouldScroll && items[target].scrollIntoView) {
+          items[target].scrollIntoView({ block: 'nearest' });
+        }
+      }
+
+      function bindHoverHighlight() {
+        getVisibleCmdkItems().forEach(function (el, idx) {
+          if (el.dataset.cmdkHover === '1') return;
+          el.dataset.cmdkHover = '1';
+          el.addEventListener('mouseenter', function () {
+            var list = getVisibleCmdkItems();
+            var cur = list.indexOf(el);
+            if (cur !== -1) setActiveCmdkIndex(cur, false);
+          });
+        });
+      }
+
+      function filterStaticCmdk(kw) {
+        var shown = 0;
+        var low = kw.toLowerCase();
+        cmdkStaticItems.forEach(function (item) {
+          var text = (item.textContent || '').toLowerCase();
+          var hit = !low || text.indexOf(low) !== -1;
+          item.style.display = hit ? '' : 'none';
+          if (hit) shown += 1;
+        });
+        if (cmdkStaticGroup) {
+          cmdkStaticGroup.style.display = shown > 0 ? '' : 'none';
+        }
+        return shown;
+      }
+
+      function renderLiveSearch(data, kw, staticShown) {
+        if (!cmdkLive) return;
+        var html = '';
+        var scripts = (data && data.scripts) || [];
+        var apks = (data && data.apks) || [];
+        var exts = (data && data.extensions) || [];
+        var totalLive = scripts.length + apks.length + exts.length;
+
+        if (scripts.length) {
+          html += '<div class="cmdk-group"><div class="cmdk-group-label">脚本广场</div><div class="cmdk-list">';
+          scripts.forEach(function (s) {
+            var sub = (s.description || '点击打开 ZIP 包内容透视').replace(/\s+/g, ' ');
+            html +=
+              '<a class="cmdk-item" role="option" href="' + escHtml(s.pageUrl) + '">' +
+                '<span class="cmdk-item-main">' +
+                  '<span class="cmdk-item-title">' + escHtml(s.name) + '</span>' +
+                  '<span class="cmdk-item-sub">' + escHtml(sub) + '</span>' +
+                '</span>' +
+                '<span class="cmdk-item-meta">' +
+                  '<span class="badge badge-accent" translate="no">v' + escHtml(s.version) + '</span>' +
+                  '<span class="badge">' + escHtml(s.category) + '</span>' +
+                '</span>' +
+              '</a>';
+          });
+          html += '</div></div>';
+        }
+
+        if (apks.length) {
+          html += '<div class="cmdk-group"><div class="cmdk-group-label">版本中心</div><div class="cmdk-list">';
+          apks.forEach(function (a) {
+            var sub = (a.changelog || 'AutoLua 发行安装包').replace(/\s+/g, ' ');
+            html +=
+              '<a class="cmdk-item" role="option" href="' + escHtml(a.pageUrl) + '">' +
+                '<span class="cmdk-item-main">' +
+                  '<span class="cmdk-item-title" translate="no">AutoLua v' + escHtml(a.version) + '</span>' +
+                  '<span class="cmdk-item-sub">' + escHtml(sub) + '</span>' +
+                '</span>' +
+                '<span class="cmdk-item-meta">' +
+                  (a.isLatest ? '<span class="badge badge-accent">最新</span>' : '') +
+                  '<span class="badge" translate="no">' + escHtml(a.abi) + '</span>' +
+                '</span>' +
+              '</a>';
+          });
+          html += '</div></div>';
+        }
+
+        if (exts.length) {
+          html += '<div class="cmdk-group"><div class="cmdk-group-label">扩展资源</div><div class="cmdk-list">';
+          exts.forEach(function (e) {
+            var sub = (e.description || ('slug: ' + e.slug)).replace(/\s+/g, ' ');
+            html +=
+              '<a class="cmdk-item" role="option" href="' + escHtml(e.pageUrl) + '">' +
+                '<span class="cmdk-item-main">' +
+                  '<span class="cmdk-item-title">' + escHtml(e.name) + '</span>' +
+                  '<span class="cmdk-item-sub">' + escHtml(sub) + '</span>' +
+                '</span>' +
+                '<span class="cmdk-item-meta">' +
+                  '<span class="badge mono" translate="no">' + escHtml(e.slug) + '</span>' +
+                '</span>' +
+              '</a>';
+          });
+          html += '</div></div>';
+        }
+
+        if (totalLive === 0 && staticShown === 0) {
+          html =
+            '<div class="cmdk-empty">' +
+              '<p>未找到与「' + escHtml(kw) + '」匹配的脚本、版本或扩展资源。</p>' +
+              '<div class="actions actions-center">' +
+                '<a class="btn btn-sm" href="{{ url_for('scripts') }}?q=' + encodeURIComponent(kw) + '">在脚本广场搜索</a>' +
+                '<a class="btn btn-sm" href="{{ url_for('releases') }}?q=' + encodeURIComponent(kw) + '">在版本中心搜索</a>' +
+                '<a class="btn btn-sm" href="{{ url_for('extensions') }}?q=' + encodeURIComponent(kw) + '">在扩展资源搜索</a>' +
+              '</div>' +
+            '</div>';
+        }
+
+        cmdkLive.innerHTML = html;
+        bindHoverHighlight();
+        var vis = getVisibleCmdkItems();
+        if (vis.length) setActiveCmdkIndex(0, false); else cmdkActiveIdx = -1;
+        if (cmdkStatusText) {
+          cmdkStatusText.textContent = totalLive > 0 ? ('找到 ' + totalLive + ' 条资源') : '无直接资源匹配';
+        }
+        announce(totalLive > 0 ? ('找到 ' + totalLive + ' 条匹配结果') : '没有找到匹配结果');
+      }
+
+      function executeCmdkSearch(kw) {
+        var seq = ++cmdkSeq;
+        if (cmdkAbort) {
+          try { cmdkAbort.abort(); } catch (e) {}
+          cmdkAbort = null;
+        }
+        var staticShown = filterStaticCmdk(kw);
+        if (!kw) {
+          if (cmdkSpinner) cmdkSpinner.classList.remove('is-visible');
+          if (cmdkLive) cmdkLive.innerHTML = '';
+          if (cmdkStatusText) cmdkStatusText.textContent = '输入关键词实时检索全站';
+          bindHoverHighlight();
+          setActiveCmdkIndex(0, false);
+          return;
+        }
+
+        if (cmdkSpinner) cmdkSpinner.classList.add('is-visible');
+        if (cmdkStatusText) cmdkStatusText.textContent = '检索中…';
+        if (cmdkLive) {
+          cmdkLive.innerHTML =
+            '<div class="cmdk-sk-list" aria-hidden="true">' +
+              '<div class="cmdk-sk-row"></div>' +
+              '<div class="cmdk-sk-row"></div>' +
+              '<div class="cmdk-sk-row"></div>' +
+            '</div>';
+        }
+
+        var fetchOpts = { headers: { 'Accept': 'application/json' }, cache: 'no-store' };
+        if (typeof AbortController !== 'undefined') {
+          cmdkAbort = new AbortController();
+          fetchOpts.signal = cmdkAbort.signal;
+        }
+
+        fetch('/api/v1/search?q=' + encodeURIComponent(kw) + '&limit=5', fetchOpts)
+          .then(function (resp) {
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            return resp.json();
+          })
+          .then(function (data) {
+            if (seq !== cmdkSeq) return;
+            if (cmdkSpinner) cmdkSpinner.classList.remove('is-visible');
+            renderLiveSearch(data, kw, staticShown);
+          })
+          .catch(function (err) {
+            if (seq !== cmdkSeq || (err && err.name === 'AbortError')) return;
+            if (cmdkSpinner) cmdkSpinner.classList.remove('is-visible');
+            if (cmdkStatusText) cmdkStatusText.textContent = '实时检索失败';
+            if (cmdkLive) {
+              cmdkLive.innerHTML =
+                '<div class="cmdk-error" role="alert">' +
+                  '<span>实时搜索接口暂时不可用，请重试或使用下方快捷导航。</span>' +
+                  '<button type="button" class="btn btn-sm btn-danger" id="cmdkRetryBtn">重试</button>' +
+                '</div>';
+              var rb = document.getElementById('cmdkRetryBtn');
+              if (rb) rb.addEventListener('click', function () { executeCmdkSearch(kw); });
+            }
+          });
+      }
+
+      if (cmdkInput) {
+        cmdkInput.addEventListener('input', function () {
+          var kw = cmdkInput.value.trim();
+          if (cmdkTimer) clearTimeout(cmdkTimer);
+          if (!kw) {
+            executeCmdkSearch('');
+            return;
+          }
+          filterStaticCmdk(kw);
+          cmdkTimer = setTimeout(function () { executeCmdkSearch(kw); }, 180);
+        });
+        cmdkInput.addEventListener('keydown', function (e) {
+          var items = getVisibleCmdkItems();
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (items.length) setActiveCmdkIndex(cmdkActiveIdx + 1, true);
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (items.length) setActiveCmdkIndex(cmdkActiveIdx <= 0 ? items.length - 1 : cmdkActiveIdx - 1, true);
+          } else if (e.key === 'Home') {
+            if (items.length) { e.preventDefault(); setActiveCmdkIndex(0, true); }
+          } else if (e.key === 'End') {
+            if (items.length) { e.preventDefault(); setActiveCmdkIndex(items.length - 1, true); }
+          } else if (e.key === 'Enter') {
+            if (items.length && cmdkActiveIdx >= 0 && items[cmdkActiveIdx]) {
+              e.preventDefault();
+              window.location.href = items[cmdkActiveIdx].href;
+            }
+          }
+        });
+      }
+
+      if (cmdkForm) {
+        cmdkForm.addEventListener('submit', function (e) {
+          var items = getVisibleCmdkItems();
+          if (items.length && cmdkActiveIdx >= 0 && items[cmdkActiveIdx]) {
+            e.preventDefault();
+            window.location.href = items[cmdkActiveIdx].href;
+          }
+        });
+      }
+
+      function showCmdk() {
+        if (!cmdk || cmdk.open) return;
+        cmdk.showModal();
+        if (cmdkInput) {
+          cmdkInput.value = '';
+          executeCmdkSearch('');
+          cmdkInput.focus();
+        }
+      }
+      if (openCmdk) openCmdk.addEventListener('click', showCmdk);
+      if (closeCmdk && cmdk) closeCmdk.addEventListener('click', function () { cmdk.close(); });
+      if (cmdk) {
+        cmdk.addEventListener('click', function (e) {
+          if (e.target === cmdk) cmdk.close();
+        });
+      }
+      document.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          if (cmdk && cmdk.open) cmdk.close(); else showCmdk();
+        }
+      });
+
+      /* 3. 破坏性表单二次确认（替代浏览器原生 confirm） */
+      var confirmDlg = document.getElementById('confirmDialog');
+      var confirmTitle = document.getElementById('confirmTitle');
+      var confirmBody = document.getElementById('confirmBody');
+      var confirmOk = document.getElementById('confirmOk');
+      var confirmCancel = document.getElementById('confirmCancel');
+      var pendingForm = null;
+
+      if (confirmDlg) {
+        document.querySelectorAll('form[data-confirm-title]').forEach(function (form) {
+          form.addEventListener('submit', function (e) {
+            if (form.dataset.confirmed === '1') return;
+            e.preventDefault();
+            pendingForm = form;
+            confirmTitle.textContent = form.dataset.confirmTitle || '确认执行此操作？';
+            confirmBody.textContent = form.dataset.confirmBody || '删除后无法恢复，请确认是否继续。';
+            confirmOk.textContent = form.dataset.confirmOk || '确认删除';
+            confirmDlg.showModal();
+          });
+        });
+        confirmCancel.addEventListener('click', function () {
+          pendingForm = null;
+          confirmDlg.close();
+        });
+        confirmOk.addEventListener('click', function () {
+          if (pendingForm) {
+            pendingForm.dataset.confirmed = '1';
+            var f = pendingForm;
+            pendingForm = null;
+            confirmDlg.close();
+            f.requestSubmit ? f.requestSubmit() : f.submit();
+          }
+        });
+        confirmDlg.addEventListener('click', function (e) {
+          if (e.target === confirmDlg) { pendingForm = null; confirmDlg.close(); }
+        });
+      }
+
+      /* 4. 一键复制按钮（兼容 HTTPS Clipboard API 与局域网 HTTP 降级） */
+      function copyTextCompat(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          return navigator.clipboard.writeText(text);
+        }
+        return new Promise(function (resolve, reject) {
+          try {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            ta.style.pointerEvents = 'none';
+            document.body.appendChild(ta);
+            ta.select();
+            var ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+            if (ok) resolve(); else reject(new Error('copy_failed'));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }
+
+      function bindCopyButtons(root) {
+        (root || document).querySelectorAll('[data-copy]').forEach(function (btn) {
+          if (btn.dataset.copyBound === '1') return;
+          btn.dataset.copyBound = '1';
+          btn.addEventListener('click', function () {
+            var text = btn.getAttribute('data-copy');
+            if (!text) return;
+            var old = btn.dataset.copyOrig || btn.textContent;
+            btn.dataset.copyOrig = old;
+            copyTextCompat(text).then(function () {
+              btn.textContent = '已复制';
+              announce('已复制到剪贴板');
+              setTimeout(function () { btn.textContent = old; }, 1400);
+            }).catch(function () {
+              btn.textContent = '复制失败';
+              announce('复制失败，请手动选中复制');
+              setTimeout(function () { btn.textContent = old; }, 1600);
+            });
+          });
+        });
+      }
+      bindCopyButtons(document);
+      window.bindAutoLuaCopyButtons = bindCopyButtons;
+
+      /* 5. 提交防重复点击（显示“提交中…”）与未保存表单离开提示 */
+      var dirtyForms = new Set();
+      document.querySelectorAll('form[data-warn-unsaved]').forEach(function (form) {
+        form.addEventListener('input', function () { dirtyForms.add(form); });
+        form.addEventListener('change', function () { dirtyForms.add(form); });
+        form.addEventListener('submit', function () { dirtyForms.delete(form); });
+      });
+      window.addEventListener('beforeunload', function (e) {
+        if (dirtyForms.size > 0) {
+          e.preventDefault();
+          e.returnValue = '';
+        }
+      });
+
+      /* 5.5 增强型文件拖拽上传与前端类型/体积预检 */
+      var maxUploadMb = Number(document.body.getAttribute('data-max-upload-mb')) || 200;
+      function fmtUploadSize(bytes) {
+        var n = Number(bytes) || 0;
+        if (n < 1024) return n + ' B';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+        return (n / (1024 * 1024)).toFixed(2) + ' MB';
+      }
+
+      document.querySelectorAll('input[type="file"]').forEach(function (input) {
+        if (input.dataset.dzEnhanced === '1') return;
+        input.dataset.dzEnhanced = '1';
+
+        var acceptRaw = (input.getAttribute('accept') || '').trim();
+        var allowedExts = acceptRaw
+          ? acceptRaw.split(',').map(function (x) { return x.trim().toLowerCase(); }).filter(function (x) { return x.startsWith('.'); })
+          : [];
+        var hintText = input.getAttribute('data-hint') ||
+          (allowedExts.length ? ('支持 ' + allowedExts.join(' / ') + ' · 最大 ' + maxUploadMb + ' MB') : ('支持任意格式 · 最大 ' + maxUploadMb + ' MB'));
+
+        if (input.hasAttribute('required')) {
+          input.dataset.dzRequired = '1';
+          input.removeAttribute('required');
+        }
+        var wrap = document.createElement('div');
+        wrap.className = 'dz-wrap';
+        input.parentNode.insertBefore(wrap, input);
+        wrap.appendChild(input);
+        input.classList.add('dz-native');
+
+        var box = document.createElement('div');
+        box.className = 'dz-box';
+        box.setAttribute('tabindex', '0');
+        box.setAttribute('role', 'button');
+        box.setAttribute('aria-label', '点击或拖拽文件到此处上传');
+
+        var errEl = document.createElement('div');
+        errEl.className = 'dz-error-msg';
+        errEl.setAttribute('role', 'alert');
+
+        var uploadStatus = document.createElement('div');
+        uploadStatus.className = 'dz-upload-status';
+        uploadStatus.innerHTML = '<span class="cmdk-spinner is-visible" aria-hidden="true"></span><span>正在上传文件，请勿关闭页面…</span>';
+
+        wrap.appendChild(box);
+        wrap.appendChild(errEl);
+        wrap.appendChild(uploadStatus);
+
+        function renderDefault() {
+          box.classList.remove('is-selected', 'is-error', 'is-dragover', 'is-uploading');
+          errEl.classList.remove('is-visible');
+          errEl.textContent = '';
+          uploadStatus.classList.remove('is-visible');
+          box.innerHTML =
+            '<svg class="dz-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>' +
+            '<span class="dz-title">拖拽文件到此处，或点击选择</span>' +
+            '<span class="dz-sub">' + escHtml(hintText) + '</span>';
+        }
+
+        function showError(msg) {
+          box.classList.remove('is-selected', 'is-dragover');
+          box.classList.add('is-error');
+          errEl.textContent = msg;
+          errEl.classList.add('is-visible');
+          announce(msg);
+        }
+
+        function renderSelected(file) {
+          box.classList.remove('is-error', 'is-dragover');
+          box.classList.add('is-selected');
+          errEl.classList.remove('is-visible');
+          errEl.textContent = '';
+          box.innerHTML =
+            '<div class="dz-file-row">' +
+              '<div class="dz-file-info">' +
+                '<span class="dz-file-name" translate="no">' + escHtml(file.name) + '</span>' +
+                '<span class="dz-file-meta">' +
+                  '<span>' + escHtml(fmtUploadSize(file.size)) + '</span>' +
+                  '<span>· 校验通过，可提交上传</span>' +
+                '</span>' +
+              '</div>' +
+              '<div class="actions">' +
+                '<button type="button" class="btn btn-sm dz-replace-btn">更换</button>' +
+                '<button type="button" class="btn btn-sm btn-ghost dz-clear-btn">清除</button>' +
+              '</div>' +
+            '</div>';
+          var clearBtn = box.querySelector('.dz-clear-btn');
+          var repBtn = box.querySelector('.dz-replace-btn');
+          if (clearBtn) {
+            clearBtn.addEventListener('click', function (e) {
+              e.stopPropagation();
+              input.value = '';
+              renderDefault();
+              input.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+          }
+          if (repBtn) {
+            repBtn.addEventListener('click', function (e) {
+              e.stopPropagation();
+              input.click();
+            });
+          }
+        }
+
+        function validateAndApply(file) {
+          if (!file) {
+            renderDefault();
+            return true;
+          }
+          if (file.size === 0) {
+            input.value = '';
+            renderDefault();
+            showError('所选文件为空（0 B），请选择有效文件后重试。');
+            return false;
+          }
+          if (allowedExts.length) {
+            var nameLower = (file.name || '').toLowerCase();
+            var matched = allowedExts.some(function (ext) { return nameLower.endsWith(ext); });
+            if (!matched) {
+              input.value = '';
+              renderDefault();
+              showError('不支持的文件类型，仅支持 ' + allowedExts.join(' / ') + ' 格式。');
+              return false;
+            }
+          }
+          if (file.size > maxUploadMb * 1024 * 1024) {
+            input.value = '';
+            renderDefault();
+            showError('文件体积 ' + fmtUploadSize(file.size) + ' 超出上限（' + maxUploadMb + ' MB），请压缩后重试。');
+            return false;
+          }
+          renderSelected(file);
+          return true;
+        }
+
+        renderDefault();
+
+        box.addEventListener('click', function () { input.click(); });
+        box.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            input.click();
+          }
+        });
+        input.addEventListener('change', function () {
+          var file = input.files && input.files[0];
+          validateAndApply(file);
+        });
+
+        ['dragenter', 'dragover'].forEach(function (evName) {
+          box.addEventListener(evName, function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            box.classList.add('is-dragover');
+          });
+        });
+        ['dragleave', 'dragend'].forEach(function (evName) {
+          box.addEventListener(evName, function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            box.classList.remove('is-dragover');
+          });
+        });
+        box.addEventListener('drop', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          box.classList.remove('is-dragover');
+          var files = e.dataTransfer && e.dataTransfer.files;
+          if (!files || !files.length) return;
+          var file = files[0];
+          if (!validateAndApply(file)) return;
+          try {
+            var dt = new DataTransfer();
+            dt.items.add(file);
+            input.files = dt.files;
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+          } catch (err) {
+            showError('当前浏览器不支持拖拽赋值，请点击上方区域手动选择文件。');
+          }
+        });
+
+        var parentForm = input.closest('form');
+        if (parentForm) {
+          parentForm.addEventListener('submit', function (e) {
+            if (input.dataset.dzRequired === '1' && (!input.files || !input.files.length)) {
+              e.preventDefault();
+              showError('请先选择要上传的文件后再提交。');
+              box.focus();
+              return;
+            }
+            if (input.files && input.files.length && !e.defaultPrevented) {
+              box.classList.add('is-uploading');
+              uploadStatus.classList.add('is-visible');
+            }
+          });
+        }
+      });
+
+      document.querySelectorAll('form').forEach(function (form) {
+        form.addEventListener('submit', function (e) {
+          if (e.defaultPrevented) return;
+          if (form.dataset.confirmTitle && form.dataset.confirmed !== '1') return;
+          var btn = form.querySelector('button[type="submit"][data-loading]');
+          if (btn) {
+            btn.disabled = true;
+            btn.textContent = btn.getAttribute('data-loading');
+          }
+        });
+      });
+
+      /* 6. Intl.DateTimeFormat 与 Intl.NumberFormat 本地化格式化 */
+      try {
+        var dtf = new Intl.DateTimeFormat(navigator.language || 'zh-CN', {
+          year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+        });
+        document.querySelectorAll('time[data-ts]').forEach(function (el) {
+          var ts = Number(el.getAttribute('data-ts'));
+          if (ts > 0) el.textContent = dtf.format(new Date(ts * 1000));
+        });
+        var nf = new Intl.NumberFormat(navigator.language || 'zh-CN');
+        document.querySelectorAll('[data-num]').forEach(function (el) {
+          var n = Number(el.getAttribute('data-num'));
+          if (!Number.isNaN(n)) el.textContent = nf.format(n);
+        });
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>

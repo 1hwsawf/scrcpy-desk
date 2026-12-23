@@ -1,0 +1,497 @@
+{% extends "base.html" %}
+{% block title %}留言与反馈 — AutoLua{% endblock %}
+{% block meta_description %}AutoLua 留言与反馈中心：提交 Bug 反馈、功能建议或脚本求助，支持按分类筛选并追踪官方回复进度。{% endblock %}
+{% block content %}
+
+<style>
+  .gb-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .gb-head h1 { margin: 0 0 6px; }
+  .gb-stats {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .gb-toolbar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-top: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .gb-search-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 0;
+  }
+  .gb-search-form input[type="search"] {
+    max-width: 280px;
+    min-width: 160px;
+    flex: 1;
+  }
+  .gb-filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+  }
+  .gb-filter-pill:hover {
+    color: var(--fg);
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+  .gb-filter-pill[aria-current="page"] {
+    color: var(--primary-fg);
+    background: var(--primary);
+    border-color: var(--primary);
+    font-weight: 600;
+  }
+
+  .gb-char-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .gb-char-row label { margin-bottom: 0; }
+  .gb-char-count {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .gb-char-count.is-near { color: var(--warn-fg); font-weight: 600; }
+
+  .gb-reply-box {
+    margin-top: 12px;
+    padding: 11px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--accent-border);
+    border-left: 3px solid var(--accent);
+    background: var(--accent-soft);
+  }
+  .gb-reply-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .gb-reply-head strong { color: var(--accent); font-weight: 600; }
+  .gb-reply-body {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--fg-soft);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .gb-admin-reply {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .gb-admin-reply summary {
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--muted);
+    user-select: none;
+  }
+  .gb-admin-reply summary:hover { color: var(--fg); }
+
+  /* Loading & Error States */
+  @keyframes gbShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  @keyframes gbSpin { to { transform: rotate(360deg); } }
+  .gb-skeleton {
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .gb-skeleton.is-visible { display: flex; }
+  .gb-sk-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .gb-sk-line {
+    height: 14px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
+    background-size: 200% 100%;
+    animation: gbShimmer 1.3s ease-in-out infinite;
+  }
+  .gb-sk-line.w-30 { width: 30%; height: 16px; }
+  .gb-sk-line.w-80 { width: 80%; }
+  .gb-sk-line.w-55 { width: 55%; }
+
+  .gb-error {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    border-radius: 10px;
+    border: 1px solid var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 13.5px;
+    margin-bottom: 14px;
+  }
+  .gb-error.is-visible { display: flex; }
+
+  .gb-spinner {
+    display: inline-block;
+    width: 13px;
+    height: 13px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: gbSpin 0.7s linear infinite;
+  }
+</style>
+
+<div class="gb-head">
+  <div class="grow">
+    <h1>留言与反馈</h1>
+    <p class="muted" style="margin:0;">无需登录即可匿名提交 Bug 反馈、功能建议或脚本求助；管理员回复将直接展示在对应留言下方。</p>
+  </div>
+  <div class="gb-stats">
+    <span class="stat-pill">全部留言 <strong class="tabular" id="gbStatTotal" data-num="{{ total_count }}">{{ total_count }}</strong></span>
+    <span class="stat-pill">官方已回复 <strong class="tabular" id="gbStatReplied" data-num="{{ replied_count }}">{{ replied_count }}</strong></span>
+    <button type="button" class="btn btn-sm" id="refreshGbBtn" aria-label="刷新留言列表">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+      <span>刷新</span>
+    </button>
+  </div>
+</div>
+
+<section class="card" aria-labelledby="gb-form-h">
+  <h2 id="gb-form-h" style="margin:0 0 14px; font-size:16.5px;">发表留言或提交反馈</h2>
+  <form method="post" action="{{ url_for('guestbook') }}" data-warn-unsaved>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid-3">
+      <div class="field" style="margin-top:0;">
+        <label for="gbCategory">反馈分类</label>
+        <select id="gbCategory" name="category">
+          {% set draft_cat = draft.get('category') or active_category or '讨论' %}
+          {% for cat in categories %}
+            <option value="{{ cat }}" {% if draft_cat == cat %}selected{% endif %}>{{ cat }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="gbNick">昵称（可选）</label>
+        <input type="text" id="gbNick" name="nickname" maxlength="32" value="{{ draft.get('nickname') or (me.username if me else '') }}" placeholder="留空显示为“匿名用户”…" autocomplete="off">
+      </div>
+      <div class="field" style="margin-top:0;">
+        <label for="gbContact">联系方式（可选，仅后台可见）</label>
+        <input type="text" id="gbContact" name="contact" maxlength="80" value="{{ draft.get('contact') or '' }}" placeholder="例如：邮箱或社交账号…" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <div class="field">
+      <div class="gb-char-row">
+        <label for="gbMsg">留言内容</label>
+        <span class="gb-char-count" id="gbCharCount">0 / 1000</span>
+      </div>
+      <textarea id="gbMsg" name="message" required maxlength="1000" placeholder="写下你的使用反馈、异常复现步骤、机型/Android 版本或脚本需求…">{{ draft.get('message') or '' }}</textarea>
+    </div>
+    <div class="row" style="align-items:center; margin-top:14px;">
+      <button class="btn btn-primary" type="submit" data-loading="提交中…">提交留言</button>
+      <span class="muted" style="font-size:12px;">同 IP 提交间隔 10 秒，触发限流时会自动保留已填草稿。</span>
+    </div>
+  </form>
+</section>
+
+<section class="gb-toolbar" aria-label="留言搜索与筛选">
+  <form method="get" action="{{ url_for('guestbook') }}" class="gb-search-form" role="search">
+    {% if active_category %}
+      <input type="hidden" name="category" value="{{ active_category }}">
+    {% endif %}
+    {% if replied_only %}
+      <input type="hidden" name="replied" value="1">
+    {% endif %}
+    <label for="gbSearch" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">搜索留言关键词</label>
+    <input type="search" id="gbSearch" name="q" value="{{ q }}" placeholder="搜索昵称、反馈内容或官方回复…" autocomplete="off">
+    <button class="btn" type="submit">搜索</button>
+    {% if q or active_category or replied_only %}
+      <a class="btn btn-ghost" href="{{ url_for('guestbook') }}">重置</a>
+    {% endif %}
+  </form>
+  <a class="gb-filter-pill"
+     href="{{ url_for('guestbook', q=q or None, category=active_category or None, replied=None if replied_only else '1') }}"
+     {% if replied_only %}aria-current="page"{% endif %}>
+    仅看官方已回复
+  </a>
+</section>
+
+<nav class="tabs" aria-label="按分类筛选留言">
+  <a class="tab" href="{{ url_for('guestbook', q=q or None, replied='1' if replied_only else None) }}" {% if not active_category %}aria-current="page"{% endif %}>全部</a>
+  {% for cat in categories %}
+    <a class="tab" href="{{ url_for('guestbook', category=cat, q=q or None, replied='1' if replied_only else None) }}" {% if active_category == cat %}aria-current="page"{% endif %}>{{ cat }}</a>
+  {% endfor %}
+</nav>
+
+<!-- 错误态（异步刷新失败） -->
+<div class="gb-error" id="gbError" role="alert">
+  <span id="gbErrorText">刷新留言列表失败，请检查网络连接后重试。</span>
+  <button type="button" class="btn btn-sm btn-danger" id="retryGbBtn">重试</button>
+</div>
+
+<!-- 加载态（Skeleton 占位） -->
+<div class="gb-skeleton" id="gbSkeleton" aria-hidden="true">
+  <div class="gb-sk-card">
+    <div class="gb-sk-line w-30"></div>
+    <div class="gb-sk-line w-80"></div>
+    <div class="gb-sk-line w-55"></div>
+  </div>
+  <div class="gb-sk-card">
+    <div class="gb-sk-line w-30"></div>
+    <div class="gb-sk-line w-80"></div>
+    <div class="gb-sk-line w-55"></div>
+  </div>
+</div>
+
+<section id="gbContainer" aria-label="留言列表" aria-busy="false">
+  {% if messages %}
+  <div class="list" id="gbList">
+    {% for m in messages %}
+    <article class="card card-hover">
+      <div class="row" style="align-items:center;">
+        <div class="grow" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong>{{ m.nickname }}</strong>
+          <span class="badge {% if m.category == 'Bug 反馈' %}badge-accent{% endif %}">{{ m.category or '讨论' }}</span>
+          <span class="muted"><time data-ts="{{ m.created_at }}">{{ m.created_at | fmt_time }}</time></span>
+          {% if me and me.role == 'admin' and m.contact %}
+            <span class="badge">联系：{{ m.contact }}</span>
+          {% endif %}
+        </div>
+        {% if me and (me.role == 'admin' or (m.user_id and me.id == m.user_id)) %}
+          <form method="post" action="{{ url_for('delete_message', msg_id=m.id) }}"
+                data-confirm-title="删除这条留言？"
+                data-confirm-body="删除后将无法恢复。"
+                data-confirm-ok="确认删除"
+                style="margin:0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn-sm btn-danger" type="submit">删除</button>
+          </form>
+        {% endif %}
+      </div>
+      <p style="margin:10px 0 0; white-space:pre-wrap; overflow-wrap:anywhere;">{{ m.message }}</p>
+
+      {% if m.admin_reply %}
+      <div class="gb-reply-box">
+        <div class="gb-reply-head">
+          <strong>官方回复</strong>
+          {% if m.replied_by %}<span translate="no">{{ m.replied_by }}</span>{% endif %}
+          {% if m.replied_at %}<span><time data-ts="{{ m.replied_at }}">{{ m.replied_at | fmt_time }}</time></span>{% endif %}
+        </div>
+        <p class="gb-reply-body">{{ m.admin_reply }}</p>
+      </div>
+      {% endif %}
+
+      {% if me and me.role == 'admin' %}
+      <details class="gb-admin-reply">
+        <summary>{{ '编辑官方回复' if m.admin_reply else '撰写官方回复' }}</summary>
+        <form method="post" action="{{ url_for('reply_message', msg_id=m.id) }}" data-warn-unsaved style="margin-top:10px;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label for="replyInput{{ m.id }}" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">官方回复内容</label>
+          <textarea id="replyInput{{ m.id }}" name="admin_reply" maxlength="1000" style="min-height:76px;" placeholder="输入官方回复内容（留空提交将清空现有回复）…">{{ m.admin_reply or '' }}</textarea>
+          <div style="margin-top:8px;">
+            <button class="btn btn-sm btn-primary" type="submit" data-loading="保存中…">保存回复</button>
+          </div>
+        </form>
+      </details>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <p>{% if q or active_category or replied_only %}没有找到符合当前筛选条件的留言。{% else %}还没有留言，欢迎在上方写下第一条反馈。{% endif %}</p>
+    {% if q or active_category or replied_only %}
+      <a class="btn btn-sm" href="{{ url_for('guestbook') }}">查看全部留言</a>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+
+<script>
+  (function () {
+    /* 1. 实时字数计数 */
+    var msgEl = document.getElementById('gbMsg');
+    var countEl = document.getElementById('gbCharCount');
+    function updateCount() {
+      if (!msgEl || !countEl) return;
+      var len = msgEl.value.length;
+      countEl.textContent = len + ' / 1000';
+      countEl.classList.toggle('is-near', len >= 900);
+    }
+    if (msgEl && countEl) {
+      msgEl.addEventListener('input', updateCount);
+      updateCount();
+    }
+
+    /* 2. 异步刷新留言列表（支持 Skeleton 加载态与错误重试） */
+    var refreshBtn = document.getElementById('refreshGbBtn');
+    var retryBtn = document.getElementById('retryGbBtn');
+    var skeleton = document.getElementById('gbSkeleton');
+    var container = document.getElementById('gbContainer');
+    var errorBox = document.getElementById('gbError');
+    var errorText = document.getElementById('gbErrorText');
+    var statTotal = document.getElementById('gbStatTotal');
+    var statReplied = document.getElementById('gbStatReplied');
+    if (!refreshBtn || !container) return;
+
+    var reqSeq = 0;
+
+    function esc(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function fmtTime(ts) {
+      try {
+        var dtf = new Intl.DateTimeFormat(navigator.language || 'zh-CN', {
+          year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+        });
+        return dtf.format(new Date(Number(ts) * 1000));
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function fmtNum(n) {
+      try {
+        return new Intl.NumberFormat(navigator.language || 'zh-CN').format(Number(n) || 0);
+      } catch (e) {
+        return String(n || 0);
+      }
+    }
+
+    function renderMessages(items) {
+      var sp = new URLSearchParams(window.location.search);
+      var hasFilter = !!(sp.get('q') || sp.get('category') || sp.get('replied'));
+      if (!items || !items.length) {
+        container.innerHTML =
+          '<div class="empty-state">' +
+            '<p>' + (hasFilter ? '没有找到符合当前筛选条件的留言。' : '还没有留言，欢迎在上方写下第一条反馈。') + '</p>' +
+            (hasFilter ? '<a class="btn btn-sm" href="{{ url_for("guestbook") }}">查看全部留言</a>' : '') +
+          '</div>';
+        return;
+      }
+
+      var html = '<div class="list" id="gbList">';
+      items.forEach(function (m) {
+        var catClass = m.category === 'Bug 反馈' ? 'badge badge-accent' : 'badge';
+        html +=
+          '<article class="card card-hover">' +
+            '<div class="row" style="align-items:center;">' +
+              '<div class="grow" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<strong>' + esc(m.nickname) + '</strong>' +
+                '<span class="' + catClass + '">' + esc(m.category || '讨论') + '</span>' +
+                '<span class="muted"><time>' + esc(fmtTime(m.createdAt)) + '</time></span>' +
+              '</div>' +
+            '</div>' +
+            '<p style="margin:10px 0 0; white-space:pre-wrap; overflow-wrap:anywhere;">' + esc(m.message) + '</p>';
+        if (m.adminReply) {
+          html +=
+            '<div class="gb-reply-box">' +
+              '<div class="gb-reply-head">' +
+                '<strong>官方回复</strong>' +
+                (m.repliedBy ? '<span translate="no">' + esc(m.repliedBy) + '</span>' : '') +
+                (m.repliedAt ? '<span><time>' + esc(fmtTime(m.repliedAt)) + '</time></span>' : '') +
+              '</div>' +
+              '<p class="gb-reply-body">' + esc(m.adminReply) + '</p>' +
+            '</div>';
+        }
+        html += '</article>';
+      });
+      html += '</div>';
+      container.innerHTML = html;
+    }
+
+    function setLoading(on) {
+      container.setAttribute('aria-busy', on ? 'true' : 'false');
+      if (on) {
+        errorBox.classList.remove('is-visible');
+        skeleton.classList.add('is-visible');
+        container.style.display = 'none';
+        refreshBtn.disabled = true;
+        refreshBtn.innerHTML = '<span class="gb-spinner" aria-hidden="true"></span><span>刷新中…</span>';
+      } else {
+        skeleton.classList.remove('is-visible');
+        container.style.display = '';
+        refreshBtn.disabled = false;
+        refreshBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>刷新</span>';
+      }
+    }
+
+    function refreshGuestbook() {
+      var seq = ++reqSeq;
+      setLoading(true);
+      var qs = window.location.search || '';
+      fetch('/api/v1/guestbook' + qs, {
+        headers: { 'Accept': 'application/json' },
+        cache: 'no-store'
+      })
+        .then(function (resp) {
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          return resp.json();
+        })
+        .then(function (data) {
+          if (seq !== reqSeq) return;
+          if (statTotal && typeof data.totalAll === 'number') statTotal.textContent = fmtNum(data.totalAll);
+          if (statReplied && typeof data.repliedCount === 'number') statReplied.textContent = fmtNum(data.repliedCount);
+          renderMessages(data.messages || []);
+          setLoading(false);
+        })
+        .catch(function (err) {
+          if (seq !== reqSeq) return;
+          setLoading(false);
+          errorText.textContent = '刷新留言列表失败（' + (err && err.message ? err.message : '网络异常') + '），请重试。';
+          errorBox.classList.add('is-visible');
+        });
+    }
+
+    refreshBtn.addEventListener('click', refreshGuestbook);
+    if (retryBtn) retryBtn.addEventListener('click', refreshGuestbook);
+  })();
+</script>
+
+{% endblock %}

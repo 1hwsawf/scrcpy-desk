@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} {{ title }} — AutoLua{% endblock %}
+{% block robots %}noindex, nofollow{% endblock %}
+{% block content %}
+
+<div class="card" style="max-width:520px; margin:48px auto; padding:32px 26px; text-align:center;">
+  <div class="badge {% if code >= 500 %}badge-accent{% endif %} tabular" style="margin-bottom:14px;">HTTP {{ code }}</div>
+  <h1 style="font-size:26px; margin:0 0 10px;">{{ title }}</h1>
+  <p class="muted" style="margin:0 0 24px; line-height:1.65;">{{ detail }}</p>
+  <div class="actions actions-center">
+    <a class="btn btn-primary" href="{{ url_for('index') }}">返回首页</a>
+    <button type="button" class="btn" onclick="window.history.length > 1 ? window.history.back() : (window.location.href='{{ url_for("index") }}')">返回上一页</button>
+  </div>
+  <div style="margin-top:24px; padding-top:18px; border-top:1px solid var(--border); display:flex; justify-content:center; gap:14px; flex-wrap:wrap; font-size:13px;">
+    <a class="muted" href="{{ url_for('releases') }}" style="text-decoration:underline;">版本中心</a>
+    <a class="muted" href="{{ url_for('scripts') }}" style="text-decoration:underline;">脚本广场</a>
+    <a class="muted" href="{{ url_for('extensions') }}" style="text-decoration:underline;">扩展资源</a>
+    <a class="muted" href="{{ url_for('guestbook') }}" style="text-decoration:underline;">留言与反馈</a>
+  </div>
+</div>
+
+{% endblock %}

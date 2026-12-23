@@ -1,0 +1,12 @@
+services:
+  autolua-portal:
+    build: .
+    container_name: autolua-portal
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/data

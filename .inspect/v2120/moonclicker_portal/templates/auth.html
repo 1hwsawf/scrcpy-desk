@@ -1,0 +1,511 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == 'register' %}创建账号{% else %}账号登录{% endif %} — AutoLua{% endblock %}
+{% block robots %}noindex, nofollow{% endblock %}
+{% block content %}
+
+<style>
+  .auth-wrap {
+    max-width: 440px;
+    margin: 24px auto 40px;
+  }
+  .auth-card {
+    padding: 26px 26px 24px;
+    border-radius: 14px;
+  }
+
+  /* 登录 / 注册分段切换器 */
+  .auth-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    margin-bottom: 20px;
+  }
+  .auth-switch-item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 12px;
+    border-radius: 7px;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--muted);
+    text-decoration: none;
+    transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+  }
+  .auth-switch-item:hover { color: var(--fg); }
+  .auth-switch-item[aria-current="page"] {
+    background: var(--bg);
+    color: var(--fg);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+
+  .auth-setup-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px 13px;
+    margin-bottom: 16px;
+    border-radius: 10px;
+    border: 1px solid var(--accent-border);
+    background: var(--accent-soft);
+    font-size: 13px;
+    color: var(--fg-soft);
+    line-height: 1.5;
+  }
+  .auth-setup-banner strong { color: var(--accent); }
+
+  .auth-form-error {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    margin-bottom: 14px;
+    border-radius: 9px;
+    border: 1px solid var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 13px;
+  }
+  .auth-form-error.is-visible { display: flex; }
+
+  /* 密码输入框 + 可见性切换 */
+  .auth-pw-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .auth-pw-wrap input {
+    padding-right: 42px;
+  }
+  .auth-pw-toggle {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: color 0.14s ease, background-color 0.14s ease;
+  }
+  .auth-pw-toggle:hover {
+    color: var(--fg);
+    background: var(--surface-2);
+  }
+  .auth-pw-toggle:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+
+  /* 实时字段反馈行 */
+  .auth-hint {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 20px;
+    margin-top: 6px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .auth-hint.is-ok { color: var(--ok-fg); }
+  .auth-hint.is-warn { color: var(--warn-fg); }
+  .auth-hint.is-err { color: var(--err-fg); }
+  .auth-hint button.auth-retry-link {
+    border: 0;
+    padding: 0 4px;
+    background: transparent;
+    color: var(--accent);
+    font-size: 12.5px;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  @keyframes authSpin { to { transform: rotate(360deg); } }
+  .auth-spinner {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: authSpin 0.65s linear infinite;
+    flex-shrink: 0;
+  }
+
+  /* 4 段密码强度条 */
+  .auth-strength {
+    margin-top: 8px;
+  }
+  .auth-strength-bars {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+    height: 4px;
+  }
+  .auth-strength-seg {
+    border-radius: 999px;
+    background: var(--border);
+    transition: background-color 0.18s ease;
+  }
+  .auth-strength[data-level="1"] .auth-strength-seg:nth-child(-n+1) { background: var(--err-fg); }
+  .auth-strength[data-level="2"] .auth-strength-seg:nth-child(-n+2) { background: var(--warn-fg); }
+  .auth-strength[data-level="3"] .auth-strength-seg:nth-child(-n+3) { background: var(--accent); }
+  .auth-strength[data-level="4"] .auth-strength-seg:nth-child(-n+4) { background: var(--ok-fg); }
+  .auth-strength-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 5px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .auth-caps {
+    display: none;
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--warn-fg);
+  }
+  .auth-caps.is-visible { display: block; }
+
+  @media (max-width: 480px) {
+    .auth-wrap { margin: 12px auto 28px; }
+    .auth-card { padding: 20px 18px; }
+  }
+</style>
+
+{% set next_param = request.args.get('next') %}
+<div class="auth-wrap">
+  <div class="card auth-card" id="authCard" data-mode="{{ mode }}">
+    <nav class="auth-switch" aria-label="切换登录或注册">
+      <a class="auth-switch-item"
+         href="{{ url_for('login', next=next_param) if next_param else url_for('login') }}"
+         {% if mode == 'login' %}aria-current="page"{% endif %}>账号登录</a>
+      <a class="auth-switch-item"
+         href="{{ url_for('register', next=next_param) if next_param else url_for('register') }}"
+         {% if mode == 'register' %}aria-current="page"{% endif %}>创建账号</a>
+    </nav>
+
+    <h1 style="font-size:22px; margin:0 0 6px;">{% if mode == 'register' %}创建 AutoLua 账号{% else %}欢迎回来{% endif %}</h1>
+    <p class="muted" style="margin:0 0 16px; font-size:13.5px;">
+      {% if mode == 'register' %}
+        注册后可在脚本广场发布与维护 `.zip` 脚本包，并在账号中心追踪官方反馈回复。
+      {% else %}
+        登录后可管理已发布的脚本、查看反馈回复或进入管理后台。
+      {% endif %}
+    </p>
+
+    {% if is_first_user and mode == 'register' %}
+    <div class="auth-setup-banner" role="status">
+      <div><strong>首次部署初始化：</strong>当前站点尚未创建管理员，首个注册的账号将自动授予管理员权限。</div>
+    </div>
+    {% elif is_first_user and mode == 'login' %}
+    <div class="auth-setup-banner" role="status">
+      <div><strong>首次使用提示：</strong>系统尚未初始化任何账号，请先 <a href="{{ url_for('register', next=next_param) if next_param else url_for('register') }}" style="text-decoration:underline; color:var(--accent); font-weight:600;">创建首个管理员账号</a>。</div>
+    </div>
+    {% endif %}
+
+    <div class="auth-form-error" id="authFormError" role="alert">
+      <span id="authFormErrorText"></span>
+    </div>
+
+    <form id="authForm" method="post" action="{{ url_for('register' if mode == 'register' else 'login', next=next_param) }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="field" style="margin-top:0;">
+        <label for="authUser">用户名</label>
+        <input type="text" id="authUser" name="username" value="{{ username or '' }}" required minlength="3" maxlength="24"
+               spellcheck="false" autocomplete="username" placeholder="3~24 位字母、数字、下划线或中文…"
+               aria-describedby="authUserHint">
+        <div class="auth-hint" id="authUserHint" aria-live="polite">
+          {% if mode == 'register' %}支持 3~24 位字母、数字、下划线或中文{% endif %}
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="authPass">密码</label>
+        <div class="auth-pw-wrap">
+          <input type="password" id="authPass" name="password" required minlength="6"
+                 autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}" placeholder="至少 6 位字符…">
+          <button type="button" class="auth-pw-toggle" data-toggle-pw="authPass" aria-label="显示密码" aria-pressed="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+        <div class="auth-caps" id="authCapsHint">已开启大写锁定（Caps Lock），请注意密码大小写。</div>
+
+        {% if mode == 'register' %}
+        <div class="auth-strength" id="authStrength" data-level="0" aria-live="polite">
+          <div class="auth-strength-bars" aria-hidden="true">
+            <span class="auth-strength-seg"></span>
+            <span class="auth-strength-seg"></span>
+            <span class="auth-strength-seg"></span>
+            <span class="auth-strength-seg"></span>
+          </div>
+          <div class="auth-strength-meta">
+            <span>密码强度：<strong id="authStrengthLabel">未输入</strong></span>
+            <span>建议 8 位以上含字母与数字</span>
+          </div>
+        </div>
+        {% endif %}
+      </div>
+
+      {% if mode == 'register' %}
+      <div class="field">
+        <label for="authPassConfirm">确认密码</label>
+        <div class="auth-pw-wrap">
+          <input type="password" id="authPassConfirm" name="confirm_password" required minlength="6"
+                 autocomplete="new-password" placeholder="再次输入密码…" aria-describedby="authConfirmHint">
+          <button type="button" class="auth-pw-toggle" data-toggle-pw="authPassConfirm" aria-label="显示确认密码" aria-pressed="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+        <div class="auth-hint" id="authConfirmHint" aria-live="polite"></div>
+      </div>
+      {% endif %}
+
+      <div style="margin-top:20px;">
+        <button class="btn btn-primary" id="authSubmitBtn" type="submit" style="width:100%;" data-loading="{% if mode == 'register' %}注册中…{% else %}登录中…{% endif %}">
+          {% if mode == 'register' %}创建账号{% else %}登录{% endif %}
+        </button>
+      </div>
+    </form>
+
+    <p class="muted" style="text-align:center; margin:16px 0 0; font-size:13px;">
+      {% if mode == 'register' %}
+        已有账号？<a href="{{ url_for('login', next=next_param) if next_param else url_for('login') }}" style="text-decoration:underline; color:var(--fg);">前往登录</a>
+      {% else %}
+        还没有账号？<a href="{{ url_for('register', next=next_param) if next_param else url_for('register') }}" style="text-decoration:underline; color:var(--fg);">创建新账号</a>
+      {% endif %}
+    </p>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var card = document.getElementById('authCard');
+    var form = document.getElementById('authForm');
+    if (!card || !form) return;
+
+    var mode = card.getAttribute('data-mode') || 'login';
+    var userInput = document.getElementById('authUser');
+    var userHint = document.getElementById('authUserHint');
+    var passInput = document.getElementById('authPass');
+    var confirmInput = document.getElementById('authPassConfirm');
+    var confirmHint = document.getElementById('authConfirmHint');
+    var capsHint = document.getElementById('authCapsHint');
+    var strengthBox = document.getElementById('authStrength');
+    var strengthLabel = document.getElementById('authStrengthLabel');
+    var errBox = document.getElementById('authFormError');
+    var errText = document.getElementById('authFormErrorText');
+
+    var EYE_OPEN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+    var EYE_OFF = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+    /* 1. 密码可见性切换 */
+    card.querySelectorAll('[data-toggle-pw]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var targetId = btn.getAttribute('data-toggle-pw');
+        var input = document.getElementById(targetId);
+        if (!input) return;
+        var showing = input.type === 'text';
+        input.type = showing ? 'password' : 'text';
+        btn.setAttribute('aria-pressed', showing ? 'false' : 'true');
+        btn.setAttribute('aria-label', showing ? '显示密码' : '隐藏密码');
+        btn.innerHTML = showing ? EYE_OPEN : EYE_OFF;
+        input.focus();
+      });
+    });
+
+    /* 2. Caps Lock 提示 */
+    function checkCaps(e) {
+      if (!capsHint || typeof e.getModifierState !== 'function') return;
+      capsHint.classList.toggle('is-visible', !!e.getModifierState('CapsLock'));
+    }
+    if (passInput) {
+      passInput.addEventListener('keyup', checkCaps);
+      passInput.addEventListener('keydown', checkCaps);
+    }
+
+    function showFormError(msg, focusEl) {
+      if (errBox && errText) {
+        errText.textContent = msg;
+        errBox.classList.add('is-visible');
+      }
+      if (focusEl) focusEl.focus();
+    }
+
+    function clearFormError() {
+      if (errBox) errBox.classList.remove('is-visible');
+    }
+
+    /* 3. 注册模式：用户名格式校验 + 实时可用性异步检测 */
+    var USER_RE = /^[a-zA-Z0-9_\u4e00-\u9fa5]{3,24}$/;
+    var checkTimer = null;
+    var checkSeq = 0;
+    var usernameTaken = false;
+
+    function setUserHint(cls, html) {
+      if (!userHint) return;
+      userHint.className = 'auth-hint' + (cls ? ' ' + cls : '');
+      userHint.innerHTML = html;
+    }
+
+    function checkUsernameRemote(val) {
+      var seq = ++checkSeq;
+      setUserHint('', '<span class="auth-spinner" aria-hidden="true"></span><span>正在检查用户名是否可用…</span>');
+      fetch('{{ url_for("api_check_username") }}?u=' + encodeURIComponent(val), {
+        headers: { 'Accept': 'application/json' },
+        cache: 'no-store'
+      })
+        .then(function (resp) {
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          return resp.json();
+        })
+        .then(function (data) {
+          if (seq !== checkSeq) return;
+          if (data.valid && data.available) {
+            usernameTaken = false;
+            setUserHint('is-ok', '✓ 用户名可用');
+          } else {
+            usernameTaken = true;
+            setUserHint('is-err', String(data.message || '该用户名不可用').replace(/</g, '&lt;'));
+          }
+        })
+        .catch(function () {
+          if (seq !== checkSeq) return;
+          usernameTaken = false;
+          setUserHint('is-warn', '无法联网校验可用性（提交时仍会校验）<button type="button" class="auth-retry-link" id="authRetryCheck">重试</button>');
+          var retry = document.getElementById('authRetryCheck');
+          if (retry) {
+            retry.addEventListener('click', function () {
+              if (userInput) checkUsernameRemote(userInput.value.trim());
+            });
+          }
+        });
+    }
+
+    if (mode === 'register' && userInput) {
+      userInput.addEventListener('input', function () {
+        clearFormError();
+        if (checkTimer) clearTimeout(checkTimer);
+        var val = userInput.value.trim();
+        usernameTaken = false;
+        if (!val) {
+          checkSeq++;
+          setUserHint('', '支持 3~24 位字母、数字、下划线或中文');
+          return;
+        }
+        if (!USER_RE.test(val)) {
+          checkSeq++;
+          setUserHint('is-err', '需为 3~24 位字母、数字、下划线或中文');
+          return;
+        }
+        checkTimer = setTimeout(function () {
+          checkUsernameRemote(val);
+        }, 320);
+      });
+    }
+
+    /* 4. 注册模式：密码强度评估与确认密码一致性 */
+    function evaluateStrength(pw) {
+      if (!pw) return { level: 0, label: '未输入' };
+      if (pw.length < 6) return { level: 1, label: '过短（至少 6 位）' };
+      var score = 1;
+      if (pw.length >= 8) score++;
+      var kinds = 0;
+      if (/[a-z]/.test(pw)) kinds++;
+      if (/[A-Z]/.test(pw)) kinds++;
+      if (/[0-9]/.test(pw)) kinds++;
+      if (/[^a-zA-Z0-9]/.test(pw)) kinds++;
+      if (kinds >= 2) score++;
+      if (pw.length >= 12 && kinds >= 3) score++;
+      if (score > 4) score = 4;
+      var labels = ['', '弱', '一般', '较强', '强'];
+      return { level: score, label: labels[score] };
+    }
+
+    function updateConfirmState() {
+      if (!confirmInput || !confirmHint || !passInput) return;
+      var c = confirmInput.value;
+      if (!c) {
+        confirmHint.className = 'auth-hint';
+        confirmHint.textContent = '';
+        return;
+      }
+      if (c === passInput.value) {
+        confirmHint.className = 'auth-hint is-ok';
+        confirmHint.textContent = '✓ 两次输入的密码一致';
+      } else {
+        confirmHint.className = 'auth-hint is-err';
+        confirmHint.textContent = '两次输入的密码不一致';
+      }
+    }
+
+    if (mode === 'register' && passInput && strengthBox && strengthLabel) {
+      passInput.addEventListener('input', function () {
+        clearFormError();
+        var st = evaluateStrength(passInput.value);
+        strengthBox.setAttribute('data-level', String(st.level));
+        strengthLabel.textContent = st.label;
+        updateConfirmState();
+      });
+    }
+    if (confirmInput) {
+      confirmInput.addEventListener('input', function () {
+        clearFormError();
+        updateConfirmState();
+      });
+    }
+
+    /* 5. 提交前客户端拦截校验 */
+    form.addEventListener('submit', function (e) {
+      clearFormError();
+      var u = userInput ? userInput.value.trim() : '';
+      var p = passInput ? passInput.value : '';
+      if (!u) {
+        e.preventDefault();
+        showFormError('请输入用户名。', userInput);
+        return;
+      }
+      if (mode === 'register') {
+        if (!USER_RE.test(u)) {
+          e.preventDefault();
+          showFormError('用户名需为 3~24 位字母、数字、下划线或中文。', userInput);
+          return;
+        }
+        if (usernameTaken) {
+          e.preventDefault();
+          showFormError('该用户名已被注册，请更换用户名或切换至登录。', userInput);
+          return;
+        }
+        if (p.length < 6) {
+          e.preventDefault();
+          showFormError('密码长度至少需要 6 位字符。', passInput);
+          return;
+        }
+        if (confirmInput && p !== confirmInput.value) {
+          e.preventDefault();
+          showFormError('两次输入的密码不一致，请重新核对。', confirmInput);
+          return;
+        }
+      } else if (!p) {
+        e.preventDefault();
+        showFormError('请输入登录密码。', passInput);
+        return;
+      }
+    });
+  })();
+</script>
+
+{% endblock %}
